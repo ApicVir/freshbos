@@ -1406,7 +1406,7 @@ export const autobillRetries = sqliteTable(
     /** The charge attempt this row makes: 2 for the first retry. */
     attempt: integer("attempt").notNull(),
     dueAt: text("due_at").notNull(),
-    /** "scheduled", "running", "done", "skipped" or "canceled". */
+    /** "pending" while the first debit clears, then "scheduled", "running", "done", "skipped" or "canceled". */
     status: text("status").notNull(),
     /** "schedule" (the automatic retry) or "manual" (Retry payment). */
     trigger: text("trigger").notNull(),

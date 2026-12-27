@@ -10,6 +10,7 @@ import { deliverNotificationEmails } from "../notifications/notification-emails"
 import { writeSettingsSection } from "../settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { autoBillRetriesPendingAt, runAutoBillRetriesStep } from "./autobill-retries";
+import { reconcileSavedCharge, SAVED_CHARGE_GIVE_UP_MS } from "./saved-charge-reconcile";
 import { AUTOBILL_RETRY_DELAY_MS, autoBillInvoice, getSavedCard } from "./saved-cards";
 
 const WEBHOOK_SECRET = "whsec_test";
@@ -23,7 +24,7 @@ afterEach(() => {
 });
 
 type Call = { method: string; path: string; params: URLSearchParams; key: string | null };
-type ChargeOutcome = "succeed" | "processing" | "decline";
+type ChargeOutcome = "succeed" | "processing" | "decline" | "decline-no-pi";
 
 /**
  * A stand-in for Stripe: PaymentIntents (created with the outcomes queued in `charges`, read and
@@ -32,6 +33,7 @@ type ChargeOutcome = "succeed" | "processing" | "decline";
 function fakeStripe(
   opts: {
     charges?: ChargeOutcome[];
+    beforeAnswer?: () => Promise<void>;
     /** Status Stripe reports for an existing PaymentIntent (GET or cancel). */
     intentStatus?: Record<string, string>;
     session?: { status: string; payment_status?: string; intent?: string };
@@ -67,8 +69,9 @@ function fakeStripe(
           customer: params.get("customer"),
         });
         const outcome = queue.shift() ?? "succeed";
+        await opts.beforeAnswer?.();
         const res =
-          outcome === "decline"
+          outcome === "decline" || outcome === "decline-no-pi"
             ? Response.json(
                 {
                   error: {
@@ -76,7 +79,9 @@ function fakeStripe(
                     code: "card_declined",
                     decline_code: "insufficient_funds",
                     message: "Your card has insufficient funds.",
-                    payment_intent: { id: `pi_${n}`, status: "requires_payment_method" },
+                    ...(outcome === "decline"
+                      ? { payment_intent: { id: `pi_${n}`, status: "requires_payment_method" } }
+                      : {}),
                   },
                 },
                 { status: 402 },
@@ -129,6 +134,20 @@ function fakeStripe(
           ...made.get(pi[1]),
         });
       }
+      if (method === "POST" && /^\/v1\/payment_methods\/[^/]+\/detach$/.test(u.pathname))
+        return Response.json({ id: u.pathname.split("/")[3], object: "payment_method" });
+      if (method === "GET" && u.pathname === "/v1/payment_intents")
+        return Response.json({ object: "list", has_more: false, data: [] });
+      if (method === "POST" && u.pathname === "/v1/refunds")
+        return Response.json({
+          id: "re_manual",
+          object: "refund",
+          status: "succeeded",
+          payment_intent: params.get("payment_intent"),
+          amount: Number(params.get("amount")),
+          currency: "usd",
+          created: 1_800_000_000,
+        });
       if (method === "GET" && u.pathname === "/v1/refunds") {
         const id = String(u.searchParams.get("payment_intent"));
         const amount = opts.refunds?.[id];
@@ -1110,14 +1129,28 @@ describe("a scheduled retry charges only the client and amount that were decline
   });
 
   describe("the invoice was paid another way since, and that money went back", () => {
-    /** An invoice of 100.00 whose AutoPay charge was declined; its retry is due in 24 hours. */
-    async function declinedInvoice(refunds?: Record<string, number>) {
+    async function chargedInvoice(method: "card" | "bank", refunds?: Record<string, number>) {
       const s = await setup();
-      const stripe = fakeStripe({ charges: ["decline", "succeed"], refunds });
-      s.saveMethod("card");
+      const bank = method === "bank";
+      const stripe = fakeStripe({
+        charges: bank ? ["processing", "processing"] : ["decline", "succeed"],
+        refunds,
+      });
+      s.saveMethod(bank ? "us_bank_account" : "card");
       const inv = s.sentInvoice(100);
       await s.charge(inv);
-      expect(s.state(inv).status).toBe("retrying");
+      expect(s.state(inv).status).toBe(bank ? "pending" : "retrying");
+      if (bank) expect(autoBillRetriesPendingAt(s.t.db)).toBeNull();
+      const failDebit = async () => {
+        const event = s.intentEvent(
+          "payment_intent.payment_failed",
+          inv,
+          "pi_1",
+          1,
+          "us_bank_account",
+        );
+        expect((await s.webhook(event)).status).toBe(200);
+      };
       const byCheck = async (amount: number) => {
         const res = await s.t.request("POST", "/api/resources/payments", {
           invoiceSourceId: inv,
@@ -1159,12 +1192,12 @@ describe("a scheduled retry charges only the client and amount that were decline
         });
         expect(res.status, JSON.stringify(res.json)).toBe(200);
       };
-      return { s, stripe, inv, byCheck, online, refundedInStripe };
+      return { s, stripe, inv, byCheck, online, refundedInStripe, failDebit };
     }
 
     /** The retry comes due and charges nothing; the owner is told and can still retry by hand. */
     async function expectNotCharged(
-      x: Pick<Awaited<ReturnType<typeof declinedInvoice>>, "s" | "stripe" | "inv">,
+      x: Pick<Awaited<ReturnType<typeof chargedInvoice>>, "s" | "stripe" | "inv">,
     ) {
       const { s, stripe, inv } = x;
       const before = await autopay(s, inv);
@@ -1185,46 +1218,59 @@ describe("a scheduled retry charges only the client and amount that were decline
       expect(await autopay(s, inv)).toMatchObject({ status: "failed", canRetry: true });
     }
 
-    it("doesn't charge a client whose online payment was refunded in Stripe", async () => {
-      const x = await declinedInvoice({ pi_online: 10000 });
-      await x.online(10000);
-      expect(Number(x.s.invoice(x.inv).outstanding)).toBe(0);
-      await x.refundedInStripe();
-      expect(Number(x.s.invoice(x.inv).outstanding)).toBe(100);
-      await expectNotCharged(x);
-      // Retry payment, by the owner, still charges what's due.
-      const retried = await x.s.t.request("POST", `/api/invoices/${x.inv}/autopay`, {});
-      expect(retried.status, JSON.stringify(retried.json)).toBe(200);
-      expect(x.stripe.charges()[1].params.get("amount")).toBe("10000");
-    });
+    it.each(["card", "bank"] as const)(
+      "doesn't retry a %s payment after a full Stripe refund",
+      async (method) => {
+        const x = await chargedInvoice(method, { pi_online: 10000 });
+        await x.online(10000);
+        expect(Number(x.s.invoice(x.inv).outstanding)).toBe(0);
+        await x.refundedInStripe();
+        expect(Number(x.s.invoice(x.inv).outstanding)).toBe(100);
+        if (method === "bank") await x.failDebit();
+        await expectNotCharged(x);
+        // Retry payment, by the owner, still charges what's due.
+        const retried = await x.s.t.request("POST", `/api/invoices/${x.inv}/autopay`, {});
+        expect(retried.status, JSON.stringify(retried.json)).toBe(200);
+        expect(x.stripe.charges()[1].params.get("amount")).toBe("10000");
+      },
+    );
 
-    it("doesn't charge the part that was refunded", async () => {
-      const x = await declinedInvoice({ pi_online: 3000 });
-      await x.online(10000);
-      await x.refundedInStripe();
-      expect(Number(x.s.invoice(x.inv).outstanding)).toBe(30);
-      await expectNotCharged(x);
-    });
+    it.each(["card", "bank"] as const)(
+      "doesn't retry the refunded part on a %s",
+      async (method) => {
+        const x = await chargedInvoice(method, { pi_online: 3000 });
+        await x.online(10000);
+        await x.refundedInStripe();
+        expect(Number(x.s.invoice(x.inv).outstanding)).toBe(30);
+        if (method === "bank") await x.failDebit();
+        await expectNotCharged(x);
+      },
+    );
 
-    it("doesn't charge when the payment was deleted, or lowered", async () => {
-      const deleted = await declinedInvoice();
-      const id = await deleted.byCheck(100);
-      expect((await deleted.s.t.request("DELETE", `/api/resources/payments/${id}`)).status).toBe(
-        200,
-      );
-      await expectNotCharged(deleted);
+    it.each(["card", "bank"] as const)(
+      "doesn't retry a %s after a payment was deleted or lowered",
+      async (method) => {
+        const deleted = await chargedInvoice(method);
+        const id = await deleted.byCheck(100);
+        expect((await deleted.s.t.request("DELETE", `/api/resources/payments/${id}`)).status).toBe(
+          200,
+        );
+        if (method === "bank") await deleted.failDebit();
+        await expectNotCharged(deleted);
 
-      const lowered = await declinedInvoice();
-      const paid = await lowered.byCheck(100);
-      const put = await lowered.s.t.request("PUT", `/api/resources/payments/${paid}`, {
-        amount: 20,
-      });
-      expect(put.status, JSON.stringify(put.json)).toBe(200);
-      await expectNotCharged(lowered);
-    });
+        const lowered = await chargedInvoice(method);
+        const paid = await lowered.byCheck(100);
+        const put = await lowered.s.t.request("PUT", `/api/resources/payments/${paid}`, {
+          amount: 20,
+        });
+        expect(put.status, JSON.stringify(put.json)).toBe(200);
+        if (method === "bank") await lowered.failDebit();
+        await expectNotCharged(lowered);
+      },
+    );
 
     it("charges only what stayed unpaid all along after a part payment was taken back", async () => {
-      const { s, stripe, inv, byCheck } = await declinedInvoice();
+      const { s, stripe, inv, byCheck } = await chargedInvoice("card");
       const id = await byCheck(40);
       await s.t.request("DELETE", `/api/resources/payments/${id}`);
       // Typed in again: it isn't counted twice.
@@ -1237,29 +1283,411 @@ describe("a scheduled retry charges only the client and amount that were decline
       expect(before).toMatchObject({ retryWontCharge: null, retryAmount: "60.00" });
     });
 
-    it("doesn't round a partial KWD retry up into money that was returned", async () => {
-      const s = await setup();
-      const stripe = fakeStripe({ charges: ["decline", "succeed"] });
-      s.saveMethod();
-      const inv = s.sentInvoice(100);
-      const path = `/api/resources/invoices/${inv}`;
-      expect((await s.t.request("PUT", path, { currencyCode: "KWD" })).status).toBe(200);
-      await s.charge(inv);
-      const paid = await s.t.request("POST", "/api/resources/payments", {
-        invoiceSourceId: inv,
-        amount: 40.125,
-        currencyCode: "KWD",
-        type: "Check",
-        date: "2027-01-05",
-      });
-      expect(paid.status).toBe(201);
-      await s.t.request("DELETE", `/api/resources/payments/${paid.json.data.sourceId}`);
-      expect(s.retryRows(inv)[0].amountMinor).toBe(59875);
-      const before = await autopay(s, inv);
+    it("keeps a manual refund out of two successive debits, even on a repeated failure", async () => {
+      const { s, stripe, inv, online, failDebit } = await chargedInvoice("bank");
+      await online(4000);
+      const refund = await s.t.request(
+        "POST",
+        `/api/payments/${s.payments(inv)[0].sourceId}/refund`,
+        { amount: "25.00" },
+      );
+      expect(refund.status, JSON.stringify(refund.json)).toBe(200);
+      expect(Number(s.invoice(inv).outstanding)).toBe(85);
       await s.retries(due());
-      expect(stripe.charges()[1].params.get("amount")).toBe("59870");
-      expect(before.retryAmount).toBe("59.870");
+      expect(stripe.charges()).toHaveLength(1);
+      await failDebit();
+      await failDebit();
+      expect(s.events("invoice.autobill_retrying")).toHaveLength(1);
+      expect(await autopay(s, inv)).toMatchObject({ retryWontCharge: null, retryAmount: "60.00" });
+      await s.retries(due());
+      expect(s.state(inv)).toMatchObject({ status: "pending", attempt: 2 });
+      await failDebit();
+      expect(s.state(inv)).toMatchObject({ status: "pending", attempt: 2 });
+      await s.webhook(
+        s.intentEvent("payment_intent.payment_failed", inv, "pi_2", 2, "us_bank_account"),
+      );
+      await s.retries(due());
+      expect(s.state(inv).status).toBe("failed");
+      expect(stripe.charges().map((c) => c.params.get("amount"))).toEqual(["10000", "6000"]);
     });
+
+    it("counts payments from dispatch even when the failure webhook beats the debit response", async () => {
+      const s = await setup();
+      s.saveMethod("us_bank_account");
+      const inv = s.sentInvoice(100);
+      const stripe = fakeStripe({
+        charges: ["processing"],
+        beforeAnswer: async () => {
+          const paid = await s.t.request("POST", "/api/resources/payments", {
+            invoiceSourceId: inv,
+            amount: 100,
+            date: "2027-01-05",
+            type: "Check",
+          });
+          expect(paid.status).toBe(201);
+          expect(
+            (await s.t.request("DELETE", `/api/resources/payments/${paid.json.data.sourceId}`))
+              .status,
+          ).toBe(200);
+          const event = s.intentEvent(
+            "payment_intent.payment_failed",
+            inv,
+            "pi_1",
+            1,
+            "us_bank_account",
+          );
+          expect((await s.webhook(event)).status).toBe(200);
+        },
+      });
+      await s.charge(inv);
+      expect(s.events("invoice.autobill_retrying")).toHaveLength(0);
+      await expectNotCharged({ s, stripe, inv });
+    });
+
+    it("counts an online payment reported and refunded after the debit failed", async () => {
+      const x = await chargedInvoice("bank", { pi_online: 10000 });
+      await x.failDebit();
+      await x.online(10000);
+      await x.refundedInStripe();
+      await expectNotCharged(x);
+    });
+
+    it.each([
+      [0, "after"],
+      [100, "after"],
+      [0, "before"],
+    ] as const)(
+      "records a successful debit with %i already paid and a failure event %s success",
+      async (paid, failure) => {
+        const { s, stripe, inv, byCheck, failDebit } = await chargedInvoice("bank");
+        if (paid) await byCheck(paid);
+        if (failure === "before") await failDebit();
+        const event = s.intentEvent("payment_intent.succeeded", inv, "pi_1", 1, "us_bank_account");
+        expect((await s.webhook(event)).status).toBe(200);
+        if (failure === "after") await failDebit();
+        await s.retries(due());
+        expect(s.state(inv).status).toBe("paid");
+        expect(Number(s.invoice(inv).paidAmount)).toBe(100 + paid);
+        expect(s.retryRows(inv).map((row) => row.status)).toEqual(
+          failure === "before" ? ["canceled"] : [],
+        );
+        expect(stripe.charges()).toHaveLength(1);
+      },
+    );
+
+    it("cancels the pending retry when the debit becomes credit on a deleted invoice", async () => {
+      const { s, stripe, inv } = await chargedInvoice("bank");
+      expect((await s.t.request("DELETE", `/api/resources/invoices/${inv}`)).status).toBe(200);
+      const paid = s.intentEvent("payment_intent.succeeded", inv, "pi_1", 1, "us_bank_account");
+      expect((await s.webhook(paid)).status).toBe(200);
+      expect(s.retryRows(inv)[0].status).toBe("canceled");
+      // A late failure event after the credit was recorded must not hit the pre-upgrade branch.
+      const failed = s.intentEvent(
+        "payment_intent.payment_failed",
+        inv,
+        "pi_1",
+        1,
+        "us_bank_account",
+      );
+      expect((await s.webhook(failed)).status).toBe(200);
+      expect(s.events("invoice.autobill_failed")).toHaveLength(0);
+      await s.retries(due());
+      expect(stripe.charges()).toHaveLength(1);
+    });
+
+    it("keeps a scheduled bank retry intact if a failure webhook arrives after an immediate refusal without a PaymentIntent", async () => {
+      const s = await setup();
+      s.saveMethod("us_bank_account");
+      const stripe = fakeStripe({ charges: ["decline-no-pi", "succeed"] });
+      const inv = s.sentInvoice(100);
+      await s.charge(inv);
+      expect(s.state(inv)).toMatchObject({ status: "retrying", paymentIntentId: null });
+      expect(s.retryRows(inv)[0]).toMatchObject({ status: "scheduled", amountMinor: 10000 });
+      // A webhook with the PaymentIntent arrives later: idempotent, not the pre-upgrade branch.
+      const event = s.intentEvent(
+        "payment_intent.payment_failed",
+        inv,
+        "pi_1",
+        1,
+        "us_bank_account",
+      );
+      expect((await s.webhook(event)).status).toBe(200);
+      expect(s.state(inv)).toMatchObject({ status: "retrying", paymentIntentId: "pi_1" });
+      expect(s.events("invoice.autobill_failed")).toHaveLength(0);
+      expect(s.events("invoice.autobill_retrying")).toHaveLength(1);
+      await s.retries(due());
+      expect(stripe.charges()).toHaveLength(2);
+    });
+
+    it("ignores a failed response if the success webhook already arrived before Stripe answered", async () => {
+      const s = await setup();
+      s.saveMethod("us_bank_account");
+      const inv = s.sentInvoice(100);
+      fakeStripe({
+        charges: ["decline"],
+        beforeAnswer: async () => {
+          const paid = s.intentEvent("payment_intent.succeeded", inv, "pi_1", 1, "us_bank_account");
+          expect((await s.webhook(paid)).status).toBe(200);
+        },
+      });
+      await s.charge(inv);
+      expect(s.state(inv)).toMatchObject({ status: "paid", paymentIntentId: "pi_1" });
+      expect(s.events("invoice.autobill_failed")).toHaveLength(0);
+      expect(s.retryRows(inv)).toHaveLength(0);
+    });
+
+    it("requires a manual retry for a debit pending before this version", async () => {
+      const { s, stripe, inv, byCheck, failDebit } = await chargedInvoice("bank");
+      s.t.db
+        .delete(schema.autobillRetries)
+        .where(eq(schema.autobillRetries.invoiceSourceId, inv))
+        .run();
+      const id = await byCheck(100);
+      expect((await s.t.request("DELETE", `/api/resources/payments/${id}`)).status).toBe(200);
+      await failDebit();
+      await s.retries(due());
+      expect(stripe.charges()).toHaveLength(1);
+      expect(await autopay(s, inv)).toMatchObject({
+        status: "failed",
+        canRetry: true,
+        retryAt: null,
+        message: expect.stringMatching(/Retry payment/),
+      });
+      expect(s.events("invoice.autobill_failed")).toHaveLength(1);
+      await s.deliver();
+      expect(s.sends.map((mail) => mail.text)).toEqual([expect.stringContaining("Retry payment")]);
+      expect((await s.t.request("POST", `/api/invoices/${inv}/autopay`, {})).status).toBe(200);
+      expect(stripe.charges()).toHaveLength(2);
+    });
+
+    it("doesn't email 'still unpaid' when a pre-upgrade debit fails on an already-paid invoice", async () => {
+      const { s, stripe, inv, byCheck, failDebit } = await chargedInvoice("bank");
+      s.t.db
+        .delete(schema.autobillRetries)
+        .where(eq(schema.autobillRetries.invoiceSourceId, inv))
+        .run();
+      await byCheck(100);
+      await failDebit();
+      await s.retries(due());
+      expect(stripe.charges()).toHaveLength(1);
+      expect(s.state(inv).status).toBe("failed");
+      expect(s.events("invoice.autobill_failed")).toHaveLength(0);
+      await s.deliver();
+      expect(s.sends).toHaveLength(0);
+    });
+
+    it("emails 'automatic debit' for a pre-upgrade bank debit webhook without payment_method_type", async () => {
+      const { s, inv } = await chargedInvoice("bank");
+      s.t.db
+        .delete(schema.autobillRetries)
+        .where(eq(schema.autobillRetries.invoiceSourceId, inv))
+        .run();
+      const event = s.intentEvent(
+        "payment_intent.payment_failed",
+        inv,
+        "pi_1",
+        1,
+        "us_bank_account",
+      );
+      Reflect.deleteProperty(event.data.object.metadata, "payment_method_type");
+      expect((await s.webhook(event)).status).toBe(200);
+      await s.deliver();
+      expect(s.sends.map((mail) => mail.text)).toEqual([
+        expect.stringContaining("The automatic debit for invoice"),
+      ]);
+    });
+
+    it("still retries a card failure even if the invoice had a bank debit earlier", async () => {
+      const { s, stripe, inv } = await chargedInvoice("bank");
+      // Simulate the earlier bank debit's pending row gone (e.g. cleared) while autobill still has method: "bank".
+      s.t.db
+        .delete(schema.autobillRetries)
+        .where(eq(schema.autobillRetries.invoiceSourceId, inv))
+        .run();
+      const cardFailed = s.intentEvent("payment_intent.payment_failed", inv, "pi_card", 1, "card");
+      expect((await s.webhook(cardFailed)).status).toBe(200);
+      expect(s.state(inv)).toMatchObject({ status: "retrying", paymentIntentId: "pi_card" });
+      expect(s.retryRows(inv)[0]).toMatchObject({ status: "scheduled", amountMinor: 10000 });
+      expect(s.events("invoice.autobill_failed")).toHaveLength(0);
+      expect(s.events("invoice.autobill_retrying")).toHaveLength(1);
+      await s.retries(due());
+      expect(stripe.charges()).toHaveLength(2);
+    });
+
+    it("respects a lower invoice and a client merge during the debit", async () => {
+      const { s, stripe, inv, failDebit } = await chargedInvoice("bank");
+      const keep = await otherClient(s, false);
+      const merged = await s.t.request("POST", `/api/clients/${keep}/merge`, {
+        duplicateSourceId: s.client.sourceId,
+      });
+      expect(merged.status, JSON.stringify(merged.json)).toBe(200);
+      const lowered = await s.t.request("PUT", `/api/resources/invoices/${inv}`, {
+        lines: [{ name: "Consulting", qty: 1, unitCost: 70 }],
+      });
+      expect(lowered.status).toBe(200);
+      await failDebit();
+      expect(s.retryRows(inv)[0]).toMatchObject({ clientSourceId: keep, amountMinor: 7000 });
+      await s.retries(due());
+      expect(stripe.charges()[1].params.get("customer")).toBe("cus_1");
+      expect(stripe.charges()[1].params.get("amount")).toBe("7000");
+    });
+
+    it("doesn't retry a pending debit against a different client", async () => {
+      const { s, stripe, inv, failDebit } = await chargedInvoice("bank");
+      const moved = await s.t.request("PUT", `/api/resources/invoices/${inv}`, {
+        clientSourceId: await otherClient(s),
+      });
+      expect(moved.status).toBe(200);
+      await failDebit();
+      expect(await autopay(s, inv)).toMatchObject({ retryWontCharge: "client" });
+      expect(s.events("invoice.autobill_retrying")).toHaveLength(0);
+      await s.retries(due());
+      expect(stripe.charges()).toHaveLength(1);
+      expect(String(s.state(inv).message)).not.toContain("no card was charged");
+      await s.deliver();
+      expect(s.sends.map((mail) => mail.text)).toEqual([
+        expect.not.stringContaining("no card was charged"),
+      ]);
+    });
+
+    it("refuses Retry payment while a bank debit is pending, and replaces any leftover pending row once failed", async () => {
+      const { s, stripe, inv } = await chargedInvoice("bank");
+      // While the debit is genuinely pending in Stripe, Retry payment is refused and keeps the row.
+      const blocked = await s.t.request("POST", `/api/invoices/${inv}/autopay`, {});
+      expect(blocked.status).toBe(409);
+      expect(s.retryRows(inv)[0].status).toBe("pending");
+      // If a pending row ever lingers after the invoice state is failed, Retry payment replaces it.
+      const raw = s.invoice(inv).rawJson as Record<string, any>;
+      s.t.db
+        .update(schema.invoices)
+        .set({ rawJson: { ...raw, autobill: { ...raw.autobill, status: "failed" } } })
+        .where(eq(schema.invoices.sourceId, inv))
+        .run();
+      const retried = await s.t.request("POST", `/api/invoices/${inv}/autopay`, {});
+      expect(retried.status, JSON.stringify(retried.json)).toBe(200);
+      expect(stripe.charges()).toHaveLength(2);
+      expect(s.retryRows(inv)[0]).toMatchObject({ attempt: 2, trigger: "manual", status: "done" });
+    });
+
+    it("clears or handles pending rows across network errors, removed accounts, online-off, and delete/restore", async () => {
+      // 1. Deleted and restored while pending still honors the payment limit.
+      const restored = await chargedInvoice("bank");
+      expect(
+        (await restored.s.t.request("DELETE", `/api/resources/invoices/${restored.inv}`)).status,
+      ).toBe(200);
+      expect(
+        (
+          await restored.s.t.request("POST", "/api/invoices/bulk", {
+            action: "restore",
+            sourceIds: [restored.inv],
+          })
+        ).status,
+      ).toBe(200);
+      const id = await restored.byCheck(100);
+      expect((await restored.s.t.request("DELETE", `/api/resources/payments/${id}`)).status).toBe(
+        200,
+      );
+      await restored.failDebit();
+      await expectNotCharged(restored);
+
+      // 2. Removing the saved bank account while pending doesn't leave a stuck pending row.
+      const removed = await chargedInvoice("bank");
+      expect(
+        (
+          await removed.s.t.request(
+            "DELETE",
+            `/api/clients/${removed.s.client.sourceId}/saved-card`,
+          )
+        ).status,
+      ).toBe(200);
+      await removed.failDebit();
+      await removed.s.retries(due());
+      expect(removed.stripe.charges()).toHaveLength(1);
+      expect(removed.s.retryRows(removed.inv)[0].status).toBe("done");
+
+      // 3. Turning off online payments while pending skips cleanly without a stuck pending row.
+      const turnedOff = await chargedInvoice("bank");
+      expect(
+        (
+          await turnedOff.s.t.request("PUT", `/api/resources/invoices/${turnedOff.inv}`, {
+            onlinePaymentsEnabled: false,
+          })
+        ).status,
+      ).toBe(200);
+      await turnedOff.failDebit();
+      await turnedOff.s.retries(due());
+      expect(turnedOff.stripe.charges()).toHaveLength(1);
+      expect(turnedOff.s.retryRows(turnedOff.inv)[0].status).toBe("done");
+
+      // 4. Clearing a network_error bank debit via reconcile deletes the pending row so Retry payment works.
+      const s = await setup();
+      s.saveMethod("us_bank_account");
+      const inv = s.sentInvoice(100);
+      fakeStripe({ down: true });
+      const started = await autoBillInvoice(s.t.db, STRIPE, inv, {
+        recordEvent: s.t.services.recordEvent,
+      });
+      expect(started.status).toBe("failed");
+      expect(s.state(inv).status).toBe("pending");
+      expect(s.retryRows(inv)[0].status).toBe("pending");
+      const after = fakeStripe({ charges: ["succeed"] });
+      const outcome = await reconcileSavedCharge(
+        { db: s.t.db, sqlite: s.t.sqlite, services: s.t.services },
+        STRIPE,
+        inv,
+        { now: Date.now() + SAVED_CHARGE_GIVE_UP_MS + 1000 },
+      );
+      expect(outcome).toBe("cleared");
+      expect(s.retryRows(inv)).toHaveLength(0);
+      const manual = await s.t.request("POST", `/api/invoices/${inv}/autopay`, {});
+      expect(manual.status, JSON.stringify(manual.json)).toBe(200);
+      expect(after.charges()).toHaveLength(1);
+    });
+
+    it.each([
+      ["card", "KWD", 40.125, 59875, "59870", "59.870"],
+      ["bank", "KWD", 40.125, 59875, "59870", "59.870"],
+      ["bank", "JPY", 40, 6000, "60", "60.00"],
+    ] as const)(
+      "keeps a partial %s retry under the %s limit",
+      async (method, currencyCode, amount, limit, charged, shown) => {
+        const s = await setup();
+        const stripe = fakeStripe({
+          charges: [method === "bank" ? "processing" : "decline", "succeed"],
+        });
+        s.saveMethod(method === "bank" ? "us_bank_account" : "card");
+        const inv = s.sentInvoice(100);
+        const path = `/api/resources/invoices/${inv}`;
+        expect((await s.t.request("PUT", path, { currencyCode })).status).toBe(200);
+        await s.charge(inv);
+        const paid = await s.t.request("POST", "/api/resources/payments", {
+          invoiceSourceId: inv,
+          amount,
+          currencyCode,
+          type: "Check",
+          date: "2027-01-05",
+        });
+        expect(paid.status).toBe(201);
+        await s.t.request("DELETE", `/api/resources/payments/${paid.json.data.sourceId}`);
+        if (method === "bank") {
+          const event = s.intentEvent(
+            "payment_intent.payment_failed",
+            inv,
+            "pi_1",
+            1,
+            "us_bank_account",
+          );
+          event.data.object.currency = currencyCode.toLowerCase();
+          event.data.object.amount = Number(stripe.charges()[0].params.get("amount"));
+          expect((await s.webhook(event)).status).toBe(200);
+        }
+        expect(s.retryRows(inv)[0].amountMinor).toBe(limit);
+        const before = await autopay(s, inv);
+        await s.retries(due());
+        expect(stripe.charges()[1].params.get("amount")).toBe(charged);
+        expect(before.retryAmount).toBe(shown);
+      },
+    );
 
     it("checks the original debit when the failure event has no amount", async () => {
       const s = await setup();
@@ -1307,7 +1735,7 @@ describe("a scheduled retry charges only the client and amount that were decline
     });
 
     it("isn't changed by an invoice lowered by mistake and put back", async () => {
-      const { s, stripe, inv } = await declinedInvoice();
+      const { s, stripe, inv } = await chargedInvoice("card");
       for (const unitCost of [10, 100]) {
         const res = await s.t.request("PUT", `/api/resources/invoices/${inv}`, {
           lines: [{ name: "Consulting", qty: 1, unitCost }],
@@ -1323,7 +1751,7 @@ describe("a scheduled retry charges only the client and amount that were decline
         [100, null],
         [40, "6000"],
       ] as const) {
-        const { s, stripe, inv, byCheck } = await declinedInvoice();
+        const { s, stripe, inv, byCheck } = await chargedInvoice("card");
         s.t.db
           .update(schema.autobillRetries)
           .set({ clientSourceId: null, amountMinor: null, currency: null })

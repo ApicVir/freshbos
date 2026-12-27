@@ -111,7 +111,7 @@ describe("AutoPay retry notice", () => {
     expect(
       autoPayRetryingText({ ...declined, retryAmount: "100.00" }, "Visa ending 4242", null, "USD"),
     ).toMatch(
-      /will be tried again within 24 hours for .*100\.00, the amount that was declined less anything paid since\./,
+      /will be tried again within 24 hours for .*100\.00, the amount that stayed unpaid since AutoPay started\./,
     );
   });
 
@@ -122,6 +122,6 @@ describe("AutoPay retry notice", () => {
       null,
     );
     expect(text).not.toMatch(/will be tried again/);
-    expect(text).toMatch(/was paid since, so it won't be charged again automatically/);
+    expect(text).toMatch(/was paid another way, so it won't be charged again automatically/);
   });
 });

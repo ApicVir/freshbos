@@ -5945,8 +5945,7 @@ export function recomputeInvoiceBalances(
     .where(eq(invoices.sourceId, invoiceSourceId))
     .run();
 
-  // Money in since AutoPay was declined: its planned retry charges no more than what that left to
-  // pay, also when the money goes back out (a refund, a deleted payment) before the retry is due.
+  // Count payments from the start of a bank debit, even if refunded before the bank answers.
   if (paidAmount > num(inv.paidAmount)) {
     const owed = currencyMinor(outstandingAmount, currency);
     db.update(autobillRetries)
@@ -5956,7 +5955,7 @@ export function recomputeInvoiceBalances(
       .where(
         and(
           eq(autobillRetries.invoiceSourceId, invoiceSourceId),
-          eq(autobillRetries.status, "scheduled"),
+          inArray(autobillRetries.status, ["pending", "scheduled"]),
         ),
       )
       .run();
