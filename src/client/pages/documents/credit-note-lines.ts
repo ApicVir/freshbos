@@ -333,7 +333,7 @@ export function creditNotePreviewLines(
           taxRate1: lines[i].taxPercent1,
           taxRate2: lines[i].taxPercent2,
         })),
-        {},
+        { currencyCode: creditNote.currencyCode },
       );
       if (toMinor(saved.total, scale) === toMinor(amount, scale)) {
         return {

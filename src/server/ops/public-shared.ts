@@ -406,7 +406,11 @@ export function totalsFor(
   total: string | null,
   currency?: string | null,
 ) {
-  const totals = storedDocumentTotals(lines, { discountTotal, amount: total });
+  const totals = storedDocumentTotals(lines, {
+    discountTotal,
+    amount: total,
+    currencyCode: currency,
+  });
   return {
     subtotal: storedMoney(totals.subtotal, currency),
     taxTotal: storedMoney(totals.taxTotal, currency),

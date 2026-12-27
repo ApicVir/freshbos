@@ -2,7 +2,7 @@
 import { fromMinor, toMinor } from "./business";
 import { taxesOnAmountMinor } from "./document-math";
 import { booleanFlag } from "./freshbooks-flags";
-import { currencyMinor, formatCurrencyMinor, lineAmountIn, storedMoney } from "./money";
+import { currencyMinor, formatCurrencyMinor, lineAmountIn, moneyScale, storedMoney } from "./money";
 
 export type TaxTotal = {
   name: string;
@@ -94,12 +94,14 @@ function money(v: unknown): number {
  */
 export function storedDocumentTotals(
   lines: StoredLine[],
-  doc: { discountTotal?: unknown; amount?: unknown },
+  doc: { discountTotal?: unknown; amount?: unknown; currencyCode?: string | null },
   taxNumbers?: Record<string, string | undefined>,
 ): StoredTotals {
+  // Imported lines can carry extra digits. Add the amounts as shown in the document currency.
+  const scale = moneyScale(doc.currencyCode);
   const taxMap = new Map<string, { name: string; percent: number; minor: number }>();
   const add = (rawName: unknown, rate: unknown, amount: unknown) => {
-    const minor = toMinor(money(amount), 3);
+    const minor = toMinor(money(amount), scale);
     if (!minor) return;
     const name = String(rawName ?? "").trim() || "Tax";
     const pct = n(rate);
@@ -110,22 +112,21 @@ export function storedDocumentTotals(
   };
   let subtotalMinor = 0;
   for (const l of lines) {
-    subtotalMinor += toMinor(money(l.amount), 3);
+    subtotalMinor += toMinor(money(l.amount), scale);
     add(l.taxName1, l.taxRate1, l.taxAmount1);
     add(l.taxName2, l.taxRate2, l.taxAmount2);
   }
   const taxMinor = Array.from(taxMap.values()).reduce((a, t) => a + t.minor, 0);
-  const discountMinor = Math.abs(toMinor(money(doc.discountTotal), 3));
+  const discountMinor = Math.abs(toMinor(money(doc.discountTotal), scale));
   const totalMinor =
     doc.amount != null && doc.amount !== ""
-      ? toMinor(money(doc.amount), 3)
+      ? toMinor(money(doc.amount), scale)
       : subtotalMinor - discountMinor + taxMinor;
   return {
-    // In thousandths: exact for 2- and 3-decimal amounts alike (#460).
-    subtotal: fromMinor(subtotalMinor, 3),
-    discountAmount: fromMinor(discountMinor, 3),
-    taxes: taxesFromMap(taxMap, taxNumbers, 3),
-    taxTotal: fromMinor(taxMinor, 3),
-    total: fromMinor(totalMinor, 3),
+    subtotal: fromMinor(subtotalMinor, scale),
+    discountAmount: fromMinor(discountMinor, scale),
+    taxes: taxesFromMap(taxMap, taxNumbers, scale),
+    taxTotal: fromMinor(taxMinor, scale),
+    total: fromMinor(totalMinor, scale),
   };
 }

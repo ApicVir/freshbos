@@ -55,6 +55,26 @@ describe.each([
   ["invoices", renderInvoicePdfHtml, generateInvoicePdfBuffer],
   ["estimates", renderEstimatePdfHtml, generateEstimatePdfBuffer],
 ] as const)("%s", (kind, html, pdf) => {
+  it("adds imported lines at the currency's precision before showing the subtotal", async () => {
+    const price = { amount: "10.005", code: "USD" };
+    imported(kind, {
+      id: 502,
+      invoiceid: 502,
+      estimateid: 502,
+      create_date: "2026-06-01",
+      currency_code: "USD",
+      amount: { amount: "20.02", code: "USD" },
+      vis_state: 0,
+      lines: [1, 2].map((lineid) => ({ lineid, qty: "1", unit_cost: price, amount: price })),
+    });
+    const { token } = await api("GET", `${kind}/502/share-link`);
+    const { totals } = await api("GET", `public/${kind}/${token}`);
+    expect(totals.subtotal).toBe("20.02");
+    expect(html(app.db, "502")).toMatch(/Subtotal<\/td>\s*<td class="val">\$20\.02/);
+    const text = pdfTextBoxes(new Uint8Array(pdf(app.db, "502")!)).map((b) => b.text);
+    expect(text[text.indexOf("Subtotal") + 1]).toBe("$20.02");
+  });
+
   it.each([
     [
       "with tax",

@@ -71,7 +71,7 @@ function storedSheetTotals(lines: unknown, doc: Raw, business?: unknown) {
   const rows = Array.isArray(lines) ? (lines as Raw[]) : [];
   const t = storedDocumentTotals(
     rows,
-    { discountTotal: doc.discountTotal, amount: doc.amount },
+    { discountTotal: doc.discountTotal, amount: doc.amount, currencyCode: str(doc.currencyCode) },
     businessTaxNumbers(business),
   );
   const discountPercent = num(doc.discountValue);
