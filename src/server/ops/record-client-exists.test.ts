@@ -56,6 +56,36 @@ describe("a record's client must exist", () => {
     });
   }
 
+  it("a synced timer can't start on or move to a missing client", async () => {
+    const { app, acme } = await setup();
+    const save = (clientSourceId: string) =>
+      app.request("PUT", "/api/timer", {
+        running: true,
+        elapsedSec: 0,
+        startedAtMs: Date.now(),
+        clientSourceId,
+      });
+    expect((await save("999999")).status).toBe(400);
+    expect((await app.request("GET", "/api/timer")).json.data).toBeNull();
+    expect((await save(acme)).status).toBe(200);
+    expect((await save("999999")).status).toBe(400);
+    expect((await app.request("GET", "/api/timer")).json.data.clientSourceId).toBe(acme);
+    app.sqlite.prepare("UPDATE time_entries SET client_source_id = '777'").run();
+    expect((await save("777")).status).toBe(200);
+    const logged = await app.request("POST", "/api/resources/timeEntries/new/actions/stop_timer", {
+      duration: 120,
+    });
+    expect(logged.json.data.clientSourceId).toBe("777");
+    const resumed = await app.request("PUT", "/api/timer", {
+      running: true,
+      elapsedSec: 120,
+      startedAtMs: Date.now(),
+      resumeEntryId: logged.json.data.sourceId,
+      clientSourceId: "777",
+    });
+    expect(resumed.status).toBe(200);
+  });
+
   it("a bulk change to a client that doesn't exist changes no expense", async () => {
     const { app, acme } = await setup();
     const sourceIds: string[] = [];
