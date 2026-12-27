@@ -4,7 +4,8 @@
  * pages, statements, API and MCP lookups work, without appearing in the everyday client list or
  * receiving automated emails. Unused deleted clients (like 6112) stay out. All data is fictional.
  */
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { missingReferencedClientIds } from "../../importers/records";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { createFakeFreshBooks } from "./fake-freshbooks";
 import type { FakeFreshBooksOptions } from "./fake-freshbooks";
@@ -410,6 +411,18 @@ describe("clients deleted in FreshBooks whose records stay live", () => {
           .get() as { v: number }
       ).v,
     ).toBe(0);
+  });
+
+  it("looks for missing clients within Durable Object SQLite's limit of 5 SELECTs in a UNION", async () => {
+    const { app } = await setup();
+    // better-sqlite3 allows 500, so a longer UNION passes here and stops every import once deployed.
+    const prepare = vi.spyOn(app.sqlite, "prepare");
+    missingReferencedClientIds(app.sqlite);
+    const statements = prepare.mock.calls.map(([query]) => query);
+    prepare.mockRestore();
+    expect(statements.length).toBeGreaterThan(0);
+    for (const query of statements)
+      expect((query.match(/\bUNION\b/g) ?? []).length + 1, query).toBeLessThanOrEqual(5);
   });
 
   it("respects local client id conflicts, ignores lock date for clients, survives search[vis_state] refusal, and avoids unnecessary calls", async () => {

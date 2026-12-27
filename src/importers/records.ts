@@ -506,53 +506,55 @@ export function missingClientIdsFromRecords(
   return missing;
 }
 
+/** The client of every live row that can carry one, a table at a time. */
+const LIVE_CLIENT_REFERENCES = [
+  ...[
+    "invoices",
+    "estimates",
+    "payments",
+    "credit_notes",
+    "expenses",
+    "recurring_profiles",
+    "other_incomes",
+  ].map(
+    (table) =>
+      `SELECT client_source_id AS cid FROM ${table} WHERE COALESCE(visibility_state, 0) != 1`,
+  ),
+  `SELECT COALESCE(
+     NULLIF(client_source_id, ''),
+     CASE WHEN json_valid(raw_json) THEN CAST(json_extract(raw_json, '$.client_id') AS TEXT) END
+   ) AS cid FROM projects
+   WHERE COALESCE(CASE WHEN json_valid(raw_json) THEN json_extract(raw_json, '$.vis_state') END, 0) != 1`,
+  `SELECT COALESCE(
+     NULLIF(client_source_id, ''),
+     CASE WHEN json_valid(raw_json) THEN CAST(json_extract(raw_json, '$.client_id') AS TEXT) END
+   ) AS cid FROM time_entries
+   WHERE COALESCE(CASE WHEN json_valid(raw_json) THEN json_extract(raw_json, '$.vis_state') END, 0) != 1
+     AND COALESCE(CASE WHEN json_valid(raw_json) THEN json_extract(raw_json, '$.active') END, 1) != 0`,
+  `SELECT CASE WHEN json_valid(template_json) THEN CAST(json_extract(template_json, '$.clientSourceId') AS TEXT) END AS cid
+   FROM recurring_expenses
+   WHERE COALESCE(CASE WHEN json_valid(raw_json) THEN json_extract(raw_json, '$.vis_state') END, 0) != 1`,
+  "SELECT client_source_id AS cid FROM journal_entry_details",
+];
+
 /**
  * Client ids referenced by live rows in SQLite that have no row in `clients` (active, archived or
- * deleted). Shared by the in-app import, CLI import and `freshbooks:validate`.
+ * deleted). Shared by the in-app import, CLI import and `freshbooks:validate`. One statement per
+ * table: Durable Object SQLite refuses a UNION of more than 5 SELECTs.
  */
 export function missingReferencedClientIds(sqlite: SqliteDatabase): Set<string> {
-  const rows = sqlite
-    .prepare(
-      `WITH refs(cid) AS (
-         SELECT client_source_id FROM invoices WHERE COALESCE(visibility_state, 0) != 1
-         UNION
-         SELECT client_source_id FROM estimates WHERE COALESCE(visibility_state, 0) != 1
-         UNION
-         SELECT client_source_id FROM payments WHERE COALESCE(visibility_state, 0) != 1
-         UNION
-         SELECT client_source_id FROM credit_notes WHERE COALESCE(visibility_state, 0) != 1
-         UNION
-         SELECT COALESCE(
-           NULLIF(client_source_id, ''),
-           CASE WHEN json_valid(raw_json) THEN NULLIF(CAST(json_extract(raw_json, '$.client_id') AS TEXT), '') END
-         ) FROM projects
-           WHERE COALESCE(CASE WHEN json_valid(raw_json) THEN json_extract(raw_json, '$.vis_state') END, 0) != 1
-         UNION
-         SELECT COALESCE(
-           NULLIF(client_source_id, ''),
-           CASE WHEN json_valid(raw_json) THEN NULLIF(CAST(json_extract(raw_json, '$.client_id') AS TEXT), '') END
-         ) FROM time_entries
-           WHERE COALESCE(CASE WHEN json_valid(raw_json) THEN json_extract(raw_json, '$.vis_state') END, 0) != 1
-             AND COALESCE(CASE WHEN json_valid(raw_json) THEN json_extract(raw_json, '$.active') END, 1) != 0
-         UNION
-         SELECT client_source_id FROM expenses WHERE COALESCE(visibility_state, 0) != 1
-         UNION
-         SELECT client_source_id FROM recurring_profiles WHERE COALESCE(visibility_state, 0) != 1
-         UNION
-         SELECT CASE WHEN json_valid(template_json) THEN CAST(json_extract(template_json, '$.clientSourceId') AS TEXT) END
-           FROM recurring_expenses
-           WHERE COALESCE(CASE WHEN json_valid(raw_json) THEN json_extract(raw_json, '$.vis_state') END, 0) != 1
-         UNION
-         SELECT client_source_id FROM other_incomes WHERE COALESCE(visibility_state, 0) != 1
-         UNION
-         SELECT client_source_id FROM journal_entry_details
-       )
-       SELECT DISTINCT cid FROM refs
-       WHERE cid IS NOT NULL AND cid != '' AND cid != '0'
-         AND NOT EXISTS (SELECT 1 FROM clients c WHERE c.source_id = refs.cid)`,
-    )
-    .all() as Array<{ cid: string }>;
-  return new Set(rows.map((r) => r.cid));
+  const missing = new Set<string>();
+  for (const references of LIVE_CLIENT_REFERENCES) {
+    const rows = sqlite
+      .prepare(
+        `SELECT DISTINCT cid FROM (${references}) refs
+         WHERE cid IS NOT NULL AND cid != '' AND cid != '0'
+           AND NOT EXISTS (SELECT 1 FROM clients c WHERE c.source_id = refs.cid)`,
+      )
+      .all() as Array<{ cid: string }>;
+    for (const { cid } of rows) missing.add(cid);
+  }
+  return missing;
 }
 
 export type ArchivedDeletedClientsResult = {
