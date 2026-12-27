@@ -2298,6 +2298,92 @@ function buildReport(
         : `${count} payments from credit (${totalText}) could not be matched to a client credit, so they aren't counted here.`,
     ];
   };
+  /**
+   * Prepayment credits whose arrival payment was already counted as cash income in a period
+   * locked before this fix (prepaymentsAsCash was true, importedPrepaymentsMatched was not).
+   */
+  const getLockedCountedPrepaymentIds = lazy(() => {
+    const ids = new Set<string>();
+    const importedRule = getImportedPrepaymentRule();
+    const prepayRule = getPrepaymentRule();
+    const prepays = getPrepaymentCreditIds();
+    for (const p of getPayments()) {
+      if (p.visibilityState === 1 || !p.creditFunding || !p.creditNoteSourceId) continue;
+      if (importedRule(p.date)) continue;
+      if (prepays.has(p.creditNoteSourceId) && prepayRule(p.date)) {
+        ids.add(p.creditNoteSourceId);
+      }
+    }
+    return ids;
+  });
+  type LockedPrepaymentReversal = {
+    clientSourceId: string | null;
+    clientFallbackName?: string;
+    currencyCode: string;
+    date: string;
+    amount: number;
+    amountThousandths: number;
+  };
+  /**
+   * Open-period uses and refunds of a prepayment whose arrival was already counted as cash income
+   * in a locked period: taking that amount back out of cash income avoids double-counting across
+   * periods while still reporting the invoice's full sales tax in the period it was paid.
+   */
+  const getLockedPrepaymentReversals = lazy((): LockedPrepaymentReversal[] => {
+    const lockedIds = getLockedCountedPrepaymentIds();
+    if (lockedIds.size === 0) return [];
+    const importedRule = getImportedPrepaymentRule();
+    const out: LockedPrepaymentReversal[] = [];
+    for (const s of getCashPaymentSlices()) {
+      if (
+        !s.paidInCash ||
+        s.payment.creditFunding ||
+        !s.creditNoteSourceId ||
+        !lockedIds.has(s.creditNoteSourceId) ||
+        !importedRule(s.payment.date) ||
+        s.amountThousandths <= 0
+      )
+        continue;
+      out.push({
+        clientSourceId: s.payment.clientSourceId,
+        clientFallbackName: s.payment.clientFallbackName,
+        currencyCode: s.payment.currencyCode,
+        date: s.payment.date,
+        amount: s.amount,
+        amountThousandths: s.amountThousandths,
+      });
+    }
+    for (const cn of getCreditRows()) {
+      if (!lockedIds.has(cn.sourceId)) continue;
+      if (allowClient && !allowClient(cn.clientSourceId ?? null)) continue;
+      const cnCurrency = (cn.currencyCode || baseCurrency).toUpperCase();
+      for (const r of creditRefunds(cn.rawJson)) {
+        const rDate = (r.date ?? "").slice(0, 10);
+        if (!rDate || !importedRule(rDate)) continue;
+        const amtThousandths = Math.max(0, toThousandths(r.amount));
+        if (amtThousandths <= 0) continue;
+        out.push({
+          clientSourceId: cn.clientSourceId ?? null,
+          currencyCode: cnCurrency,
+          date: rDate,
+          amount: minorToAmount(amtThousandths, 3),
+          amountThousandths: amtThousandths,
+        });
+      }
+    }
+    return out;
+  });
+  const lockedPrepaymentNotes = (): string[] => {
+    const inPeriod = getLockedPrepaymentReversals().filter(
+      (r) => r.currencyCode === currency && inRange(r.date, period.start, period.end),
+    );
+    if (inPeriod.length === 0) return [];
+    const totalThousandths = inPeriod.reduce((sum, r) => sum + r.amountThousandths, 0);
+    const totalText = `${moneyText(minorToAmount(totalThousandths, 3), currency)} ${currency}`;
+    return [
+      `Reduced by ${totalText} for prepayments already counted as income in a locked period.`,
+    ];
+  };
   /** Each sales credit application, as the credit's side of it: a negative receipt on the credit. */
   const getCreditApplications = lazy(() =>
     getCashPaymentSlices()
@@ -2673,6 +2759,15 @@ function buildReport(
             if (billed !== 0)
               billedExpensesMonthly[idx] = addMoney(billedExpensesMonthly[idx], billed);
           }
+        }
+        // Take back out of cash income any open-period use or refund of a prepayment whose arrival
+        // was already counted as income in a locked period, so totals across periods don't double.
+        for (const rev of getLockedPrepaymentReversals()) {
+          if (rev.currencyCode !== currency || !inRange(rev.date, period.start, period.end))
+            continue;
+          totalSales = addMoney(totalSales, -rev.amount);
+          const idx = bucketIndex(rev.date);
+          if (idx >= 0) salesMonthly[idx] = addMoney(salesMonthly[idx], -rev.amount);
         }
         // A refund of an online payment: income given back on the refund's date (#712). A
         // zero-total exchange invoice: its signed net on its date (#872).
@@ -3383,6 +3478,7 @@ function buildReport(
             isCash
               ? "Also includes other income, bills when paid, and manual journal entries to income and expense accounts. Payments opens Payments Collected, which lists each payment with its sales tax; an overpayment credit counts here when it is applied to an invoice."
               : "Also includes credit notes, other income, bills, and manual journal entries to income and expense accounts, so net profit matches Current Year Earnings on the Balance Sheet.",
+            ...(isCash ? lockedPrepaymentNotes() : []),
             ...(isCash ? unmatchedCreditNotes() : []),
             ...breakdownNotes,
           ],
@@ -5327,6 +5423,11 @@ function buildReport(
               s.payment.date,
             );
           }
+          for (const rev of getLockedPrepaymentReversals()) {
+            if (rev.currencyCode !== currency || !inRange(rev.date, period.start, period.end))
+              continue;
+            add(rev.clientSourceId, rev.clientFallbackName, -rev.amount, rev.date);
+          }
         } else {
           for (const inv of getInvoiceData().invoices) {
             if (inv.visibilityState === 1 || inv.status === "1" || inv.status === "draft") continue;
@@ -5458,6 +5559,7 @@ function buildReport(
               `${OTHER_INCOME_ROW} is income recorded under Other Income (or a journal entry) with no client assigned. It is included so the total equals Total Income on the Profit and Loss.`,
             ]
           : []),
+        ...(!outstandingMode && isCash ? lockedPrepaymentNotes() : []),
         ...(!outstandingMode && isCash ? unmatchedCreditNotes() : []),
         ...breakdownNotes,
       ];

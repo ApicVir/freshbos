@@ -543,33 +543,360 @@ describe("imported prepayment edge cases", () => {
     expect(card(pcDec, "Refunded")).toBe(200);
   });
 
-  it("keeps figures for a period locked before this fix, while open periods use the fix", () => {
-    const { db } = seedImportedScenario("USD");
-    // Simulate a database already locked through 2025-12-31 on v0.8.37 (before importedPrepaymentsMatched).
-    writeSettingsSection(db, "accounting", { financialLockDate: "2025-12-31" });
+  /** Locks `through` with v0.8.37 settings (prepaymentsAsCash: true, no importedPrepaymentsMatched). */
+  function lockBeforeFix(db: ReturnType<typeof createTestApp>["db"], through: string) {
+    writeSettingsSection(db, "accounting", { financialLockDate: through });
     syncPeriodCloses(db);
-    const [close] = db.select().from(schema.periodCloses).all();
-    const oldSettings = { ...(close.settingsJson as Record<string, unknown>) };
-    delete oldSettings.importedPrepaymentsMatched;
-    db.update(schema.periodCloses)
-      .set({ settingsJson: oldSettings })
-      .where(eq(schema.periodCloses.id, close.id))
-      .run();
+    for (const close of db.select().from(schema.periodCloses).all()) {
+      const oldSettings = { ...(close.settingsJson as Record<string, unknown>) };
+      delete oldSettings.importedPrepaymentsMatched;
+      db.update(schema.periodCloses)
+        .set({ settingsJson: oldSettings })
+        .where(eq(schema.periodCloses.id, close.id))
+        .run();
+    }
+  }
 
-    // Locked Dec 2025 keeps the old behavior (1000 income, "—" method on credit line).
-    expect(card(runReport(db, "profit-loss", { ...DEC, method: "cash" }), "Total Income")).toBe(
-      1000,
-    );
+  it("avoids double-counting income when a prepayment arrived in a period locked before this fix", () => {
+    const { db } = seedImportedScenario("USD");
+    lockBeforeFix(db, "2025-12-31");
+
+    // Locked Dec 2025 keeps the old behavior (1000 income, "—" method on credit line, no reversal note).
+    const plDec = runReport(db, "profit-loss", { ...DEC, method: "cash" });
+    expect(card(plDec, "Total Income")).toBe(1000);
+    expect(
+      plDec.footnotes?.some((f) => /already counted as income in a locked period/i.test(f)),
+    ).toBe(false);
+    const revDec = runReport(db, "revenue-by-client", { ...DEC, method: "cash" });
+    expect(rowCell(revDec, /Total/)).toBe(1000);
+    expect(
+      Boolean(
+        revDec.footnotes?.some((f) => /already counted as income in a locked period/i.test(f)),
+      ),
+    ).toBe(false);
     const pcDec = runReport(db, "payments-collected", DEC);
     expect(
       lines(pcDec).find((r) => r.cells[1] === "Credit" && r.cells[3] !== "Credit")?.cells[3],
     ).toBe("—");
 
-    // Open Jan 2026 uses the new matching rule (500 income, 65 HST).
-    expect(card(runReport(db, "profit-loss", { ...JAN, method: "cash" }), "Total Income")).toBe(
-      500,
+    // Open Jan 2026: invoice tax is reported in full (565 collected, 500 taxable, 65 HST), and
+    // the 565 already counted in locked Dec is taken back out of income: 500 - 565 = -65.
+    const plJan = runReport(db, "profit-loss", { ...JAN, method: "cash" });
+    expect(card(plJan, "Total Income")).toBe(-65);
+    expect(
+      plJan.footnotes?.some((f) =>
+        /565\.00 USD.*already counted as income in a locked period/i.test(f),
+      ),
+    ).toBe(true);
+    const revJan = runReport(db, "revenue-by-client", { ...JAN, method: "cash" });
+    expect(rowCell(revJan, /Total/)).toBe(-65);
+    expect(
+      revJan.footnotes?.some((f) =>
+        /565\.00 USD.*already counted as income in a locked period/i.test(f),
+      ),
+    ).toBe(true);
+    const taxJan = runReport(db, "tax-summary", { ...JAN, method: "cash" });
+    expect(rowCell(taxJan, /Total Collected/, 1)).toBe(565);
+    expect(rowCell(taxJan, /^HST/, 1)).toBe(500);
+    expect(rowCell(taxJan, /^HST/, 2)).toBe(65);
+
+    // Open Feb 2026: 600 - 435 = 165, total across Dec–Feb = 1000 - 65 + 165 = 1100.
+    const plFeb = runReport(db, "profit-loss", { ...FEB, method: "cash" });
+    expect(card(plFeb, "Total Income")).toBe(165);
+    expect(
+      plFeb.footnotes?.some((f) =>
+        /435\.00 USD.*already counted as income in a locked period/i.test(f),
+      ),
+    ).toBe(true);
+    const revFeb = runReport(db, "revenue-by-client", { ...FEB, method: "cash" });
+    expect(rowCell(revFeb, /Total/)).toBe(165);
+    expect(
+      revFeb.footnotes?.some((f) =>
+        /435\.00 USD.*already counted as income in a locked period/i.test(f),
+      ),
+    ).toBe(true);
+    const plAll = runReport(db, "profit-loss", {
+      start: "2025-12-01",
+      end: "2026-02-28",
+      method: "cash",
+    });
+    expect(card(plAll, "Total Income")).toBe(1100);
+
+    // Dashboard monthly cash figures agree with Cash P&L.
+    const dash2025 = summarizeDashboard(db, "USD", { year: 2025 });
+    expect(dash2025.profitAndLoss.months.find((m) => m.month === "2025-12")!.cashCollected).toBe(
+      1000,
     );
-    expect(rowCell(runReport(db, "tax-summary", { ...JAN, method: "cash" }), /^HST/, 2)).toBe(65);
+    const dash2026 = summarizeDashboard(db, "USD", { year: 2026 });
+    expect(dash2026.profitAndLoss.months.find((m) => m.month === "2026-01")!.cashCollected).toBe(
+      -65,
+    );
+    expect(dash2026.profitAndLoss.months.find((m) => m.month === "2026-02")!.cashCollected).toBe(
+      165,
+    );
+
+    // Unlocking the period restores everything as if it had never been locked.
+    writeSettingsSection(db, "accounting", { financialLockDate: "" });
+    syncPeriodCloses(db);
+    expect(card(runReport(db, "profit-loss", { ...DEC, method: "cash" }), "Total Income")).toBe(0);
+    const plJanUnlocked = runReport(db, "profit-loss", { ...JAN, method: "cash" });
+    expect(card(plJanUnlocked, "Total Income")).toBe(500);
+    expect(
+      plJanUnlocked.footnotes?.some((f) => /already counted as income in a locked period/i.test(f)),
+    ).toBe(false);
+    expect(card(runReport(db, "profit-loss", { ...FEB, method: "cash" }), "Total Income")).toBe(
+      600,
+    );
+  });
+
+  it("takes nothing out when the arrival was locked by a start-up backfill (prepaymentsAsCash false)", () => {
+    const { db } = seedImportedScenario("USD");
+    writeSettingsSection(db, "accounting", { financialLockDate: "2025-12-31" });
+    syncPeriodCloses(db, { atStartup: true });
+
+    // Start-up backfill kept pre-#390 behavior: Dec arrival counted as 0, so nothing is reversed later.
+    expect(card(runReport(db, "profit-loss", { ...DEC, method: "cash" }), "Total Income")).toBe(0);
+    const plJan = runReport(db, "profit-loss", { ...JAN, method: "cash" });
+    expect(card(plJan, "Total Income")).toBe(500);
+    expect(
+      plJan.footnotes?.some((f) => /already counted as income in a locked period/i.test(f)),
+    ).toBe(false);
+    expect(card(runReport(db, "profit-loss", { ...FEB, method: "cash" }), "Total Income")).toBe(
+      600,
+    );
+  });
+
+  it("leaves a use inside the locked period untouched and only reverses open-period uses", () => {
+    const { db } = seedImportedScenario("USD");
+    lockBeforeFix(db, "2026-01-31");
+
+    // Both Dec arrival and Jan use are inside the locked period: Dec = 1000, Jan = 0 (no note).
+    expect(card(runReport(db, "profit-loss", { ...DEC, method: "cash" }), "Total Income")).toBe(
+      1000,
+    );
+    const plJan = runReport(db, "profit-loss", { ...JAN, method: "cash" });
+    expect(card(plJan, "Total Income")).toBe(0);
+    expect(
+      plJan.footnotes?.some((f) => /already counted as income in a locked period/i.test(f)),
+    ).toBe(false);
+
+    // Open Feb use (435 from locked prepayment + 165 check) reverses 435 -> 600 - 435 = 165.
+    const plFeb = runReport(db, "profit-loss", { ...FEB, method: "cash" });
+    expect(card(plFeb, "Total Income")).toBe(165);
+    expect(
+      plFeb.footnotes?.some((f) =>
+        /435\.00 USD.*already counted as income in a locked period/i.test(f),
+      ),
+    ).toBe(true);
+  });
+
+  it("reverses only the locked prepayment slice when one use spans a locked and an unlocked prepayment", () => {
+    const { db, acme, prepaymentId } = seedImportedScenario("USD");
+    // Shrink the locked Dec prepayment to 300, and add an unlocked Jan prepayment of 700.
+    db.update(schema.creditNotes)
+      .set({ amount: "300.00", paidAmount: "300.00" })
+      .where(eq(schema.creditNotes.sourceId, prepaymentId))
+      .run();
+    db.update(schema.payments)
+      .set({ amount: "300.00" })
+      .where(eq(schema.payments.sourceId, "81100"))
+      .run();
+    db.insert(schema.creditNotes)
+      .values({
+        sourceId: "95101",
+        clientSourceId: acme.sourceId,
+        creditNumber: "CR-0101",
+        creditType: "prepayment",
+        amount: "700.00",
+        paidAmount: "700.00",
+        remainingAmount: "0.00",
+        currencyCode: "USD",
+        date: "2026-01-05",
+        status: "created",
+        displayStatus: "created",
+        v3Status: "created",
+        visibilityState: 0,
+        rawJson: { credit_type: "prepayment", refunds: [] },
+      })
+      .run();
+    db.insert(schema.payments)
+      .values({
+        sourceId: "81104",
+        invoiceSourceId: null,
+        clientSourceId: acme.sourceId,
+        type: "Check",
+        creditNoteSourceId: "95101",
+        fromCredit: false,
+        currencyCode: "USD",
+        amount: "700.00",
+        date: "2026-01-05",
+        visibilityState: 0,
+        rawJson: {},
+      })
+      .run();
+
+    lockBeforeFix(db, "2025-12-31");
+
+    // Dec (locked): 300.
+    expect(card(runReport(db, "profit-loss", { ...DEC, method: "cash" }), "Total Income")).toBe(
+      300,
+    );
+    // Jan (open): 565 payment takes 300 from locked 95100 and 265 from open 95101.
+    // Income: 500 - 300 = 200; HST: full 65; note names 300.00 USD.
+    const plJan = runReport(db, "profit-loss", { ...JAN, method: "cash" });
+    expect(card(plJan, "Total Income")).toBe(200);
+    expect(
+      plJan.footnotes?.some((f) =>
+        /300\.00 USD.*already counted as income in a locked period/i.test(f),
+      ),
+    ).toBe(true);
+    const taxJan = runReport(db, "tax-summary", { ...JAN, method: "cash" });
+    expect(rowCell(taxJan, /Total Collected/, 1)).toBe(565);
+    expect(rowCell(taxJan, /^HST/, 1)).toBe(500);
+    expect(rowCell(taxJan, /^HST/, 2)).toBe(65);
+    // Feb (open): 435 comes from open 95101 + 165 check = 600, no note.
+    const plFeb = runReport(db, "profit-loss", { ...FEB, method: "cash" });
+    expect(card(plFeb, "Total Income")).toBe(600);
+    expect(
+      plFeb.footnotes?.some((f) => /already counted as income in a locked period/i.test(f)),
+    ).toBe(false);
+    // Total across Dec–Feb = 300 + 200 + 600 = 1100.
+    expect(
+      card(
+        runReport(db, "profit-loss", { start: "2025-12-01", end: "2026-02-28", method: "cash" }),
+        "Total Income",
+      ),
+    ).toBe(1100);
+  });
+
+  it("reverses income when the rest of a locked prepayment is refunded in an open period", () => {
+    const { db, prepaymentId } = seedImportedScenario("USD");
+    // Remove Feb invoice/payments; refund the remaining 435 of the prepayment on 2026-02-05 instead.
+    db.delete(schema.payments).where(eq(schema.payments.sourceId, "81102")).run();
+    db.delete(schema.payments).where(eq(schema.payments.sourceId, "81103")).run();
+    db.update(schema.creditNotes)
+      .set({
+        rawJson: {
+          credit_type: "prepayment",
+          refunds: [{ id: "ref-rest", amount: "435.00", date: "2026-02-05", method: "Check" }],
+        },
+      })
+      .where(eq(schema.creditNotes.sourceId, prepaymentId))
+      .run();
+
+    lockBeforeFix(db, "2025-12-31");
+
+    // Dec (locked): +1000. Jan (open): 500 - 565 = -65 (HST 65). Feb (open refund): -435.
+    // Total across all periods: 1000 - 65 - 435 = 500 (exact pre-tax sale kept).
+    expect(card(runReport(db, "profit-loss", { ...DEC, method: "cash" }), "Total Income")).toBe(
+      1000,
+    );
+    expect(card(runReport(db, "profit-loss", { ...JAN, method: "cash" }), "Total Income")).toBe(
+      -65,
+    );
+    const plFeb = runReport(db, "profit-loss", { ...FEB, method: "cash" });
+    expect(card(plFeb, "Total Income")).toBe(-435);
+    expect(
+      plFeb.footnotes?.some((f) =>
+        /435\.00 USD.*already counted as income in a locked period/i.test(f),
+      ),
+    ).toBe(true);
+    const revFeb = runReport(db, "revenue-by-client", { ...FEB, method: "cash" });
+    expect(rowCell(revFeb, /Total/)).toBe(-435);
+    expect(
+      revFeb.footnotes?.some((f) =>
+        /435\.00 USD.*already counted as income in a locked period/i.test(f),
+      ),
+    ).toBe(true);
+    expect(
+      card(
+        runReport(db, "profit-loss", { start: "2025-12-01", end: "2026-02-28", method: "cash" }),
+        "Total Income",
+      ),
+    ).toBe(500);
+  });
+
+  it("keeps locked prepayment reversals isolated per currency", () => {
+    const { db, acme } = seedImportedScenario("USD");
+    // Add an EUR prepayment in locked Dec and an EUR invoice paid from it in open Jan.
+    db.insert(schema.creditNotes)
+      .values({
+        sourceId: "95300",
+        clientSourceId: acme.sourceId,
+        creditNumber: "CR-EUR-1",
+        creditType: "prepayment",
+        amount: "200.00",
+        paidAmount: "200.00",
+        remainingAmount: "0.00",
+        currencyCode: "EUR",
+        date: "2025-12-12",
+        status: "created",
+        displayStatus: "created",
+        v3Status: "created",
+        visibilityState: 0,
+        rawJson: { credit_type: "prepayment", refunds: [] },
+      })
+      .run();
+    db.insert(schema.payments)
+      .values({
+        sourceId: "81300",
+        invoiceSourceId: null,
+        clientSourceId: acme.sourceId,
+        type: "Bank Transfer",
+        creditNoteSourceId: "95300",
+        fromCredit: false,
+        currencyCode: "EUR",
+        amount: "200.00",
+        date: "2025-12-12",
+        visibilityState: 0,
+        rawJson: {},
+      })
+      .run();
+    const eurInv = any(
+      createTypedResource(db, "invoices", {
+        clientSourceId: acme.sourceId,
+        status: "sent",
+        currencyCode: "EUR",
+        createDate: "2026-01-18",
+        dueDate: "2026-02-17",
+        lines: [{ name: "EU work", qty: 1, unitCost: 200 }],
+      }),
+    );
+    db.insert(schema.payments)
+      .values({
+        sourceId: "81301",
+        invoiceSourceId: eurInv.sourceId,
+        clientSourceId: acme.sourceId,
+        type: "Credit",
+        creditNoteSourceId: null,
+        fromCredit: true,
+        currencyCode: "EUR",
+        amount: "200.00",
+        date: "2026-01-18",
+        visibilityState: 0,
+        rawJson: {},
+      })
+      .run();
+
+    lockBeforeFix(db, "2025-12-31");
+
+    const eurDec = runReport(db, "profit-loss", { ...DEC, currency: "EUR", method: "cash" });
+    expect(card(eurDec, "Total Income")).toBe(200);
+    const eurJan = runReport(db, "profit-loss", { ...JAN, currency: "EUR", method: "cash" });
+    expect(card(eurJan, "Total Income")).toBe(0);
+    expect(
+      eurJan.footnotes?.some((f) =>
+        /200\.00 EUR.*already counted as income in a locked period/i.test(f),
+      ),
+    ).toBe(true);
+    // USD Jan only names the USD reversal (565.00 USD), never EUR.
+    const usdJan = runReport(db, "profit-loss", { ...JAN, currency: "USD", method: "cash" });
+    expect(card(usdJan, "Total Income")).toBe(-65);
+    expect(
+      usdJan.footnotes?.some((f) =>
+        /565\.00 USD.*already counted as income in a locked period/i.test(f),
+      ),
+    ).toBe(true);
   });
 
   it("keeps new figures for a period locked after this fix", () => {
