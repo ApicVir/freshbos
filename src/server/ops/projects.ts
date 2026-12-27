@@ -15,6 +15,7 @@ import { clients, estimates, projects, projectServices, services } from "../../d
 import {
   createTypedResource,
   estimateSubtotal,
+  flatProjectMadeFrom,
   getResource,
   inTransaction,
   linkFlatProjectToEstimate,
@@ -339,6 +340,12 @@ export async function convertEstimateToProject(
         scopeWriteBody(ctx, "projects", {}, existing);
         if (existing.clientSourceId !== clientSourceId)
           throw new OpError(400, w("Choose a project for the estimate's client"));
+        // Reassignment would erase the only link to an older estimate's original project.
+        if (est.projectSourceId) {
+          const origin = flatProjectMadeFrom(ctx.db, est);
+          if (origin && !(isRecord(origin.rawJson) && origin.rawJson.estimate_source_id))
+            linkFlatProjectToEstimate(ctx.db, est, origin.sourceId);
+        }
         id = targetId;
       } else {
         const flat = ["flat_rate", "fixed_price", "flat"].includes(

@@ -462,6 +462,19 @@ describe("an estimate made into a flat-rate project is billed once", () => {
     expect((await s.billProject(project)).json.data.amount).toBe("200.00");
   });
 
+  it("remembers the original flat project when reassigning a legacy estimate", async () => {
+    const s = await estimate();
+    const project = await s.toProject();
+    const row = s.t.db.select().from(schema.projects).get()!;
+    const { estimate_source_id: _link, ...raw } = row.rawJson as Record<string, unknown>;
+    s.t.db.update(schema.projects).set({ rawJson: raw }).run();
+    const other = await s.createProject({ title: "Maintenance", clientSourceId: "c-acme" });
+    await s.toProject({ projectSourceId: other });
+    expect((await s.toInvoice()).status).toBe(200);
+    expect((await s.billProject(project)).json.code).toBe("already_billed");
+    expect(s.billed()).toBe(1000);
+  });
+
   it("stays with the project made from it when the estimate is assigned to another one", async () => {
     const s = await estimate();
     const project = await s.toProject();

@@ -4753,7 +4753,7 @@ export function estimateSubtotal(est: {
  * the estimate was only assigned to has a price of its own. A deleted one counts too: restored, it's
  * still billed by that invoice.
  */
-function flatProjectMadeFrom(
+export function flatProjectMadeFrom(
   db: DatabaseClient,
   est: Parameters<typeof estimateSubtotal>[0] & {
     sourceId: string;
