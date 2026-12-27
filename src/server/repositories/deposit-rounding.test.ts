@@ -37,6 +37,18 @@ async function setup() {
 }
 
 describe("a saved deposit", () => {
+  it.each(["invoices", "estimates"])(
+    "keeps its percentage when saving the returned %s document",
+    async (resource) => {
+      const s = await setup();
+      const doc = await s.make(resource, "USD", "1000", { depositPercent: 25 });
+      const path = `${resource}/${doc.sourceId}`;
+      await s.send("PUT", path, await s.send("GET", path));
+      await s.send("PUT", path, { lines: [{ name: "Work", qty: 1, unitCost: 2000 }] });
+      expect(await s.deposit(resource, doc.sourceId)).toBe(500);
+    },
+  );
+
   it.each(["invoices", "estimates"])("is whole yen: half of ¥131 is ¥66 (%s)", async (resource) => {
     const s = await setup();
     const doc = await s.make(resource, "JPY", "131", { depositPercent: 50 });

@@ -686,8 +686,9 @@ function depositFromBody(
   prevRaw: Record<string, unknown> = {},
   currency?: string | null,
 ): Deposit | undefined {
-  if (body.depositPercent === undefined && body.depositAmount === undefined) return undefined;
-  const percent = Math.min(100, Math.max(0, num(body.depositPercent)));
+  const percentIn = sentValue(body.depositPercent, body.depositPercentage);
+  if (percentIn === undefined && body.depositAmount === undefined) return undefined;
+  const percent = Math.min(100, Math.max(0, num(percentIn)));
   // A flat deposit with more decimals than the currency keeps is refused, not rounded (#717).
   if (!(percent > 0)) assertCentsAmount(body.depositAmount, currency);
   // A flat deposit is at most the total (FreshBooks can't ask for more than the invoice either).
@@ -698,7 +699,7 @@ function depositFromBody(
           round2(Math.max(0, num(body.depositAmount)), currency),
           Math.max(0, round2(total, currency)),
         );
-  if (amount <= 0 && body.depositPercent !== undefined && savedDeposit(prevRaw).percent <= 0)
+  if (amount <= 0 && percentIn !== undefined && savedDeposit(prevRaw).percent <= 0)
     return undefined;
   return { percent, amount };
 }
