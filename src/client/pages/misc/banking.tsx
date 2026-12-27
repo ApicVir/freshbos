@@ -181,8 +181,8 @@ function toTx(row: Row): BankTx {
     amount: num(row.amount ?? raw.amount),
     currencyCode: str(row.currencyCode ?? raw.currency_code),
     categoryName: str(raw.predictedCategoryName ?? raw.categoryName ?? raw.category_name),
-    matchedExpenseSourceId:
-      str(row.matchedExpenseSourceId ?? raw.matched_expense_source_id) || null,
+    // Not raw_json's: that is the match the import made, which can have been released since.
+    matchedExpenseSourceId: str(row.matchedExpenseSourceId) || null,
     status: str(row.status ?? raw.status),
     matchLabel: str(row.matchLabel) || null,
     reviewReason: str(raw.reviewReason) || null,
