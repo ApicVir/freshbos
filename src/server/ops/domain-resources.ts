@@ -156,6 +156,7 @@ import {
 import { removeConnectionFor } from "./domain-banking";
 import { assertMaySendEmail } from "./domain-activity";
 import { defineOp, OpError } from "./types";
+import { closedClient } from "../repositories/client-standing";
 import type { OpContext } from "./types";
 import {
   canonicalMoneyKind,
@@ -893,7 +894,11 @@ function clientIdOf(body: Record<string, unknown>): string | null {
  * A deleted client can't be given new invoices or estimates (#691): FreshBooks' Deleted clients view
  * only offers Restore. Restore the client first. Archived clients still can, as in FreshBooks.
  */
-function assertClientBillable(db: DatabaseClient, body: Record<string, unknown>): void {
+function assertClientBillable(
+  db: DatabaseClient,
+  body: Record<string, unknown>,
+  resource: string,
+): void {
   const clientSourceId = clientIdOf(body);
   if (!clientSourceId) return;
   const row = db
@@ -901,6 +906,14 @@ function assertClientBillable(db: DatabaseClient, body: Record<string, unknown>)
     .from(clients)
     .where(eq(clients.sourceId, clientSourceId))
     .get();
+  // A client merged into another: the one kept takes its new work (#1471).
+  const closed = closedClient(
+    db,
+    clientSourceId,
+    resource === "estimates" ? "estimate" : "invoice",
+  );
+  if (closed?.code === "client_merged")
+    throw new OpError(409, closed.message, { code: closed.code });
   if (row && Number(row.visibilityState ?? 0) === 1)
     throw new OpError(409, "This client was deleted. Restore the client to invoice them again.", {
       code: "client_deleted",
@@ -949,6 +962,12 @@ function assertClientExists(
       .where(eq(clients.sourceId, clientSourceId))
       .get();
     if (!row) throw new OpError(400, `Choose one of your clients for this ${noun}`);
+    // Nor a deleted client, or one merged into another (#1471). Invoices and estimates are
+    // checked by assertClientBillable (#691).
+    if (resource === "projects" || resource === "creditNotes") {
+      const closed = closedClient(db, clientSourceId, noun);
+      if (closed) throw new OpError(409, closed.message, { code: closed.code });
+    }
   }
 }
 
@@ -1198,7 +1217,8 @@ async function createResource(
     return { ok: true as const, data: credit, recordedAs: "credit" as const };
   }
   if (resource === "estimates") assertProposalImagesReadable(ctx, body);
-  if (resource === "invoices" || resource === "estimates") assertClientBillable(ctx.db, body);
+  if (resource === "invoices" || resource === "estimates")
+    assertClientBillable(ctx.db, body, resource);
   if (isRecurringResource(resource)) {
     assertRecurringAutoBillAllowed(ctx, resource, body);
     assertTemplateUnbilledAllowed(ctx, unwrapBody(body, resource).unbilled);
@@ -1388,7 +1408,7 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     clientIdOf(body) !== null &&
     clientIdOf(body) !== stringOrNull(existingRecord.clientSourceId)
   )
-    assertClientBillable(db, body);
+    assertClientBillable(db, body, resource);
   if (resource === "invoices") assertInvoiceWritable(existingRecord, input.body);
   if (resource === "payments") assertPaymentNotDeleted(existingRecord, input.body);
   const currentRaw = isRecord(existingRecord.rawJson) ? existingRecord.rawJson : {};

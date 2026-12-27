@@ -120,6 +120,7 @@ import {
 } from "../reminders/config";
 import { businessToday, loadReportBusinessInfo } from "./business-info";
 import { recordRecurringHistory, recordRetainerHistory } from "../recurring/mrr-history";
+import { closedClient, stoppedBillingClientIds } from "./client-standing";
 import {
   addMoney,
   fromMinor,
@@ -3640,12 +3641,14 @@ function listResourcesUnpaged(
         .all();
       // Each retainer's current period and what it has drawn down (src/server/repositories/retainer-usage.ts).
       const periods = retainerPeriodsWithUsage(db, businessToday(loadReportBusinessInfo(db)));
+      const stopped = stoppedBillingClientIds(db);
       return applyCommonFilters(
         rows.map((r) => ({
           ...r,
           issueDate: r.startDate,
           dueDate: r.nextIssueDate,
           currentPeriod: currentRetainerPeriod(periods.get(r.sourceId)),
+          ...retainerClientStop(r, stopped),
         })),
         query,
         opts,
@@ -4177,7 +4180,12 @@ export function getResource(
         retainerPeriodsWithUsage(db, businessToday(loadReportBusinessInfo(db)), [sourceId]).get(
           sourceId,
         ) ?? [];
-      return { ...r, periods, currentPeriod: currentRetainerPeriod(periods) };
+      return {
+        ...r,
+        periods,
+        currentPeriod: currentRetainerPeriod(periods),
+        ...retainerClientStop(r, stoppedBillingClientIds(db)),
+      };
     }
     case "bankConnections": {
       const row = db
@@ -9308,6 +9316,21 @@ export function createTypedResource(
   });
 }
 
+/**
+ * A deleted (or missing) client's retainer is stopped: nothing bills until the client is restored
+ * (#342). The API says so (#1471): `billingStopped` with the reason, as Recurring Templates shows it.
+ */
+function retainerClientStop(
+  r: { clientSourceId: string | null },
+  stopped: Set<string>,
+): { billingStopped: boolean; stoppedReason: string | null } {
+  const isStopped = Boolean(r.clientSourceId && stopped.has(r.clientSourceId));
+  return {
+    billingStopped: isStopped,
+    stoppedReason: isStopped ? "Stopped: the client was deleted" : null,
+  };
+}
+
 /** What a record that can be on a client calls itself in "Choose one of your clients for this …". */
 const CLIENT_RECORD_NOUNS: Partial<Record<ResourceName, string>> = {
   expenses: "expense",
@@ -9319,7 +9342,8 @@ const CLIENT_RECORD_NOUNS: Partial<Record<ResourceName, string>> = {
 
 /**
  * Refuses, and so rolls back, saving one of these records on a client that doesn't exist: it would
- * be on no real client (#1397 did this for invoices, estimates and credits). `before` is the client
+ * be on no real client (#1397 did this for invoices, estimates and credits). A deleted client, or
+ * one merged into another, is refused too (#1471). `before` is the client
  * it was already on, which it keeps.
  */
 export function assertSavedClientExists(
@@ -9330,13 +9354,17 @@ export function assertSavedClientExists(
 ) {
   const noun = CLIENT_RECORD_NOUNS[resource];
   const id = noun && isRecord(saved) ? str(saved.clientSourceId) : null;
-  if (!id || id === "0" || id === before) return;
+  if (!noun || !id || id === "0" || id === before) return;
   const client = db
     .select({ sourceId: clients.sourceId })
     .from(clients)
     .where(eq(clients.sourceId, id))
     .get();
   if (!client) throw httpError(400, "Choose one of your clients for this " + noun);
+  // Nor a deleted client, or one merged into another (#1471).
+  const closed = closedClient(db, id, noun);
+  if (closed)
+    throw Object.assign(httpError(409, closed.message), { details: { code: closed.code } });
 }
 
 /** Seeds a pre-existing retainer's history before its first edit, pause or delete rewrites it. */
