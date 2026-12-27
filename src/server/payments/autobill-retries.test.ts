@@ -23,7 +23,7 @@ afterEach(() => {
 });
 
 type Call = { method: string; path: string; params: URLSearchParams; key: string | null };
-type ChargeOutcome = "succeed" | "processing" | "decline";
+type ChargeOutcome = "succeed" | "processing" | "decline" | "decline-no-pi";
 
 /**
  * A stand-in for Stripe: PaymentIntents (created with the outcomes queued in `charges`, read and
@@ -70,7 +70,7 @@ function fakeStripe(
         const outcome = queue.shift() ?? "succeed";
         await opts.beforeAnswer?.();
         const res =
-          outcome === "decline"
+          outcome === "decline" || outcome === "decline-no-pi"
             ? Response.json(
                 {
                   error: {
@@ -78,7 +78,9 @@ function fakeStripe(
                     code: "card_declined",
                     decline_code: "insufficient_funds",
                     message: "Your card has insufficient funds.",
-                    payment_intent: { id: `pi_${n}`, status: "requires_payment_method" },
+                    ...(outcome === "decline"
+                      ? { payment_intent: { id: `pi_${n}`, status: "requires_payment_method" } }
+                      : {}),
                   },
                 },
                 { status: 402 },
@@ -1374,8 +1376,59 @@ describe("a scheduled retry charges only the client and amount that were decline
       const paid = s.intentEvent("payment_intent.succeeded", inv, "pi_1", 1, "us_bank_account");
       expect((await s.webhook(paid)).status).toBe(200);
       expect(s.retryRows(inv)[0].status).toBe("canceled");
+      // A late failure event after the credit was recorded must not hit the pre-upgrade branch.
+      const failed = s.intentEvent(
+        "payment_intent.payment_failed",
+        inv,
+        "pi_1",
+        1,
+        "us_bank_account",
+      );
+      expect((await s.webhook(failed)).status).toBe(200);
+      expect(s.events("invoice.autobill_failed")).toHaveLength(0);
       await s.retries(due());
       expect(stripe.charges()).toHaveLength(1);
+    });
+
+    it("keeps a scheduled bank retry intact if a failure webhook arrives after an immediate refusal without a PaymentIntent", async () => {
+      const s = await setup();
+      s.saveMethod("us_bank_account");
+      const stripe = fakeStripe({ charges: ["decline-no-pi", "succeed"] });
+      const inv = s.sentInvoice(100);
+      await s.charge(inv);
+      expect(s.state(inv)).toMatchObject({ status: "retrying", paymentIntentId: null });
+      expect(s.retryRows(inv)[0]).toMatchObject({ status: "scheduled", amountMinor: 10000 });
+      // A webhook with the PaymentIntent arrives later: idempotent, not the pre-upgrade branch.
+      const event = s.intentEvent(
+        "payment_intent.payment_failed",
+        inv,
+        "pi_1",
+        1,
+        "us_bank_account",
+      );
+      expect((await s.webhook(event)).status).toBe(200);
+      expect(s.state(inv)).toMatchObject({ status: "retrying", paymentIntentId: "pi_1" });
+      expect(s.events("invoice.autobill_failed")).toHaveLength(0);
+      expect(s.events("invoice.autobill_retrying")).toHaveLength(1);
+      await s.retries(due());
+      expect(stripe.charges()).toHaveLength(2);
+    });
+
+    it("ignores a failed response if the success webhook already arrived before Stripe answered", async () => {
+      const s = await setup();
+      s.saveMethod("us_bank_account");
+      const inv = s.sentInvoice(100);
+      fakeStripe({
+        charges: ["decline"],
+        beforeAnswer: async () => {
+          const paid = s.intentEvent("payment_intent.succeeded", inv, "pi_1", 1, "us_bank_account");
+          expect((await s.webhook(paid)).status).toBe(200);
+        },
+      });
+      await s.charge(inv);
+      expect(s.state(inv)).toMatchObject({ status: "paid", paymentIntentId: "pi_1" });
+      expect(s.events("invoice.autobill_failed")).toHaveLength(0);
+      expect(s.retryRows(inv)).toHaveLength(0);
     });
 
     it("requires a manual retry for a debit pending before this version", async () => {

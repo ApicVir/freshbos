@@ -812,6 +812,30 @@ export function recordAutoBillFailure(
           .returning()
           .get();
     if (bank && !scheduled) {
+      const existing = db
+        .select({ status: autobillRetries.status, dueAt: autobillRetries.dueAt })
+        .from(autobillRetries)
+        .where(
+          and(
+            eq(autobillRetries.invoiceSourceId, invoiceSourceId),
+            eq(autobillRetries.attempt, attempt),
+          ),
+        )
+        .get();
+      if (existing) {
+        if (existing.status === "scheduled") {
+          setAutoBillState(db, invoiceSourceId, {
+            status: "retrying",
+            card: failure.card ?? undefined,
+            paymentIntentId: failure.paymentIntentId ?? autoBillStateOf(inv)?.paymentIntentId,
+            message: failure.message,
+            attempt: failure.attempt,
+            retryAt: existing.dueAt,
+          });
+          return "retrying";
+        }
+        return autoBillStateOf(inv)?.status === "retrying" ? "retrying" : "failed";
+      }
       // A debit already pending at upgrade has no record of money paid and returned.
       const message =
         "BosBooks couldn't confirm how much stayed unpaid while the bank debit was pending. Check the invoice, then use Retry payment to charge what's due.";
@@ -1079,10 +1103,16 @@ export async function autoBillInvoice(
   // Stripe may have charged the card even when its answer didn't arrive. Asking again with the same
   // idempotency key returns that charge (or makes it once), so a lost answer isn't taken for a decline.
   const result = await charge();
-  // A failure webhook may have already scheduled the retry before Stripe answered this request.
+  // A webhook may have already settled the debit before Stripe answered this request.
   if (method === "bank") {
     const current = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
     const state = current && autoBillStateOf(current);
+    if (state?.status === "paid")
+      return {
+        status: "charging",
+        paymentIntentId: state.paymentIntentId ?? result.paymentIntentId ?? "",
+        card: label,
+      };
     if (state?.attempt === attempt && (state.status === "retrying" || state.status === "failed"))
       return {
         status: "failed",
