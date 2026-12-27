@@ -83,6 +83,7 @@ import type { TaxLine } from "./tax-lines";
 import type { LedgerLine, LedgerScope, ScopedLedgerLines } from "./ledger";
 import {
   allocateInvoiceCash,
+  loadImportedCreditPaid,
   loadSalesCreditCash,
   expenseCost,
   invoiceIncome,
@@ -2131,12 +2132,19 @@ function buildReport(
   /**
    * Shared "which credit paid this" resolution for all active credit applications: explicit
    * `creditNoteSourceId` keeps its link; unlinked FreshBooks credit applications (`from_credit:
-   * true`, no `creditid`) take the client's oldest available credit in the same currency on or
-   * before that date.
+   * true`, no `creditid`) first take credits FreshBooks marked as used (`source_records.raw_json.paid`),
+   * then fall back to the client's oldest available credit in the same currency on or before that date.
    */
-  const getCreditAllocations = lazy(() =>
-    resolveCreditApplications(getCreditRows(), getPayments(), baseCurrency),
-  );
+  const getCreditAllocations = lazy(() => {
+    const pays = getPayments();
+    const hasUnlinked = pays.some(
+      (p) => p.visibilityState !== 1 && p.fromCredit && !p.creditNoteSourceId,
+    );
+    const importedPaid = hasUnlinked
+      ? requestCached(db, "report-imported-credit-paid", () => loadImportedCreditPaid(db))
+      : undefined;
+    return resolveCreditApplications(getCreditRows(), pays, baseCurrency, importedPaid);
+  });
   type CashPaymentSlice = {
     id: string;
     payment: EnrichedPayment;

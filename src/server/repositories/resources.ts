@@ -247,7 +247,7 @@ import {
   syncTimeEntryRetainer,
 } from "./retainer-usage";
 import { emptyUnbilledTime, monthlyProfitLoss, summarizeUnbilledTime } from "./reports";
-import { expenseCost, loadRecoverableExpenseTaxMinor } from "./income";
+import { expenseCost, loadImportedCreditPaid, loadRecoverableExpenseTaxMinor } from "./income";
 import { bankTransactionListRow } from "../services/reconciliation-service";
 import type { TransactionMatch } from "../services/reconciliation-service";
 import {
@@ -5790,12 +5790,178 @@ export function recomputeInvoiceBalances(db: DatabaseClient, invoiceSourceId: st
   return getResource(db, "invoices", invoiceSourceId);
 }
 
+type CreditAppliedPayment = {
+  invoiceSourceId: string | null;
+  date: string | null;
+  amount: string | number;
+  amountMinor: number;
+};
+
+/**
+ * Resolves every credit application for one client using indexed lookups (`payments_client_idx`,
+ * `invoices_client_idx`, `payments_invoice_idx`, `credit_notes_client_idx`, and
+ * `source_records_endpoint_source_unique`), avoiding full-table scans on large books.
+ */
+function clientCreditPaymentsByNote(
+  db: DatabaseClient,
+  clientSourceId: string,
+  extraCreditSourceId?: string,
+  preloadedCredits?: Array<typeof creditNotes.$inferSelect>,
+): Map<string, CreditAppliedPayment[]> {
+  const payCols = {
+    sourceId: payments.sourceId,
+    invoiceSourceId: payments.invoiceSourceId,
+    clientSourceId: payments.clientSourceId,
+    currencyCode: payments.currencyCode,
+    amount: payments.amount,
+    date: payments.date,
+    fromCredit: payments.fromCredit,
+    creditNoteSourceId: payments.creditNoteSourceId,
+    visibilityState: payments.visibilityState,
+  };
+  const creditPayCond = sql`(coalesce(${payments.fromCredit}, 0) = 1 OR ${payments.creditNoteSourceId} IS NOT NULL)`;
+  // 1. Direct client payments via payments_client_idx.
+  const byClient = db
+    .select(payCols)
+    .from(payments)
+    .where(
+      and(
+        eq(payments.clientSourceId, clientSourceId),
+        sql`${payments.visibilityState} IS NOT 1`,
+        creditPayCond,
+      ),
+    )
+    .all();
+  const seen = new Set(byClient.map((p) => p.sourceId));
+  const clientPays: Array<{
+    sourceId: string;
+    invoiceSourceId: string | null;
+    clientSourceId: string | null;
+    currencyCode: string | null;
+    amount: string | null;
+    date: string | null;
+    fromCredit: boolean | null;
+    creditNoteSourceId: string | null;
+    visibilityState: number | null;
+  }> = [...byClient];
+  // 2. Credit payments on the client's invoices whose own client_source_id is null (indexed join).
+  for (const row of db
+    .select({
+      ...payCols,
+      invoiceClientSourceId: invoices.clientSourceId,
+      invoiceCurrencyCode: invoices.currencyCode,
+    })
+    .from(invoices)
+    .innerJoin(payments, eq(payments.invoiceSourceId, invoices.sourceId))
+    .where(
+      and(
+        eq(invoices.clientSourceId, clientSourceId),
+        isNull(payments.clientSourceId),
+        sql`${payments.visibilityState} IS NOT 1`,
+        creditPayCond,
+      ),
+    )
+    .all()) {
+    if (seen.has(row.sourceId)) continue;
+    seen.add(row.sourceId);
+    clientPays.push({
+      sourceId: row.sourceId,
+      invoiceSourceId: row.invoiceSourceId,
+      clientSourceId: row.clientSourceId ?? row.invoiceClientSourceId ?? null,
+      currencyCode: row.currencyCode ?? row.invoiceCurrencyCode ?? null,
+      amount: row.amount,
+      date: row.date,
+      fromCredit: row.fromCredit,
+      creditNoteSourceId: row.creditNoteSourceId,
+      visibilityState: row.visibilityState,
+    });
+  }
+  const hasUnlinked = clientPays.some(
+    (p) => isCreditApplicationPayment(p) && !p.creditNoteSourceId,
+  );
+  const byCredit = new Map<string, CreditAppliedPayment[]>();
+  const add = (cnId: string, entry: CreditAppliedPayment) => {
+    const list = byCredit.get(cnId) ?? [];
+    list.push(entry);
+    byCredit.set(cnId, list);
+  };
+  if (!hasUnlinked) {
+    // Fast path: every credit payment already names its credit; skip credit_notes & source_records.
+    for (const p of clientPays) {
+      if (!isCreditApplicationPayment(p) || !p.creditNoteSourceId) continue;
+      add(p.creditNoteSourceId, {
+        invoiceSourceId: p.invoiceSourceId,
+        date: p.date,
+        amount: p.amount ?? "0",
+        amountMinor: toMinor(num(p.amount), 3),
+      });
+    }
+    // Defensive: any explicit payment linked to `extraCreditSourceId` whose client_source_id differs.
+    if (extraCreditSourceId && !byCredit.has(extraCreditSourceId)) {
+      for (const p of db
+        .select(payCols)
+        .from(payments)
+        .where(
+          and(
+            eq(payments.creditNoteSourceId, extraCreditSourceId),
+            sql`${payments.visibilityState} IS NOT 1`,
+          ),
+        )
+        .all()) {
+        if (seen.has(p.sourceId) || !isCreditApplicationPayment(p)) continue;
+        add(extraCreditSourceId, {
+          invoiceSourceId: p.invoiceSourceId,
+          date: p.date,
+          amount: p.amount ?? "0",
+          amountMinor: toMinor(num(p.amount), 3),
+        });
+      }
+    }
+    return byCredit;
+  }
+
+  const baseCurrency = loadReportBusinessInfo(db).baseCurrency;
+  const clientCredits =
+    preloadedCredits ??
+    db
+      .select()
+      .from(creditNotes)
+      .where(
+        and(
+          eq(creditNotes.clientSourceId, clientSourceId),
+          sql`${creditNotes.visibilityState} IS NOT 1`,
+        ),
+      )
+      .all();
+  const importedPaid = loadImportedCreditPaid(
+    db,
+    clientCredits.map((c) => c.sourceId),
+  );
+  const allocations = resolveCreditApplications(
+    clientCredits,
+    clientPays,
+    baseCurrency,
+    importedPaid,
+  );
+  for (const p of clientPays) {
+    for (const slice of allocations.get(p.sourceId) ?? []) {
+      if (!slice.creditNoteSourceId) continue;
+      add(slice.creditNoteSourceId, {
+        invoiceSourceId: p.invoiceSourceId,
+        date: p.date,
+        amount: fromMinor(slice.amountThousandths, 3),
+        amountMinor: slice.amountThousandths,
+      });
+    }
+  }
+  return byCredit;
+}
+
 /**
  * Credit applications that spent `cn` (excluding prepayment funding payments and including
- * imported FreshBooks credit uses matched by the shared FIFO rule in `src/shared/credits.ts`).
+ * imported FreshBooks credit uses matched by the shared rule in `src/shared/credits.ts`).
  */
 function creditPayments(db: DatabaseClient, cn: typeof creditNotes.$inferSelect) {
-  const baseCurrency = loadReportBusinessInfo(db).baseCurrency;
   if (!cn.clientSourceId) {
     return db
       .select()
@@ -5811,77 +5977,11 @@ function creditPayments(db: DatabaseClient, cn: typeof creditNotes.$inferSelect)
       .map((p) => ({
         invoiceSourceId: p.invoiceSourceId,
         date: p.date,
-        amount: p.amount,
+        amount: p.amount ?? "0",
         amountMinor: toMinor(num(p.amount), 3),
       }));
   }
-  const clientCredits = db
-    .select()
-    .from(creditNotes)
-    .where(
-      and(
-        eq(creditNotes.clientSourceId, cn.clientSourceId),
-        sql`${creditNotes.visibilityState} IS NOT 1`,
-      ),
-    )
-    .all();
-  const clientPays = db
-    .select({
-      sourceId: payments.sourceId,
-      invoiceSourceId: payments.invoiceSourceId,
-      clientSourceId: payments.clientSourceId,
-      invoiceClientSourceId: invoices.clientSourceId,
-      currencyCode: payments.currencyCode,
-      invoiceCurrencyCode: invoices.currencyCode,
-      amount: payments.amount,
-      date: payments.date,
-      fromCredit: payments.fromCredit,
-      creditNoteSourceId: payments.creditNoteSourceId,
-      visibilityState: payments.visibilityState,
-    })
-    .from(payments)
-    .leftJoin(invoices, eq(payments.invoiceSourceId, invoices.sourceId))
-    .where(
-      and(
-        sql`${payments.visibilityState} IS NOT 1`,
-        or(
-          eq(payments.clientSourceId, cn.clientSourceId),
-          eq(invoices.clientSourceId, cn.clientSourceId),
-          eq(payments.creditNoteSourceId, cn.sourceId),
-        ),
-      ),
-    )
-    .all()
-    .map((p) => ({
-      sourceId: p.sourceId,
-      invoiceSourceId: p.invoiceSourceId,
-      clientSourceId: p.clientSourceId ?? p.invoiceClientSourceId ?? null,
-      currencyCode: p.currencyCode ?? p.invoiceCurrencyCode ?? null,
-      amount: p.amount,
-      date: p.date,
-      fromCredit: p.fromCredit,
-      creditNoteSourceId: p.creditNoteSourceId,
-      visibilityState: p.visibilityState,
-    }));
-  const allocations = resolveCreditApplications(clientCredits, clientPays, baseCurrency);
-  const out: Array<{
-    invoiceSourceId: string | null;
-    date: string | null;
-    amount: string | number;
-    amountMinor: number;
-  }> = [];
-  for (const p of clientPays) {
-    for (const slice of allocations.get(p.sourceId) ?? []) {
-      if (slice.creditNoteSourceId !== cn.sourceId) continue;
-      out.push({
-        invoiceSourceId: p.invoiceSourceId,
-        date: p.date,
-        amount: fromMinor(slice.amountThousandths, 3),
-        amountMinor: slice.amountThousandths,
-      });
-    }
-  }
-  return out;
+  return clientCreditPaymentsByNote(db, cn.clientSourceId, cn.sourceId).get(cn.sourceId) ?? [];
 }
 
 // A backdated application must leave enough for every later refund and application.
@@ -5935,6 +6035,55 @@ function availableOverpayment(
     }
   }
   return available;
+}
+
+/** Recomputes every active credit note of `clientSourceId` in one matching pass. */
+function recomputeClientCreditBalances(db: DatabaseClient, clientSourceId: string) {
+  const baseCurrency = loadReportBusinessInfo(db).baseCurrency;
+  const clientCredits = db
+    .select()
+    .from(creditNotes)
+    .where(
+      and(
+        eq(creditNotes.clientSourceId, clientSourceId),
+        sql`${creditNotes.visibilityState} IS NOT 1`,
+      ),
+    )
+    .all();
+  if (clientCredits.length === 0) return;
+  const byNote = clientCreditPaymentsByNote(db, clientSourceId, undefined, clientCredits);
+  for (const cn of clientCredits) {
+    const creditPays = byNote.get(cn.sourceId) ?? [];
+    const currency = cn.currencyCode || baseCurrency;
+    const totalCredit = round2(num(cn.amount), currency);
+    const appliedAmount = round2(
+      fromMinor(
+        creditPays.reduce((s, p) => s + p.amountMinor, 0),
+        3,
+      ),
+      currency,
+    );
+    const refundedAmount = fromMinor(
+      creditRefunds(cn.rawJson).reduce((s, r) => s + toMinor(num(r.amount), 3), 0),
+      3,
+    );
+    const usedAmount = round2(appliedAmount + refundedAmount, currency);
+    const remainingAmount = round2(Math.max(0, totalCredit - usedAmount), currency);
+    const raw = isRecord(cn.rawJson) ? { ...cn.rawJson } : {};
+    raw.amount = moneyObj(totalCredit, currency);
+    raw.paid = moneyObj(remainingAmount, currency);
+    raw.applied_amount = moneyObj(appliedAmount, currency);
+    raw.refunded_amount = moneyObj(refundedAmount, currency);
+    db.update(creditNotes)
+      .set({
+        paidAmount: fmt2(usedAmount, currency),
+        remainingAmount: fmt2(remainingAmount, currency),
+        rawJson: raw,
+      })
+      .where(eq(creditNotes.sourceId, cn.sourceId))
+      .run();
+  }
+  recomputeClientBalances(db, clientSourceId);
 }
 
 export function recomputeCreditNoteBalance(
@@ -12459,18 +12608,7 @@ function updateTypedResourceImpl(
             num(amountVal) > num(existing.amount));
         recomputeCreditNoteBalance(db, String(existing.creditNoteSourceId), checkDates);
       } else if (existingIsCreditApplication && clientSourceId) {
-        for (const cn of db
-          .select({ sourceId: creditNotes.sourceId })
-          .from(creditNotes)
-          .where(
-            and(
-              eq(creditNotes.clientSourceId, clientSourceId),
-              sql`${creditNotes.visibilityState} IS NOT 1`,
-            ),
-          )
-          .all()) {
-          recomputeCreditNoteBalance(db, cn.sourceId);
-        }
+        recomputeClientCreditBalances(db, clientSourceId);
       }
       // Moved to another invoice: the one it came from is owed again.
       if (previousInvoiceSourceId && previousInvoiceSourceId !== invoiceSourceId) {
@@ -14931,20 +15069,8 @@ function deleteTypedResourceImpl(
         : false;
       if (deletedIsCreditApplication && existing?.creditNoteSourceId)
         recomputeCreditNoteBalance(db, String(existing.creditNoteSourceId));
-      else if (deletedIsCreditApplication && existing?.clientSourceId) {
-        for (const cn of db
-          .select({ sourceId: creditNotes.sourceId })
-          .from(creditNotes)
-          .where(
-            and(
-              eq(creditNotes.clientSourceId, String(existing.clientSourceId)),
-              sql`${creditNotes.visibilityState} IS NOT 1`,
-            ),
-          )
-          .all()) {
-          recomputeCreditNoteBalance(db, cn.sourceId);
-        }
-      }
+      else if (deletedIsCreditApplication && existing?.clientSourceId)
+        recomputeClientCreditBalances(db, String(existing.clientSourceId));
       if (existing?.invoiceSourceId) recomputeInvoiceBalances(db, String(existing.invoiceSourceId));
       else if (existing?.clientSourceId)
         recomputeClientBalances(db, String(existing.clientSourceId));

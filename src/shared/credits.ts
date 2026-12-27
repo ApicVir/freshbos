@@ -175,16 +175,18 @@ const isDraftCredit = (cn: Pick<CreditMatchCredit, "status" | "v3Status">): bool
  *  - A credit application that already names `creditNoteSourceId` keeps its explicit credit
  *    (BosBooks-native applications and any import that carries `creditid`), reserving its amount
  *    against that credit first.
- *  - A credit application without `creditNoteSourceId` (FreshBooks' prepayment use) takes from the
- *    client's oldest active, non-draft credit in the same currency dated on or before the payment
- *    that still has money left after refunds and explicit applications, splitting across credits if
- *    one payment spans two.
+ *  - A credit application without `creditNoteSourceId` (FreshBooks' prepayment use) first takes
+ *    from credits that FreshBooks marked as used (up to the credit's imported `paid` amount in
+ *    `source_records`, minus uses that already name the credit), oldest first in the same client
+ *    and currency on or before that date; then takes any remainder from the oldest available
+ *    credit, splitting across credits if one payment spans two.
  *  - Any remainder that cannot be tied to a credit is returned with `creditNoteSourceId: null`.
  */
 export function resolveCreditApplications(
   credits: readonly CreditMatchCredit[],
   payments: readonly CreditMatchPayment[],
   baseCurrency: string,
+  importedPaidByCredit?: ReadonlyMap<string, number>,
 ): Map<string, CreditApplicationSlice[]> {
   const base = baseCurrency.toUpperCase();
   const cur = (c: string | null | undefined) => (c || base).toUpperCase();
@@ -195,6 +197,9 @@ export function resolveCreditApplications(
     currencyCode: string;
     date: string;
     remaining: number;
+    explicitApplied: number;
+    importedPaid: number | undefined;
+    priorityRemaining: number;
   };
   const creditById = new Map<string, PoolCredit>();
   const byClientCurrency = new Map<string, PoolCredit[]>();
@@ -211,6 +216,9 @@ export function resolveCreditApplications(
       currencyCode: cur(cn.currencyCode),
       date: isoDay(cn.date),
       remaining: Math.max(0, total - refunded),
+      explicitApplied: 0,
+      importedPaid: importedPaidByCredit?.get(cn.sourceId),
+      priorityRemaining: 0,
     };
     creditById.set(pool.sourceId, pool);
     if (pool.clientSourceId) {
@@ -239,9 +247,21 @@ export function resolveCreditApplications(
       const pool = creditById.get(p.creditNoteSourceId);
       if (pool && amountThousandths > 0) {
         pool.remaining = Math.max(0, pool.remaining - amountThousandths);
+        pool.explicitApplied += amountThousandths;
       }
     } else {
       unlinked.push(p);
+    }
+  }
+
+  if (unlinked.length === 0) return out;
+
+  for (const pool of creditById.values()) {
+    if (pool.importedPaid !== undefined) {
+      pool.priorityRemaining = Math.min(
+        pool.remaining,
+        Math.max(0, pool.importedPaid - pool.explicitApplied),
+      );
     }
   }
 
@@ -257,15 +277,32 @@ export function resolveCreditApplications(
     }
     const pDate = isoDay(p.date);
     const slices: CreditApplicationSlice[] = [];
+    const addSlice = (creditNoteSourceId: string, amountThousandths: number) => {
+      const existing = slices.find((s) => s.creditNoteSourceId === creditNoteSourceId);
+      if (existing) existing.amountThousandths += amountThousandths;
+      else slices.push({ creditNoteSourceId, amountThousandths });
+    };
     const candidates = p.clientSourceId
       ? (byClientCurrency.get(`${p.clientSourceId}\u0000${cur(p.currencyCode)}`) ?? [])
       : [];
+    // Phase 1: credits FreshBooks marked as used (up to imported paid minus explicit uses).
+    for (const c of candidates) {
+      if (need <= 0) break;
+      if (c.priorityRemaining <= 0 || c.remaining <= 0 || !c.date) continue;
+      if (pDate && c.date > pDate) continue;
+      const take = Math.min(need, c.priorityRemaining, c.remaining);
+      addSlice(c.sourceId, take);
+      c.priorityRemaining -= take;
+      c.remaining -= take;
+      need -= take;
+    }
+    // Phase 2: fallback to the oldest credit that still has money on that date.
     for (const c of candidates) {
       if (need <= 0) break;
       if (c.remaining <= 0 || !c.date) continue;
       if (pDate && c.date > pDate) continue;
       const take = Math.min(need, c.remaining);
-      slices.push({ creditNoteSourceId: c.sourceId, amountThousandths: take });
+      addSlice(c.sourceId, take);
       c.remaining -= take;
       need -= take;
     }

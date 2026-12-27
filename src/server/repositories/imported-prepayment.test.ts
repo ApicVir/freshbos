@@ -24,6 +24,7 @@ import {
   creditUsage,
   deleteTypedResource,
   executeResourceAction,
+  recomputeCreditNoteBalance,
   summarizeDashboard,
   updateTypedResource,
 } from "./resources";
@@ -1213,5 +1214,321 @@ describe("imported prepayment edge cases", () => {
       expect(rowCell(taxJan, /^HST/, 1)).toBe(500);
       expect(rowCell(taxJan, /^HST/, 2)).toBe(65);
     }
+  });
+
+  /** Inserts an imported credit's original FreshBooks JSON into `source_records`. */
+  function seedSourceCredit(
+    db: ReturnType<typeof createTestApp>["db"],
+    sourceId: string,
+    raw: Record<string, unknown>,
+  ) {
+    if (!db.select().from(schema.sourceExports).all().length) {
+      db.insert(schema.sourceExports)
+        .values({
+          id: "exp-1",
+          accountId: "acct-1",
+          businessId: "b1",
+          manifestJson: {},
+          createdAt: "2026-01-01T00:00:00Z",
+        })
+        .run();
+    }
+    db.insert(schema.sourceRecords)
+      .values({
+        id: `sr-credit-${sourceId}`,
+        exportId: "exp-1",
+        endpointId: "creditNotes",
+        sourceId,
+        rawJson: raw,
+        importedAt: "2026-01-01T00:00:00Z",
+      })
+      .run();
+  }
+
+  it("gives unlinked uses to credits FreshBooks marked as used before an older unused goodwill credit", async () => {
+    const { db, acme, prepaymentId } = seedImportedScenario("USD");
+    // Remove Feb payments so only the single Jan 565 use exists (the reviewer's exact example).
+    db.delete(schema.payments).where(eq(schema.payments.sourceId, "81102")).run();
+    db.delete(schema.payments).where(eq(schema.payments.sourceId, "81103")).run();
+    db.update(schema.creditNotes)
+      .set({ paidAmount: "565.00", remainingAmount: "435.00" })
+      .where(eq(schema.creditNotes.sourceId, prepaymentId))
+      .run();
+
+    // Older unused goodwill credit of 200 from Nov 1 (paid: 0 in FreshBooks).
+    db.insert(schema.creditNotes)
+      .values({
+        sourceId: "95099",
+        clientSourceId: acme.sourceId,
+        creditNumber: "CR-0099",
+        creditType: "goodwill",
+        amount: "200.00",
+        paidAmount: "0.00",
+        remainingAmount: "200.00",
+        currencyCode: "USD",
+        date: "2025-11-01",
+        status: "created",
+        displayStatus: "created",
+        v3Status: "created",
+        visibilityState: 0,
+        rawJson: { credit_type: "goodwill", paid: { amount: "0.00", code: "USD" }, refunds: [] },
+      })
+      .run();
+    seedSourceCredit(db, "95099", {
+      creditid: 95099,
+      credit_type: "goodwill",
+      amount: { amount: "200.00", code: "USD" },
+      paid: { amount: "0.00", code: "USD" },
+    });
+    seedSourceCredit(db, prepaymentId, {
+      creditid: 95100,
+      credit_type: "prepayment",
+      amount: { amount: "1000.00", code: "USD" },
+      paid: { amount: "565.00", code: "USD" },
+    });
+
+    // January cash income is 500 (all 565 came from the prepayment, not the unused goodwill).
+    expect(card(runReport(db, "profit-loss", { ...JAN, method: "cash" }), "Total Income")).toBe(
+      500,
+    );
+    expect(rowCell(runReport(db, "tax-summary", { ...JAN, method: "cash" }), /^HST/, 2)).toBe(65);
+
+    // recomputeCreditNoteBalance overwrites credit_notes.raw_json.paid with the remaining amount;
+    // matching still reads FreshBooks' original paid from source_records.
+    recomputeCreditNoteBalance(db, prepaymentId);
+    recomputeCreditNoteBalance(db, "95099");
+    expect(card(runReport(db, "profit-loss", { ...JAN, method: "cash" }), "Total Income")).toBe(
+      500,
+    );
+
+    // Apply Credit still works for the full 200 of goodwill.
+    const newInv = any(
+      createTypedResource(db, "invoices", {
+        clientSourceId: acme.sourceId,
+        status: "sent",
+        createDate: "2026-03-01",
+        dueDate: "2026-03-31",
+        lines: [{ name: "Follow-up", qty: 1, unitCost: 200 }],
+      }),
+    );
+    const applied = any(
+      await executeResourceAction(db, "invoices", newInv.sourceId, "apply_credit", {
+        creditNoteSourceId: "95099",
+        date: "2026-03-02",
+      }),
+    );
+    expect(applied.ok).toBe(true);
+    expect(applied.payment.amount).toBe("200.00");
+    expect(applied.creditNote.remainingAmount).toBe("0.00");
+  });
+
+  it.each([
+    { reading: "paid means used (565)", prepayPaid: "565.00" },
+    { reading: "paid means received (1000)", prepayPaid: "1000.00" },
+  ])(
+    "handles a partly used prepayment with an older unused goodwill credit when $reading",
+    async ({ prepayPaid }) => {
+      const { db, acme, prepaymentId } = seedImportedScenario("USD");
+      db.delete(schema.payments).where(eq(schema.payments.sourceId, "81102")).run();
+      db.delete(schema.payments).where(eq(schema.payments.sourceId, "81103")).run();
+      db.insert(schema.creditNotes)
+        .values({
+          sourceId: "95099",
+          clientSourceId: acme.sourceId,
+          creditNumber: "CR-0099",
+          creditType: "goodwill",
+          amount: "200.00",
+          paidAmount: "0.00",
+          remainingAmount: "200.00",
+          currencyCode: "USD",
+          date: "2025-11-01",
+          status: "created",
+          displayStatus: "created",
+          v3Status: "created",
+          visibilityState: 0,
+          rawJson: { credit_type: "goodwill", refunds: [] },
+        })
+        .run();
+      seedSourceCredit(db, "95099", {
+        creditid: 95099,
+        credit_type: "goodwill",
+        amount: { amount: "200.00", code: "USD" },
+        paid: { amount: "0.00", code: "USD" },
+      });
+      seedSourceCredit(db, prepaymentId, {
+        creditid: 95100,
+        credit_type: "prepayment",
+        amount: { amount: "1000.00", code: "USD" },
+        paid: { amount: prepayPaid, code: "USD" },
+      });
+
+      // Under both readings, Jan cash income is 500, HST is 65, prepayment has 435 left, goodwill has 200 left.
+      expect(card(runReport(db, "profit-loss", { ...JAN, method: "cash" }), "Total Income")).toBe(
+        500,
+      );
+      expect(rowCell(runReport(db, "tax-summary", { ...JAN, method: "cash" }), /^HST/, 2)).toBe(65);
+      const gw = db
+        .select()
+        .from(schema.creditNotes)
+        .where(eq(schema.creditNotes.sourceId, "95099"))
+        .get()!;
+      const pp = db
+        .select()
+        .from(schema.creditNotes)
+        .where(eq(schema.creditNotes.sourceId, prepaymentId))
+        .get()!;
+      expect(creditUsage(db, gw).remainingMinor).toBe(200_000);
+      expect(creditUsage(db, pp).remainingMinor).toBe(435_000);
+
+      // A credit made in BosBooks (no source_records row) dated earlier does not steal priority
+      // from the imported prepayment either.
+      const localGoodwill = any(
+        createTypedResource(db, "creditNotes", {
+          clientSourceId: acme.sourceId,
+          amount: 100,
+          currencyCode: "USD",
+          date: "2025-10-01",
+          description: "Local credit",
+        }),
+      );
+      expect(card(runReport(db, "profit-loss", { ...JAN, method: "cash" }), "Total Income")).toBe(
+        500,
+      );
+      const localRow = db
+        .select()
+        .from(schema.creditNotes)
+        .where(eq(schema.creditNotes.sourceId, localGoodwill.sourceId))
+        .get()!;
+      expect(creditUsage(db, localRow).remainingMinor).toBe(100_000);
+    },
+  );
+
+  it("subtracts explicit uses from imported paid and falls back to older credits for overflow", () => {
+    const { db, acme, prepaymentId } = seedImportedScenario("USD");
+    db.delete(schema.payments).where(eq(schema.payments.sourceId, "81102")).run();
+    db.delete(schema.payments).where(eq(schema.payments.sourceId, "81103")).run();
+
+    // Older goodwill 200 with imported paid 200, already spent by an explicit payment (creditid set).
+    db.insert(schema.creditNotes)
+      .values({
+        sourceId: "95098",
+        clientSourceId: acme.sourceId,
+        creditNumber: "CR-0098",
+        creditType: "goodwill",
+        amount: "200.00",
+        paidAmount: "200.00",
+        remainingAmount: "0.00",
+        currencyCode: "USD",
+        date: "2025-11-01",
+        status: "created",
+        displayStatus: "created",
+        v3Status: "created",
+        visibilityState: 0,
+        rawJson: { credit_type: "goodwill", refunds: [] },
+      })
+      .run();
+    seedSourceCredit(db, "95098", {
+      creditid: 95098,
+      credit_type: "goodwill",
+      amount: { amount: "200.00", code: "USD" },
+      paid: { amount: "200.00", code: "USD" },
+    });
+    const invOld = any(
+      createTypedResource(db, "invoices", {
+        clientSourceId: acme.sourceId,
+        status: "sent",
+        createDate: "2025-11-05",
+        dueDate: "2025-12-05",
+        lines: [{ name: "Prior", qty: 1, unitCost: 200 }],
+      }),
+    );
+    db.insert(schema.payments)
+      .values({
+        sourceId: "81098",
+        invoiceSourceId: invOld.sourceId,
+        clientSourceId: acme.sourceId,
+        type: "Credit",
+        creditNoteSourceId: "95098",
+        fromCredit: true,
+        currencyCode: "USD",
+        amount: "200.00",
+        date: "2025-11-05",
+        visibilityState: 0,
+        rawJson: {},
+      })
+      .run();
+
+    // Second older unused goodwill (200, imported paid 0).
+    db.insert(schema.creditNotes)
+      .values({
+        sourceId: "95099",
+        clientSourceId: acme.sourceId,
+        creditNumber: "CR-0099",
+        creditType: "goodwill",
+        amount: "200.00",
+        paidAmount: "0.00",
+        remainingAmount: "200.00",
+        currencyCode: "USD",
+        date: "2025-11-10",
+        status: "created",
+        displayStatus: "created",
+        v3Status: "created",
+        visibilityState: 0,
+        rawJson: { credit_type: "goodwill", refunds: [] },
+      })
+      .run();
+    seedSourceCredit(db, "95099", {
+      creditid: 95099,
+      credit_type: "goodwill",
+      amount: { amount: "200.00", code: "USD" },
+      paid: { amount: "0.00", code: "USD" },
+    });
+    seedSourceCredit(db, prepaymentId, {
+      creditid: 95100,
+      credit_type: "prepayment",
+      amount: { amount: "1000.00", code: "USD" },
+      paid: { amount: "1000.00", code: "USD" },
+    });
+
+    // Feb invoice of 600 paid fully by unlinked credit: 435 left of prepayment + 165 fallback to 95099.
+    const invFeb = any(
+      createTypedResource(db, "invoices", {
+        clientSourceId: acme.sourceId,
+        status: "sent",
+        createDate: "2026-02-03",
+        dueDate: "2026-03-05",
+        lines: [{ name: "Overflow", qty: 1, unitCost: 600 }],
+      }),
+    );
+    db.insert(schema.payments)
+      .values({
+        sourceId: "81105",
+        invoiceSourceId: invFeb.sourceId,
+        clientSourceId: acme.sourceId,
+        type: "Credit",
+        creditNoteSourceId: null,
+        fromCredit: true,
+        currencyCode: "USD",
+        amount: "600.00",
+        date: "2026-02-03",
+        visibilityState: 0,
+        rawJson: {},
+      })
+      .run();
+
+    // Jan: 565 all from prepayment -> 500 cash income.
+    expect(card(runReport(db, "profit-loss", { ...JAN, method: "cash" }), "Total Income")).toBe(
+      500,
+    );
+    // Feb: 435 from prepayment (cash) + 165 from goodwill 95099 (not cash) -> 435 cash income.
+    expect(card(runReport(db, "profit-loss", { ...FEB, method: "cash" }), "Total Income")).toBe(
+      435,
+    );
+    const gwUnused = db
+      .select()
+      .from(schema.creditNotes)
+      .where(eq(schema.creditNotes.sourceId, "95099"))
+      .get()!;
+    expect(creditUsage(db, gwUnused).remainingMinor).toBe(35_000);
   });
 });
