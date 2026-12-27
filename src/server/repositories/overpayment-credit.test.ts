@@ -717,6 +717,101 @@ describe("imported FreshBooks overpayment credits", () => {
     expect(bsLine(runReport(db, "balance-sheet", AS_OF), /^Cash/)).toBe(190);
   });
 
+  it("keeps the original cash date when another payment kept the credit open", async () => {
+    const { db, inv, pay } = book("100");
+    pay(inv.sourceId, 150, "2024-04-10");
+    deleteTypedResource(db, "payments", "800");
+    expect(credit(db, "900")).toMatchObject({ date: "2024-04-10", amount: "50.00" });
+    await executeResourceAction(db, "payments", "800", "restore", {});
+    expect(credit(db, "900")).toMatchObject({ date: "2024-03-10", amount: "190.00" });
+    const march = runReport(db, "balance-sheet", { asOf: "2024-03-31" });
+    expect(bsLine(march, /^Cash/)).toBe(140);
+    expect(bsLine(march, /^Client Credits/)).toBe(40);
+  });
+
+  it("deleting and restoring a moved payment also updates its original split credit", async () => {
+    const { db, newInvoice } = book("100");
+    updateTypedResource(db, "payments", "800", { invoiceSourceId: newInvoice(100).sourceId });
+    deleteTypedResource(db, "payments", "800");
+    expect(bsLine(runReport(db, "balance-sheet", AS_OF), /^Cash/)).toBe(0);
+    expect(overpaymentCredits(db)).toHaveLength(0);
+    await executeResourceAction(db, "payments", "800", "restore", {});
+    expect(overpaymentCredits(db)).toMatchObject([
+      { creditNumber: "CR-900", remainingAmount: "40.00" },
+    ]);
+    await executeResourceAction(db, "creditNotes", "900", "refund_credit", {
+      amount: 10,
+      date: "2024-03-15",
+    });
+    await expectStatus(() => deleteTypedResource(db, "payments", "800"), 409, /already refunded/);
+    expect(bsLine(runReport(db, "balance-sheet", AS_OF), /^Cash/)).toBe(130);
+  });
+
+  it("protects the locked cash part after a local edit", async () => {
+    const { db, inv, pay } = book("100", "USD", "2024-02-28");
+    pay(inv.sourceId, 50, "2024-04-10");
+    writeSettingsSection(db, "accounting", { financialLockDate: "2024-02-29" });
+    await expectStatus(() => deleteTypedResource(db, "payments", "800"), 409, /locked/i);
+    expect(bsLine(runReport(db, "balance-sheet", { asOf: "2024-02-29" }), /^Cash/)).toBe(40);
+  });
+
+  it("cannot restore split cash into a closed month", async () => {
+    const { db } = book("100", "USD", "2024-02-28");
+    deleteTypedResource(db, "payments", "800");
+    writeSettingsSection(db, "accounting", { financialLockDate: "2024-02-29" });
+    await expectStatus(
+      () => executeResourceAction(db, "payments", "800", "restore", {}),
+      409,
+      /locked/i,
+    );
+    expect(overpaymentCredits(db)).toHaveLength(0);
+  });
+
+  it("keeps a closed month's split cash with the original client", async () => {
+    const { db, inv } = book("100", "USD", "2024-02-28");
+    const other = any(createTypedResource(db, "clients", { organization: "Initech" }));
+    writeSettingsSection(db, "accounting", { financialLockDate: "2024-02-29" });
+    await expectStatus(
+      () =>
+        updateTypedResource(db, "invoices", inv.sourceId, {
+          clientSourceId: other.sourceId,
+        }),
+      409,
+      /locked/i,
+    );
+  });
+
+  it("allows new receipts when only part of the imported credit is locked", () => {
+    const { db, inv, pay } = book("120", "USD", "2024-02-28");
+    const feb = { asOf: "2024-02-29" };
+    const before = runReport(db, "balance-sheet", feb).rows;
+    writeSettingsSection(db, "accounting", { financialLockDate: feb.asOf });
+    pay(inv.sourceId, 50, "2024-04-10");
+    expect(runReport(db, "balance-sheet", feb).rows).toEqual(before);
+    expect(credit(db, "900").remainingAmount).toBe("90.00");
+  });
+
+  it("ignores imported payments with a text deletion flag when measuring the split", () => {
+    const { db, inv, pay } = book("100");
+    upsertSourceRecord(t!.sqlite, { exportId: "first", importedAt }, "payments", {
+      id: 801,
+      invoiceid: inv.sourceId,
+      amount: { amount: "30", code: "USD" },
+      vis_state: "1",
+    });
+    pay(inv.sourceId, 50, "2024-04-10");
+    expect(credit(db, "900").remainingAmount).toBe("90.00");
+  });
+
+  it("includes split cash in the client's credit limit", () => {
+    const { db, inv, pay, newInvoice } = book("100");
+    pay(newInvoice(100).sourceId, 999999999.99);
+    expect(() => pay(inv.sourceId, 60.01)).toThrow(/client's credit balance/);
+    expect(credit(db, "900").remainingAmount).toBe("40.00");
+    pay(inv.sourceId, 60);
+    expect(credit(db, "900").remainingAmount).toBe("100.00");
+  });
+
   it("rolls back changes that would take back applied or refunded money", async () => {
     const { db, inv, newInvoice } = book();
     const other = newInvoice(60);
