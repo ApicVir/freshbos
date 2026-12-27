@@ -2672,7 +2672,7 @@ describe("compareFreshBooksReports", () => {
     }
   });
 
-  it("reports trial balance money under another account or sub-account name once per parent as an intentional difference, verifies against snapshot records, stays redacted, and exits 0", async () => {
+  it("reports trial balance money under another account or sub-account name once per parent as an intentional difference, states whether profit and loss compared categories, stays redacted, and exits 0", async () => {
     const dbPath = process.env.DATABASE_URL!;
     const { sqlite, db } = seedMatchingBooks(dbPath);
     const cad = (amount: string) => ({ amount, code: "CAD" });
@@ -2712,7 +2712,7 @@ describe("compareFreshBooksReports", () => {
           vis_state: 0,
         },
         { id: 103, categoryid: 103, category: "Travel", is_cogs: false, vis_state: 0 },
-        { id: 200, categoryid: 200, category: "Other Expenses", is_cogs: true, vis_state: 0 },
+        { id: 200, categoryid: 200, category: "Cost of Goods Sold", is_cogs: true, vis_state: 0 },
         {
           id: 201,
           categoryid: 201,
@@ -2832,8 +2832,64 @@ describe("compareFreshBooksReports", () => {
         });
       };
 
+      // Also seed a matching nested Profit & Loss report so we can test both with and without P&L.
+      changeReport(sqlite, "report:profitloss_entity", (r) => {
+        r.income = [
+          { description: "Sales", total: cad("1000.00"), children: [] },
+          {
+            description: "Cost of Goods Sold",
+            total: cad("200.00"),
+            children: [{ description: "Subcontractors", total: cad("200.00"), children: [] }],
+          },
+        ];
+        r.expenses = [
+          {
+            description: "Other Expenses",
+            total: cad("90.00"),
+            entry_type: "debit",
+            children: [
+              {
+                description: "Bank Fees",
+                total: cad("40.00"),
+                children: [{ description: "Expenses", total: cad("40.00"), children: [] }],
+              },
+              {
+                description: "Online Services",
+                total: cad("50.00"),
+                children: [{ description: "Expenses", total: cad("50.00"), children: [] }],
+              },
+            ],
+          },
+          {
+            description: "Software",
+            total: cad("100.00"),
+            entry_type: "debit",
+            children: [{ description: "Expenses", total: cad("100.00"), children: [] }],
+          },
+        ];
+        r.total_income = { description: "Gross Profit", total: cad("800.00") };
+        r.total_expenses = { description: "Total Expenses", total: cad("190.00") };
+        r.net_profit = { description: "Net Profit (CAD)", total: cad("610.00") };
+      });
+
       // 1) Exact match in money, differing only in names (income + Operating Expenses + COGS).
+      //    When P&L is compared for the same dates & currency, the names lines say categories are compared under profit and loss.
       setFbTb();
+      const withPl = compareFreshBooksReports(db, sqlite, {
+        reportTypes: ["profit-loss", "trial-balance"],
+      });
+      expect(withPl.differences.filter(countsAsDifference)).toEqual([]);
+      const tbDiffsWithPl = withPl.differences.filter((d) => d.reportType === "trial-balance");
+      expect(tbDiffsWithPl).toHaveLength(3);
+      for (const d of tbDiffsWithPl) {
+        expect(d.category).toBe("intentional_difference");
+        expect(d.deltaMinor).toBe(0);
+        expect(countsAsDifference(d)).toBe(false);
+        expect(d.line).toContain("categories are compared under profit and loss");
+        expect(d.shareableLine).toContain("categories are compared under profit and loss");
+      }
+
+      //    When no P&L report is compared for those dates & currency, the names lines say categories were not compared.
       const res = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
       expect(res.reports).toHaveLength(1);
       expect(res.differences.filter(countsAsDifference)).toEqual([]);
@@ -2842,6 +2898,8 @@ describe("compareFreshBooksReports", () => {
         expect(d.category).toBe("intentional_difference");
         expect(d.deltaMinor).toBe(0);
         expect(countsAsDifference(d)).toBe(false);
+        expect(d.line).toContain("categories were not compared");
+        expect(d.shareableLine).toContain("categories were not compared");
       }
       const incomeNote = res.differences.find((d) => d.line.toLowerCase().includes("income"));
       const opNote = res.differences.find((d) => d.line.includes("Operating Expenses"));
@@ -2853,12 +2911,12 @@ describe("compareFreshBooksReports", () => {
       });
       expect(incomeNote!.line).toContain("1 name in FreshBooks vs 1 name in BosBooks");
       expect(opNote).toMatchObject({
-        freshBooksAmount: "90.00",
-        bosBooksAmount: "90.00",
+        freshBooksAmount: "190.00",
+        bosBooksAmount: "190.00",
         delta: "0.00",
       });
       expect(opNote!.line).toContain(
-        "1 sub-account name in FreshBooks vs 2 sub-account names in BosBooks",
+        "2 sub-account names in FreshBooks vs 3 sub-account names in BosBooks",
       );
       expect(cogsNote).toMatchObject({
         freshBooksAmount: "200.00",
@@ -2882,7 +2940,7 @@ describe("compareFreshBooksReports", () => {
       expect(shared).toContain("diff: 0.00 CAD");
       expect(shared).toContain("1 name in FreshBooks vs 1 name in BosBooks");
       expect(shared).toContain(
-        "1 sub-account name in FreshBooks vs 2 sub-account names in BosBooks",
+        "2 sub-account names in FreshBooks vs 3 sub-account names in BosBooks",
       );
       // Redacted output must stay free of all account/sub-account names and all real amounts.
       for (const secret of [
@@ -2919,28 +2977,47 @@ describe("compareFreshBooksReports", () => {
       // Income & COGS still remain intentional name differences.
       expect(offByCent.differences.filter((d) => !countsAsDifference(d))).toHaveLength(2);
 
-      // 3) Real mistake in BosBooks: expense 4010 booked under the wrong category (Travel instead of Bank Fees)!
-      //    Totals still match to the cent ($40 Travel + $50 Online Services = $90 Other Expenses),
-      //    but snapshot shows expense 4010 was Bank Fees (101), not Travel (103) -> MUST NOT pass as names!
+      // 3) Real mistake in BosBooks: expense 4010 booked under the wrong category (Travel instead of Bank Fees)
+      //    is caught in profit and loss!
       setFbTb();
       sqlite
         .prepare("UPDATE expenses SET category_source_id = '103' WHERE source_id = '4010'")
         .run();
-      const wrongCat = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
-      const wrongCatOp = wrongCat.differences
-        .filter(countsAsDifference)
-        .filter((d) => d.line.includes("Operating Expenses"));
-      expect(wrongCatOp.map((d) => [d.line, d.delta, d.category])).toEqual([
-        ["Operating Expenses — Online Services / Debit", "+50.00", "not_explained_yet"],
-        ["Operating Expenses — Other Expenses / Debit", "-90.00", "not_explained_yet"],
-        ["Operating Expenses — Travel / Debit", "+40.00", "not_explained_yet"],
+      const wrongCat = compareFreshBooksReports(db, sqlite, {
+        reportTypes: ["profit-loss", "trial-balance"],
+      });
+      expect(
+        wrongCat.differences
+          .filter(countsAsDifference)
+          .filter((d) => d.reportType === "profit-loss")
+          .map((d) => [d.line, d.delta]),
+      ).toEqual([
+        ["Expense / Other Expenses", "-40.00"],
+        ["Expense / Other Expenses / Bank Fees", "-40.00"],
+        ["Expense / Travel", "+40.00"],
       ]);
       // Restore expense 4010 to Bank Fees.
       sqlite
         .prepare("UPDATE expenses SET category_source_id = '101' WHERE source_id = '4010'")
         .run();
 
-      // 4) Non-income top-level accounts with equal amounts (e.g. Tax Liability vs Sales Taxes Payable,
+      // 4) "Other Expenses" as a real category on BOTH sides (expense 4010 filed directly under Other Expenses):
+      //    trial balance still collapses cleanly with no false alarm!
+      sqlite
+        .prepare("UPDATE expenses SET category_source_id = '100' WHERE source_id = '4010'")
+        .run();
+      const bothOther = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      expect(bothOther.differences.filter(countsAsDifference)).toEqual([]);
+      expect(
+        bothOther.differences.some(
+          (d) => d.category === "intentional_difference" && d.line.includes("Operating Expenses"),
+        ),
+      ).toBe(true);
+      sqlite
+        .prepare("UPDATE expenses SET category_source_id = '101' WHERE source_id = '4010'")
+        .run();
+
+      // 5) Non-income top-level accounts with equal amounts (e.g. Tax Liability vs Sales Taxes Payable,
       //    or Direct Costs vs Cost of Goods Sold) MUST NOT merge!
       changeReport(sqlite, "report:trial_balance", (r) => {
         const rows = r.data as Array<Record<string, unknown>>;
@@ -2963,19 +3040,8 @@ describe("compareFreshBooksReports", () => {
         ["Tax Liability / Credit", "-117.00", "not_explained_yet"],
       ]);
 
-      // 5) Restore matching FreshBooks trial balance; delete expense/invoice source_records to test unverified snapshot text.
+      // Restore matching FreshBooks trial balance for CLI exit-code check below.
       setFbTb();
-      sqlite
-        .prepare("DELETE FROM source_records WHERE endpoint_id IN ('expenses', 'invoices')")
-        .run();
-      const unverified = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
-      expect(unverified.differences.filter(countsAsDifference)).toEqual([]);
-      expect(unverified.differences).toHaveLength(3);
-      for (const d of unverified.differences) {
-        expect(d.category).toBe("intentional_difference");
-        expect(d.shareableLine).toContain("not checked against snapshot");
-        expect(d.reason).toContain("not checked against snapshot");
-      }
     } finally {
       sqlite.close();
     }
@@ -3058,7 +3124,7 @@ describe("compareFreshBooksReports", () => {
       expect(compare().map((d) => [d.category, d.line])).toEqual([
         [
           "intentional_difference",
-          "Cost of Goods Sold (1 sub-account name in FreshBooks vs 2 sub-account names in BosBooks; equal amounts)",
+          "Cost of Goods Sold (1 sub-account name in FreshBooks vs 1 sub-account name in BosBooks; equal amounts; categories were not compared (no profit and loss report compared for these dates and currency))",
         ],
       ]);
 
@@ -3237,17 +3303,56 @@ describe("compareFreshBooksReports", () => {
         });
       };
 
-      // 1) Baseline with taxed expense + bill -> verified against snapshot expenses and bills!
+      // Seed matching nested Profit & Loss for CAD (Other Expenses = $120: Bank Fees $70 + Online Services $50; Software = $100).
+      changeReport(sqlite, "report:profitloss_entity", (r) => {
+        r.income = [
+          { description: "Sales", total: cad("1000.00"), children: [] },
+          { description: "Cost of Goods Sold", total: cad("0.00"), children: [] },
+        ];
+        r.expenses = [
+          {
+            description: "Other Expenses",
+            total: cad("120.00"),
+            entry_type: "debit",
+            children: [
+              {
+                description: "Bank Fees",
+                total: cad("70.00"),
+                children: [{ description: "Expenses", total: cad("70.00"), children: [] }],
+              },
+              {
+                description: "Online Services",
+                total: cad("50.00"),
+                children: [{ description: "Expenses", total: cad("50.00"), children: [] }],
+              },
+            ],
+          },
+          {
+            description: "Software",
+            total: cad("100.00"),
+            entry_type: "debit",
+            children: [{ description: "Expenses", total: cad("100.00"), children: [] }],
+          },
+        ];
+        r.total_income = { description: "Gross Profit", total: cad("1000.00") };
+        r.total_expenses = { description: "Total Expenses", total: cad("220.00") };
+        r.net_profit = { description: "Net Profit (CAD)", total: cad("780.00") };
+      });
+
+      // 1) Baseline with taxed expense + bill -> zero real diffs across P&L, trial balance, and invoice details!
       setCadTb();
-      const baseRes = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      const baseRes = compareFreshBooksReports(db, sqlite, {
+        reportTypes: ["profit-loss", "trial-balance", "invoice-details"],
+      });
       expect(baseRes.differences.filter(countsAsDifference)).toEqual([]);
-      expect(baseRes.differences).toHaveLength(2);
-      expect(
-        baseRes.differences.find((d) => d.line.includes("Operating Expenses"))!.reason,
-      ).toContain("verified against snapshot expenses and bills");
+      const baseTbNames = baseRes.differences.filter((d) => d.reportType === "trial-balance");
+      expect(baseTbNames).toHaveLength(2);
+      expect(baseTbNames.find((d) => d.line.includes("Operating Expenses"))!.reason).toContain(
+        "categories are compared under profit and loss",
+      );
 
       // 2) Cancelling mistake: delete imported expense 4011 ($50 Online Services) + add local expense 9999 ($50 Travel).
-      //    Totals still match ($70 Bank Fees + $50 Travel = $120 Other Expenses), but snapshot detects both!
+      //    Caught in profit and loss!
       sqlite.prepare("UPDATE expenses SET visibility_state = 1 WHERE source_id = '4011'").run();
       sqlite
         .prepare(
@@ -3255,34 +3360,45 @@ describe("compareFreshBooksReports", () => {
            VALUES ('9999', '103', 'Local Co', '2025-05-02', 'CAD', '50.00', 0, '{}')`,
         )
         .run();
-      const swappedRes = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      const swappedRes = compareFreshBooksReports(db, sqlite, {
+        reportTypes: ["profit-loss", "trial-balance"],
+      });
       expect(
         swappedRes.differences
           .filter(countsAsDifference)
-          .filter((d) => d.line.includes("Operating Expenses"))
-          .map((d) => d.category),
-      ).toEqual(["not_explained_yet", "not_explained_yet", "not_explained_yet"]);
+          .filter((d) => d.reportType === "profit-loss")
+          .map((d) => [d.line, d.delta]),
+      ).toEqual([
+        ["Expense / Other Expenses", "-50.00"],
+        ["Expense / Other Expenses / Online Services", "-50.00"],
+        ["Expense / Travel", "+50.00"],
+      ]);
       // Clean up local expense & restore 4011 -> back to 0 real diffs!
       sqlite.prepare("DELETE FROM expenses WHERE source_id = '9999'").run();
       sqlite.prepare("UPDATE expenses SET visibility_state = 0 WHERE source_id = '4011'").run();
       expect(
-        compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] }).differences.filter(
-          countsAsDifference,
-        ),
+        compareFreshBooksReports(db, sqlite, {
+          reportTypes: ["profit-loss", "trial-balance"],
+        }).differences.filter(countsAsDifference),
       ).toEqual([]);
 
       // 3) Cancelling mistake: rename category 102 in BosBooks ("Online Services" -> "Secret Fees").
+      //    Caught in profit and loss!
       sqlite
         .prepare("UPDATE expense_categories SET category = 'Secret Fees' WHERE source_id = '102'")
         .run();
       const renamedCatRes = compareFreshBooksReports(db, sqlite, {
-        reportTypes: ["trial-balance"],
+        reportTypes: ["profit-loss", "trial-balance"],
       });
       expect(
         renamedCatRes.differences
           .filter(countsAsDifference)
-          .some((d) => d.line.includes("Secret Fees")),
-      ).toBe(true);
+          .filter((d) => d.reportType === "profit-loss")
+          .map((d) => [d.line, d.delta]),
+      ).toEqual([
+        ["Expense / Other Expenses / Online Services", "-50.00"],
+        ["Expense / Other Expenses / Secret Fees", "+50.00"],
+      ]);
       sqlite
         .prepare(
           "UPDATE expense_categories SET category = 'Online Services' WHERE source_id = '102'",
@@ -3290,6 +3406,7 @@ describe("compareFreshBooksReports", () => {
         .run();
 
       // 4) Cancelling mistake: local manual JE moving $50 from Online Services to Travel!
+      //    Caught in trial balance even when P&L is not compared!
       sqlite
         .prepare(
           `INSERT INTO journal_entry_details (source_id, entry_id, account_name, account_number, account_type, sub_account_name, user_entered_date, debit_amount, credit_amount, currency_code, detail_type, raw_json)
@@ -3305,31 +3422,38 @@ describe("compareFreshBooksReports", () => {
       ).toBe(true);
       sqlite.prepare("DELETE FROM journal_entry_details WHERE entry_id = 'loc-mje-1'").run();
 
-      // 5) Cancelling mistake on bill: recategorize bill 7001 line from Bank Fees (101) to Travel (103)!
+      // 5) Cancelling mistake on bill: recategorize bill 7001 line from Bank Fees (101) to Online Services (102)!
+      //    Parent "Other Expenses" stays $120.00, and second-level profit and loss shows exact 2 lines!
       const origBillRaw = (
         sqlite.prepare("SELECT raw_json FROM bills WHERE source_id = '7001'").get() as {
           raw_json: string;
         }
       ).raw_json;
       const badBillRaw = JSON.parse(origBillRaw) as Record<string, unknown>;
-      (badBillRaw.lines as Array<Record<string, unknown>>)[0]!.categoryid = 103;
+      (badBillRaw.lines as Array<Record<string, unknown>>)[0]!.categoryid = 102;
       (badBillRaw.lines as Array<Record<string, unknown>>)[0]!.category = {
-        id: 103,
-        category: "Travel",
+        id: 102,
+        category: "Online Services",
       };
       sqlite
         .prepare("UPDATE bills SET raw_json = ? WHERE source_id = '7001'")
         .run(JSON.stringify(badBillRaw));
-      const badBillRes = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      const badBillRes = compareFreshBooksReports(db, sqlite, {
+        reportTypes: ["profit-loss", "trial-balance"],
+      });
       expect(
         badBillRes.differences
           .filter(countsAsDifference)
-          .some((d) => d.line.includes("Operating Expenses — Travel")),
-      ).toBe(true);
+          .filter((d) => d.reportType === "profit-loss")
+          .map((d) => [d.line, d.delta]),
+      ).toEqual([
+        ["Expense / Other Expenses / Bank Fees", "-30.00"],
+        ["Expense / Other Expenses / Online Services", "+30.00"],
+      ]);
       sqlite.prepare("UPDATE bills SET raw_json = ? WHERE source_id = '7001'").run(origBillRaw);
 
-      // 6) Cancelling mistake in income: delete imported invoice 2001? No, reduce its net by $200 + add $200 local other income.
-      //    (Even simpler: add a $100 local other income and edit invoice 2001 down by $100 net so total income stays $1000.)
+      // 6) Cancelling mistake in income: lower invoice 2001 by $100 and add $100 local other income.
+      //    Total income stays $1000, and profit and loss catches Sales -100.00 (and invoice details catches it too)!
       sqlite
         .prepare(
           `INSERT INTO other_incomes (source_id, source_name, currency_code, amount, date, visibility_state, raw_json)
@@ -3341,16 +3465,43 @@ describe("compareFreshBooksReports", () => {
           "UPDATE invoices SET amount = '1030.00', paid_amount = '1030.00' WHERE source_id = '2001'",
         )
         .run();
-      const badIncomeRes = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      sqlite
+        .prepare(
+          "UPDATE invoice_lines SET unit_cost_amount = '900.00', amount = '900.00' WHERE invoice_source_id = '2001'",
+        )
+        .run();
+      const badIncomeRes = compareFreshBooksReports(db, sqlite, {
+        reportTypes: ["profit-loss", "trial-balance", "invoice-details"],
+      });
       expect(
         badIncomeRes.differences
           .filter(countsAsDifference)
-          .some((d) => d.line === "Revenue / Credit" && d.category === "not_explained_yet"),
+          .some(
+            (d) =>
+              d.reportType === "profit-loss" &&
+              d.line === "Income / Sales" &&
+              d.delta === "-100.00",
+          ),
+      ).toBe(true);
+      expect(
+        badIncomeRes.differences
+          .filter(countsAsDifference)
+          .some(
+            (d) =>
+              d.reportType === "invoice-details" &&
+              d.line === "Total Invoiced" &&
+              d.delta === "-100.00",
+          ),
       ).toBe(true);
       sqlite.prepare("DELETE FROM other_incomes WHERE source_id = 'loc-oi-1'").run();
       sqlite
         .prepare(
           "UPDATE invoices SET amount = '1130.00', paid_amount = '1130.00' WHERE source_id = '2001'",
+        )
+        .run();
+      sqlite
+        .prepare(
+          "UPDATE invoice_lines SET unit_cost_amount = '1000.00', amount = '1000.00' WHERE invoice_source_id = '2001'",
         )
         .run();
 
@@ -3362,130 +3513,6 @@ describe("compareFreshBooksReports", () => {
       ).toEqual([
         ["Revenue / Debit", "-1000.00"],
         ["Sales (4000) / Credit", "+1000.00"],
-      ]);
-
-      // 7b) BosBooks report/ledger bug posting $50 Online Services under Travel while expenses & categories
-      //     match snapshot 100% -> caught because expectedSubNet("travel") === 0 !== 50.00!
-      setCadTb();
-      const buggyReportRes = compareFreshBooksReports(db, sqlite, {
-        reportTypes: ["trial-balance"],
-        runReportFn: (_db, type, params) => {
-          if (params.asOf === "2024-12-31") {
-            return {
-              type,
-              title: "Trial Balance",
-              currency: params.currency ?? "CAD",
-              period: { start: "", end: params.asOf },
-              columns: [],
-              rows: [],
-              generatedAt: "2026-01-15T00:00:00.000Z",
-            };
-          }
-          return {
-            type,
-            title: "Trial Balance",
-            currency: params.currency ?? "CAD",
-            period: { start: "", end: params.asOf ?? "2025-12-31" },
-            columns: [],
-            rows: [
-              { label: "Cash (1000)", kind: "line", cells: ["Asset", 921.8, 0] },
-              { label: "Accounts Payable (2000)", kind: "line", cells: ["Liability", 0, 30] },
-              {
-                label: "Sales Taxes Payable (2200) — HST",
-                kind: "line",
-                cells: ["Liability", 0, 111.8],
-              },
-              { label: "Sales (4000)", kind: "line", cells: ["Income", 0, 1000] },
-              {
-                label: "Operating Expenses (6000) — Software",
-                kind: "line",
-                cells: ["Expense", 100, 0],
-              },
-              {
-                label: "Operating Expenses (6000) — Bank Fees",
-                kind: "line",
-                cells: ["Expense", 70, 0],
-              },
-              {
-                label: "Operating Expenses (6000) — Travel",
-                kind: "line",
-                cells: ["Expense", 50, 0],
-              },
-            ],
-            generatedAt: "2026-01-15T00:00:00.000Z",
-          };
-        },
-      });
-      expect(
-        buggyReportRes.differences
-          .filter(countsAsDifference)
-          .filter((d) => d.line.includes("Operating Expenses"))
-          .map((d) => [d.line, d.delta, d.category]),
-      ).toEqual([
-        ["Operating Expenses — Bank Fees / Debit", "+70.00", "not_explained_yet"],
-        ["Operating Expenses — Other Expenses / Debit", "-120.00", "not_explained_yet"],
-        ["Operating Expenses — Travel / Debit", "+50.00", "not_explained_yet"],
-      ]);
-
-      // 7c) Net-equal but column-unequal sub-accounts ($140 Dr + $20 Cr = $120 net vs $120 Dr) MUST NOT pass!
-      const colMismatchRes = compareFreshBooksReports(db, sqlite, {
-        reportTypes: ["trial-balance"],
-        runReportFn: (_db, type, params) => {
-          if (params.asOf === "2024-12-31") {
-            return {
-              type,
-              title: "Trial Balance",
-              currency: params.currency ?? "CAD",
-              period: { start: "", end: params.asOf },
-              columns: [],
-              rows: [],
-              generatedAt: "2026-01-15T00:00:00.000Z",
-            };
-          }
-          return {
-            type,
-            title: "Trial Balance",
-            currency: params.currency ?? "CAD",
-            period: { start: "", end: params.asOf ?? "2025-12-31" },
-            columns: [],
-            rows: [
-              { label: "Cash (1000)", kind: "line", cells: ["Asset", 921.8, 0] },
-              { label: "Accounts Payable (2000)", kind: "line", cells: ["Liability", 0, 30] },
-              {
-                label: "Sales Taxes Payable (2200) — HST",
-                kind: "line",
-                cells: ["Liability", 0, 111.8],
-              },
-              { label: "Sales (4000)", kind: "line", cells: ["Income", 0, 1000] },
-              {
-                label: "Operating Expenses (6000) — Software",
-                kind: "line",
-                cells: ["Expense", 100, 0],
-              },
-              {
-                label: "Operating Expenses (6000) — Bank Fees",
-                kind: "line",
-                cells: ["Expense", 140, 0],
-              },
-              {
-                label: "Operating Expenses (6000) — Rebates",
-                kind: "line",
-                cells: ["Expense", 0, 20],
-              },
-            ],
-            generatedAt: "2026-01-15T00:00:00.000Z",
-          };
-        },
-      });
-      expect(
-        colMismatchRes.differences
-          .filter(countsAsDifference)
-          .filter((d) => d.line.includes("Operating Expenses"))
-          .map((d) => [d.line, d.delta]),
-      ).toEqual([
-        ["Operating Expenses — Bank Fees / Debit", "+140.00"],
-        ["Operating Expenses — Other Expenses / Debit", "-120.00"],
-        ["Operating Expenses — Rebates / Credit", "+20.00"],
       ]);
 
       // 8) JPY (0 decimals) & KWD (3 decimals): exact name matches + 1-fils off + empty zero-Total reports!
@@ -3956,6 +3983,73 @@ describe("compareFreshBooksReports", () => {
       expect(sharedCogs).not.toContain("Subcontractors");
       expect(sharedCogs).not.toContain("Materials");
       expect(sharedCogs).not.toContain("200.00");
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("puts older trial balance and invoice details shapes under notCompared rather than passing them as equal", () => {
+    const { sqlite, db } = seedMatchingBooks(process.env.DATABASE_URL!);
+    const cad = (amount: string) => ({ amount, code: "CAD" });
+    try {
+      sqlite.prepare("DELETE FROM report_runs").run();
+      const insertRun = sqlite.prepare(
+        `INSERT INTO report_runs (source_id, report_type, started_at, filters_json, raw_json)
+         VALUES (?, ?, '2026-01-15', '{}', ?)`,
+      );
+      insertRun.run(
+        "report:trial_balance:legacy-accounts",
+        "report:trial_balance",
+        JSON.stringify({
+          start_date: "2025-01-01",
+          end_date: "2025-12-31",
+          currency_code: "CAD",
+          accounts: [{ account_name: "Cash", account_type: "asset", debit: cad("1017.00") }],
+          total_debit: cad("1117.00"),
+          total_credit: cad("1117.00"),
+        }),
+      );
+      insertRun.run(
+        "report:trial_balance:legacy-rows",
+        "report:trial_balance",
+        JSON.stringify({
+          start_date: "2025-01-01",
+          end_date: "2025-12-31",
+          currency_code: "CAD",
+          rows: [{ account_name: "Cash", account_type: "asset", debit: cad("1017.00") }],
+        }),
+      );
+      insertRun.run(
+        "report:invoice_details:legacy-flat",
+        "report:invoice_details",
+        JSON.stringify({
+          start_date: "2025-01-01",
+          end_date: "2025-12-31",
+          currency_code: "CAD",
+          total_invoiced: cad("1130.00"),
+          total_paid: cad("1130.00"),
+          total_outstanding: cad("0.00"),
+          clients: [
+            {
+              userid: 10,
+              organization: "Acme Corp",
+              total_invoiced: cad("1130.00"),
+              total_paid: cad("1130.00"),
+              total_outstanding: cad("0.00"),
+            },
+          ],
+        }),
+      );
+
+      const res = compareFreshBooksReports(db, sqlite, {
+        reportTypes: ["trial-balance", "invoice-details"],
+      });
+      expect(res.reports).toEqual([]);
+      expect(res.notCompared).toMatchObject([
+        { reportType: "trial-balance", reason: "none of its lines could be read" },
+        { reportType: "trial-balance", reason: "none of its lines could be read" },
+        { reportType: "invoice-details", reason: "none of its lines could be read" },
+      ]);
     } finally {
       sqlite.close();
     }
