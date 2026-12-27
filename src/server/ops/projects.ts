@@ -315,7 +315,8 @@ export async function convertEstimateToProject(
       .from(projects)
       .where(eq(projects.sourceId, est.projectSourceId))
       .get();
-    if (linked && !projectIsDeleted(linked))
+    if (linked && !projectIsDeleted(linked)) {
+      assertVisible(ctx, "projects", linked);
       throw new OpError(
         409,
         `${w("Estimate")} ${number} is already part of project ${linked.title ?? ""}`.trim(),
@@ -324,6 +325,7 @@ export async function convertEstimateToProject(
           projectSourceId: linked.sourceId,
         },
       );
+    }
   }
 
   const found = estimateServices(ctx, est);
@@ -350,7 +352,8 @@ export async function convertEstimateToProject(
           String(body.projectType ?? "").toLowerCase(),
         );
         // Two projects at the estimate's price would bill it twice, also once a deleted one is restored.
-        if (flat && origin)
+        if (flat && origin) {
+          assertVisible(ctx, "projects", origin);
           throw new OpError(
             409,
             `${w("Estimate")} ${number} was already made into project ${origin.title || origin.sourceId}. ${
@@ -358,6 +361,7 @@ export async function convertEstimateToProject(
             } that project instead of making another, so its price isn't billed twice.`,
             { code: "already_converted", projectSourceId: origin.sourceId },
           );
+        }
         const firstLine = String(est.description ?? "")
           .split("\n")[0]
           ?.trim()

@@ -550,6 +550,31 @@ describe("an estimate made into a flat-rate project is billed once", () => {
     },
   );
 
+  it("keeps another client's project out of a conversion refusal", async () => {
+    const s = await estimate();
+    const title = "Private artwork";
+    const project = await s.toProject({ projectType: "flat_rate", title });
+    const path = `/api/resources/projects/${project}`;
+    expect((await s.call("PUT", path, { clientSourceId: "c-globex" })).status).toBe(200);
+    const admin = s.member("admin");
+    const team = (await s.call("GET", "/api/team-members")).json.data;
+    const id = team.find((m: any) => m.email === "admin@example.com").sourceId;
+    const restrict = await s.call("PUT", `/api/team-members/${id}`, {
+      clientAccess: { mode: "specific", clientIds: ["c-acme"] },
+    });
+    expect(restrict.status).toBe(200);
+    expect((await s.call("GET", path, undefined, admin.cookie)).status).toBe(404);
+    const refusal = await s.call(
+      "POST",
+      `${EST}/convert_to_project`,
+      { projectType: "flat_rate" },
+      admin.cookie,
+    );
+    expect(JSON.stringify(refusal.json)).not.toContain(title);
+    expect(refusal.json.projectSourceId).toBeUndefined();
+    expect(refusal.status).toBe(404);
+  });
+
   it("stays with the project made from it when the estimate is assigned to another one", async () => {
     const s = await estimate();
     const project = await s.toProject();
