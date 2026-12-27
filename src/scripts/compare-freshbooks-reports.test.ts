@@ -2993,4 +2993,695 @@ describe("compareFreshBooksReports", () => {
     expect(printed).not.toContain("1000.00");
     expect(printed).not.toContain("90.00");
   });
+
+  it("handles stress cases for account name differences and empty trial balances: cancelling mistakes, bills, taxed expenses, JPY/KWD, sign flips, delete/restore, locked month, repeated runs, and mixed real+name CLI exit code", async () => {
+    const dbPath = process.env.DATABASE_URL!;
+    const { sqlite, db } = seedMatchingBooks(dbPath);
+    const cad = (amount: string) => ({ amount, code: "CAD" });
+    const kwd = (amount: string) => ({ amount, code: "KWD" });
+    const jpy = (amount: string) => ({ amount, code: "JPY" });
+    const ctx: ImportContext = {
+      sqlite,
+      db,
+      importedAt: "2026-01-15T00:00:00.000Z",
+      identity: {
+        userSourceId: "u-1",
+        businessSourceId: "b-1",
+        accountSourceId: "acct-1",
+        baseCurrency: "CAD",
+        timezone: "UTC",
+      },
+    };
+    const opt = { exportId: "exp-1", mode: "merge" as const };
+    const insertRun = sqlite.prepare(
+      `INSERT INTO report_runs (source_id, report_type, started_at, filters_json, raw_json)
+       VALUES (?, ?, '2026-01-15', '{}', ?)`,
+    );
+
+    try {
+      // Lock through 2024-12-31.
+      sqlite
+        .prepare(
+          `UPDATE business_settings
+           SET raw_json = '{"timezone":"UTC","expenseTaxRecoverable":true,"settings":{"accounting":{"financialLockDate":"2024-12-31"}}}'`,
+        )
+        .run();
+
+      importRecordBatch(ctx, opt, "expenseCategories", [
+        { id: 100, categoryid: 100, category: "Other Expenses", is_cogs: false, vis_state: 0 },
+        {
+          id: 101,
+          categoryid: 101,
+          category: "Bank Fees",
+          parentid: 100,
+          is_cogs: false,
+          vis_state: 0,
+        },
+        {
+          id: 102,
+          categoryid: 102,
+          category: "Online Services",
+          parentid: 100,
+          is_cogs: false,
+          vis_state: 0,
+        },
+        { id: 103, categoryid: 103, category: "Travel", is_cogs: false, vis_state: 0 },
+      ]);
+      // Taxed expense in Bank Fees: $45.20 total ($40.00 net + $5.20 recoverable HST) + untaxed Online Services $50.00.
+      // Plus a posted bill in Bank Fees ($30.00 net, no tax -> AP $30.00 Cr).
+      importRecordBatch(ctx, opt, "expenses", [
+        {
+          id: 4010,
+          expenseid: 4010,
+          categoryid: 101,
+          vendor: "Bank Co",
+          date: "2025-05-01",
+          amount: cad("45.20"),
+          taxName1: "HST",
+          taxPercent1: "13",
+          taxAmount1: cad("5.20"),
+          vis_state: 0,
+        },
+        {
+          id: 4011,
+          expenseid: 4011,
+          categoryid: 102,
+          vendor: "SaaS Co",
+          date: "2025-05-02",
+          amount: cad("50.00"),
+          vis_state: 0,
+        },
+      ]);
+      importRecordBatch(ctx, opt, "bills", [
+        {
+          id: 7001,
+          bill_number: "BILL-1",
+          issue_date: "2025-05-05",
+          due_date: "2025-06-05",
+          currency_code: "CAD",
+          total_amount: cad("30.00"),
+          amount: cad("30.00"),
+          outstanding: cad("30.00"),
+          status: "unpaid",
+          vis_state: 0,
+          lines: [
+            {
+              description: "Wire fee",
+              categoryid: 101,
+              category: { id: 101, category: "Bank Fees" },
+              amount: cad("30.00"),
+              total_amount: cad("30.00"),
+            },
+          ],
+        },
+      ]);
+
+      // Operating Expenses: Software $100 + Bank Fees ($40 exp + $30 bill = $70) + Online Services $50 -> Other Expenses = $120.
+      // Cash = 1017 - 45.20 - 50.00 = 921.80 Dr; HST = 117 - 5.20 = 111.80 Cr; AP = 30.00 Cr; Revenue = 1000.00 Cr.
+      const setCadTb = (revenueDebit = "0.00", revenueCredit = "1000.00", cash = "921.80") => {
+        changeReport(sqlite, "report:trial_balance", (r) => {
+          r.data = [
+            {
+              account_name: "Cash",
+              account_number: "1000",
+              account_sub_name: null,
+              account_type: "asset",
+              debit: cad(cash),
+              credit: cad("0.00"),
+            },
+            {
+              account_name: "Accounts Payable",
+              account_number: "2000",
+              account_sub_name: null,
+              account_type: "liability",
+              debit: cad("0.00"),
+              credit: cad("30.00"),
+            },
+            {
+              account_name: "Sales Taxes Payable",
+              account_number: "2200",
+              account_sub_name: "HST",
+              account_type: "liability",
+              debit: cad("0.00"),
+              credit: cad("111.80"),
+            },
+            {
+              account_name: "Revenue",
+              account_number: "4000",
+              account_sub_name: null,
+              account_type: "income",
+              debit: cad(revenueDebit),
+              credit: cad(revenueCredit),
+            },
+            {
+              account_name: "Operating Expenses",
+              account_number: "6000",
+              account_sub_name: "Software",
+              account_type: "expense",
+              debit: cad("100.00"),
+              credit: cad("0.00"),
+            },
+            {
+              account_name: "Operating Expenses",
+              account_number: "6000",
+              account_sub_name: "Other Expenses",
+              account_type: "expense",
+              debit: cad("120.00"),
+              credit: cad("0.00"),
+            },
+            {
+              account_name: "Total",
+              account_number: null,
+              account_sub_name: null,
+              account_type: null,
+              debit: cad("1141.80"),
+              credit: cad("1141.80"),
+            },
+          ];
+        });
+      };
+
+      // 1) Baseline with taxed expense + bill -> verified against snapshot expenses and bills!
+      setCadTb();
+      const baseRes = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      expect(baseRes.differences.filter(countsAsDifference)).toEqual([]);
+      expect(baseRes.differences).toHaveLength(2);
+      expect(
+        baseRes.differences.find((d) => d.line.includes("Operating Expenses"))!.reason,
+      ).toContain("verified against snapshot expenses and bills");
+
+      // 2) Cancelling mistake: delete imported expense 4011 ($50 Online Services) + add local expense 9999 ($50 Travel).
+      //    Totals still match ($70 Bank Fees + $50 Travel = $120 Other Expenses), but snapshot detects both!
+      sqlite.prepare("UPDATE expenses SET visibility_state = 1 WHERE source_id = '4011'").run();
+      sqlite
+        .prepare(
+          `INSERT INTO expenses (source_id, category_source_id, vendor, date, currency_code, amount, visibility_state, raw_json)
+           VALUES ('9999', '103', 'Local Co', '2025-05-02', 'CAD', '50.00', 0, '{}')`,
+        )
+        .run();
+      const swappedRes = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      expect(
+        swappedRes.differences
+          .filter(countsAsDifference)
+          .filter((d) => d.line.includes("Operating Expenses"))
+          .map((d) => d.category),
+      ).toEqual(["not_explained_yet", "not_explained_yet", "not_explained_yet"]);
+      // Clean up local expense & restore 4011 -> back to 0 real diffs!
+      sqlite.prepare("DELETE FROM expenses WHERE source_id = '9999'").run();
+      sqlite.prepare("UPDATE expenses SET visibility_state = 0 WHERE source_id = '4011'").run();
+      expect(
+        compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] }).differences.filter(
+          countsAsDifference,
+        ),
+      ).toEqual([]);
+
+      // 3) Cancelling mistake: rename category 102 in BosBooks ("Online Services" -> "Secret Fees").
+      sqlite
+        .prepare("UPDATE expense_categories SET category = 'Secret Fees' WHERE source_id = '102'")
+        .run();
+      const renamedCatRes = compareFreshBooksReports(db, sqlite, {
+        reportTypes: ["trial-balance"],
+      });
+      expect(
+        renamedCatRes.differences
+          .filter(countsAsDifference)
+          .some((d) => d.line.includes("Secret Fees")),
+      ).toBe(true);
+      sqlite
+        .prepare(
+          "UPDATE expense_categories SET category = 'Online Services' WHERE source_id = '102'",
+        )
+        .run();
+
+      // 4) Cancelling mistake: local manual JE moving $50 from Online Services to Travel!
+      sqlite
+        .prepare(
+          `INSERT INTO journal_entry_details (source_id, entry_id, account_name, account_number, account_type, sub_account_name, user_entered_date, debit_amount, credit_amount, currency_code, detail_type, raw_json)
+           VALUES ('loc-je-1', 'loc-mje-1', 'Operating Expenses', '6000', 'expense', 'Travel', '2025-05-10', '50.00', '0.00', 'CAD', 'manual', '{}'),
+                  ('loc-je-2', 'loc-mje-1', 'Operating Expenses', '6000', 'expense', 'Online Services', '2025-05-10', '0.00', '50.00', 'CAD', 'manual', '{}')`,
+        )
+        .run();
+      const localJeRes = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      expect(
+        localJeRes.differences
+          .filter(countsAsDifference)
+          .some((d) => d.line.includes("Operating Expenses — Travel")),
+      ).toBe(true);
+      sqlite.prepare("DELETE FROM journal_entry_details WHERE entry_id = 'loc-mje-1'").run();
+
+      // 5) Cancelling mistake on bill: recategorize bill 7001 line from Bank Fees (101) to Travel (103)!
+      const origBillRaw = (
+        sqlite.prepare("SELECT raw_json FROM bills WHERE source_id = '7001'").get() as {
+          raw_json: string;
+        }
+      ).raw_json;
+      const badBillRaw = JSON.parse(origBillRaw) as Record<string, unknown>;
+      (badBillRaw.lines as Array<Record<string, unknown>>)[0]!.categoryid = 103;
+      (badBillRaw.lines as Array<Record<string, unknown>>)[0]!.category = {
+        id: 103,
+        category: "Travel",
+      };
+      sqlite
+        .prepare("UPDATE bills SET raw_json = ? WHERE source_id = '7001'")
+        .run(JSON.stringify(badBillRaw));
+      const badBillRes = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      expect(
+        badBillRes.differences
+          .filter(countsAsDifference)
+          .some((d) => d.line.includes("Operating Expenses — Travel")),
+      ).toBe(true);
+      sqlite.prepare("UPDATE bills SET raw_json = ? WHERE source_id = '7001'").run(origBillRaw);
+
+      // 6) Cancelling mistake in income: delete imported invoice 2001? No, reduce its net by $200 + add $200 local other income.
+      //    (Even simpler: add a $100 local other income and edit invoice 2001 down by $100 net so total income stays $1000.)
+      sqlite
+        .prepare(
+          `INSERT INTO other_incomes (source_id, source_name, currency_code, amount, date, visibility_state, raw_json)
+           VALUES ('loc-oi-1', 'Local Shop', 'CAD', '100.00', '2025-05-12', 0, '{}')`,
+        )
+        .run();
+      sqlite
+        .prepare(
+          "UPDATE invoices SET amount = '1030.00', paid_amount = '1030.00' WHERE source_id = '2001'",
+        )
+        .run();
+      const badIncomeRes = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      expect(
+        badIncomeRes.differences
+          .filter(countsAsDifference)
+          .some((d) => d.line === "Revenue / Credit" && d.category === "not_explained_yet"),
+      ).toBe(true);
+      sqlite.prepare("DELETE FROM other_incomes WHERE source_id = 'loc-oi-1'").run();
+      sqlite
+        .prepare(
+          "UPDATE invoices SET amount = '1130.00', paid_amount = '1130.00' WHERE source_id = '2001'",
+        )
+        .run();
+
+      // 7) Debit vs credit sign flip on Revenue ($1000 Dr vs Sales $1000 Cr) MUST NOT pass as names!
+      setCadTb("1000.00", "0.00");
+      const signFlipRes = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      expect(
+        signFlipRes.differences.filter(countsAsDifference).map((d) => [d.line, d.delta]),
+      ).toEqual([
+        ["Revenue / Debit", "-1000.00"],
+        ["Sales (4000) / Credit", "+1000.00"],
+      ]);
+
+      // 7b) BosBooks report/ledger bug posting $50 Online Services under Travel while expenses & categories
+      //     match snapshot 100% -> caught because expectedSubNet("travel") === 0 !== 50.00!
+      setCadTb();
+      const buggyReportRes = compareFreshBooksReports(db, sqlite, {
+        reportTypes: ["trial-balance"],
+        runReportFn: (_db, type, params) => {
+          if (params.asOf === "2024-12-31") {
+            return {
+              type,
+              title: "Trial Balance",
+              currency: params.currency ?? "CAD",
+              period: { start: "", end: params.asOf },
+              columns: [],
+              rows: [],
+              generatedAt: "2026-01-15T00:00:00.000Z",
+            };
+          }
+          return {
+            type,
+            title: "Trial Balance",
+            currency: params.currency ?? "CAD",
+            period: { start: "", end: params.asOf ?? "2025-12-31" },
+            columns: [],
+            rows: [
+              { label: "Cash (1000)", kind: "line", cells: ["Asset", 921.8, 0] },
+              { label: "Accounts Payable (2000)", kind: "line", cells: ["Liability", 0, 30] },
+              {
+                label: "Sales Taxes Payable (2200) — HST",
+                kind: "line",
+                cells: ["Liability", 0, 111.8],
+              },
+              { label: "Sales (4000)", kind: "line", cells: ["Income", 0, 1000] },
+              {
+                label: "Operating Expenses (6000) — Software",
+                kind: "line",
+                cells: ["Expense", 100, 0],
+              },
+              {
+                label: "Operating Expenses (6000) — Bank Fees",
+                kind: "line",
+                cells: ["Expense", 70, 0],
+              },
+              {
+                label: "Operating Expenses (6000) — Travel",
+                kind: "line",
+                cells: ["Expense", 50, 0],
+              },
+            ],
+            generatedAt: "2026-01-15T00:00:00.000Z",
+          };
+        },
+      });
+      expect(
+        buggyReportRes.differences
+          .filter(countsAsDifference)
+          .filter((d) => d.line.includes("Operating Expenses"))
+          .map((d) => [d.line, d.delta, d.category]),
+      ).toEqual([
+        ["Operating Expenses — Bank Fees / Debit", "+70.00", "not_explained_yet"],
+        ["Operating Expenses — Other Expenses / Debit", "-120.00", "not_explained_yet"],
+        ["Operating Expenses — Travel / Debit", "+50.00", "not_explained_yet"],
+      ]);
+
+      // 7c) Net-equal but column-unequal sub-accounts ($140 Dr + $20 Cr = $120 net vs $120 Dr) MUST NOT pass!
+      const colMismatchRes = compareFreshBooksReports(db, sqlite, {
+        reportTypes: ["trial-balance"],
+        runReportFn: (_db, type, params) => {
+          if (params.asOf === "2024-12-31") {
+            return {
+              type,
+              title: "Trial Balance",
+              currency: params.currency ?? "CAD",
+              period: { start: "", end: params.asOf },
+              columns: [],
+              rows: [],
+              generatedAt: "2026-01-15T00:00:00.000Z",
+            };
+          }
+          return {
+            type,
+            title: "Trial Balance",
+            currency: params.currency ?? "CAD",
+            period: { start: "", end: params.asOf ?? "2025-12-31" },
+            columns: [],
+            rows: [
+              { label: "Cash (1000)", kind: "line", cells: ["Asset", 921.8, 0] },
+              { label: "Accounts Payable (2000)", kind: "line", cells: ["Liability", 0, 30] },
+              {
+                label: "Sales Taxes Payable (2200) — HST",
+                kind: "line",
+                cells: ["Liability", 0, 111.8],
+              },
+              { label: "Sales (4000)", kind: "line", cells: ["Income", 0, 1000] },
+              {
+                label: "Operating Expenses (6000) — Software",
+                kind: "line",
+                cells: ["Expense", 100, 0],
+              },
+              {
+                label: "Operating Expenses (6000) — Bank Fees",
+                kind: "line",
+                cells: ["Expense", 140, 0],
+              },
+              {
+                label: "Operating Expenses (6000) — Rebates",
+                kind: "line",
+                cells: ["Expense", 0, 20],
+              },
+            ],
+            generatedAt: "2026-01-15T00:00:00.000Z",
+          };
+        },
+      });
+      expect(
+        colMismatchRes.differences
+          .filter(countsAsDifference)
+          .filter((d) => d.line.includes("Operating Expenses"))
+          .map((d) => [d.line, d.delta]),
+      ).toEqual([
+        ["Operating Expenses — Bank Fees / Debit", "+140.00"],
+        ["Operating Expenses — Other Expenses / Debit", "-120.00"],
+        ["Operating Expenses — Rebates / Credit", "+20.00"],
+      ]);
+
+      // 8) JPY (0 decimals) & KWD (3 decimals): exact name matches + 1-fils off + empty zero-Total reports!
+      setCadTb();
+      importRecordBatch(ctx, opt, "clients", [
+        { id: 20, userid: 20, organization: "Kuwait Co", currency_code: "KWD", vis_state: 0 },
+        { id: 21, userid: 21, organization: "Tokyo Co", currency_code: "JPY", vis_state: 0 },
+      ]);
+      importRecordBatch(ctx, opt, "invoices", [
+        {
+          id: 5001,
+          invoiceid: 5001,
+          invoice_number: "KWD-25",
+          customerid: 20,
+          create_date: "2025-09-01",
+          currency_code: "KWD",
+          amount: kwd("25.000"),
+          paid: kwd("25.000"),
+          outstanding: kwd("0.000"),
+          v3_status: "paid",
+          vis_state: 0,
+          lines: [
+            { lineid: 1, name: "Work", qty: "1", unit_cost: kwd("25.000"), amount: kwd("25.000") },
+          ],
+        },
+        {
+          id: 5002,
+          invoiceid: 5002,
+          invoice_number: "JPY-25",
+          customerid: 21,
+          create_date: "2025-09-01",
+          currency_code: "JPY",
+          amount: jpy("2500"),
+          paid: jpy("2500"),
+          outstanding: jpy("0"),
+          v3_status: "paid",
+          vis_state: 0,
+          lines: [
+            { lineid: 1, name: "Work", qty: "1", unit_cost: jpy("2500"), amount: jpy("2500") },
+          ],
+        },
+      ]);
+      importRecordBatch(ctx, opt, "payments", [
+        {
+          id: 6001,
+          logid: 6001,
+          invoiceid: 5001,
+          clientid: 20,
+          amount: kwd("25.000"),
+          date: "2025-09-02",
+          type: "Wire",
+          vis_state: 0,
+        },
+        {
+          id: 6002,
+          logid: 6002,
+          invoiceid: 5002,
+          clientid: 21,
+          amount: jpy("2500"),
+          date: "2025-09-02",
+          type: "Wire",
+          vis_state: 0,
+        },
+      ]);
+      importRecordBatch(ctx, opt, "expenses", [
+        {
+          id: 4020,
+          expenseid: 4020,
+          categoryid: 101,
+          vendor: "KWD Bank",
+          date: "2025-09-03",
+          amount: kwd("5.120"),
+          vis_state: 0,
+        },
+        {
+          id: 4021,
+          expenseid: 4021,
+          categoryid: 102,
+          vendor: "KWD Cloud",
+          date: "2025-09-04",
+          amount: kwd("7.225"),
+          vis_state: 0,
+        },
+      ]);
+      // KWD: Cash = 25.000 - 12.345 = 12.655 Dr; Revenue = 25.000 Cr; Operating Expenses — Other Expenses = 12.345 Dr.
+      insertRun.run(
+        "report:trial_balance:2025-01-01:2025-12-31:KWD:default",
+        "report:trial_balance",
+        JSON.stringify({
+          start_date: "2025-01-01",
+          end_date: "2025-12-31",
+          currency_code: "KWD",
+          data: [
+            {
+              account_name: "Cash",
+              account_number: "1000",
+              account_sub_name: null,
+              account_type: "asset",
+              debit: kwd("12.655"),
+              credit: kwd("0.000"),
+            },
+            {
+              account_name: "Revenue",
+              account_number: "4000",
+              account_sub_name: null,
+              account_type: "income",
+              debit: kwd("0.000"),
+              credit: kwd("25.000"),
+            },
+            {
+              account_name: "Operating Expenses",
+              account_number: "6000",
+              account_sub_name: "Other Expenses",
+              account_type: "expense",
+              debit: kwd("12.345"),
+              credit: kwd("0.000"),
+            },
+            {
+              account_name: "Total",
+              account_number: null,
+              account_sub_name: null,
+              account_type: null,
+              debit: kwd("25.000"),
+              credit: kwd("25.000"),
+            },
+          ],
+        }),
+      );
+      // JPY: Revenue = 2500 Cr vs Sales = 2500 Cr.
+      insertRun.run(
+        "report:trial_balance:2025-01-01:2025-12-31:JPY:default",
+        "report:trial_balance",
+        JSON.stringify({
+          start_date: "2025-01-01",
+          end_date: "2025-12-31",
+          currency_code: "JPY",
+          data: [
+            {
+              account_name: "Cash",
+              account_number: "1000",
+              account_sub_name: null,
+              account_type: "asset",
+              debit: jpy("2500"),
+              credit: jpy("0"),
+            },
+            {
+              account_name: "Revenue",
+              account_number: "4000",
+              account_sub_name: null,
+              account_type: "income",
+              debit: jpy("0"),
+              credit: jpy("2500"),
+            },
+            {
+              account_name: "Total",
+              account_number: null,
+              account_sub_name: null,
+              account_type: null,
+              debit: jpy("2500"),
+              credit: jpy("2500"),
+            },
+          ],
+        }),
+      );
+      // Empty 1-day KWD & JPY trial balances (zero Total only) -> compared with 0 diffs!
+      insertRun.run(
+        "report:trial_balance:2025-10-01:2025-10-01:KWD:default",
+        "report:trial_balance",
+        JSON.stringify({
+          start_date: "2025-10-01",
+          end_date: "2025-10-01",
+          currency_code: "KWD",
+          data: [
+            {
+              account_name: "Total",
+              account_number: null,
+              account_sub_name: null,
+              account_type: null,
+              debit: kwd("0.000"),
+              credit: kwd("0.000"),
+            },
+          ],
+        }),
+      );
+      insertRun.run(
+        "report:trial_balance:2025-10-01:2025-10-01:JPY:default",
+        "report:trial_balance",
+        JSON.stringify({
+          start_date: "2025-10-01",
+          end_date: "2025-10-01",
+          currency_code: "JPY",
+          data: [
+            {
+              account_name: "Total",
+              account_number: null,
+              account_sub_name: null,
+              account_type: null,
+              debit: jpy("0"),
+              credit: jpy("0"),
+            },
+          ],
+        }),
+      );
+
+      // Repeated runs produce identical results and leave SQLite byte-for-byte identical.
+      const beforeBytes = readFileSync(dbPath);
+      const run1 = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      const run2 = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      expect(run1).toEqual(run2);
+      expect(readFileSync(dbPath).equals(beforeBytes)).toBe(true);
+      expect(run1.notCompared).toEqual([]);
+      expect(run1.reports).toHaveLength(5);
+      expect(run1.differences.filter(countsAsDifference)).toEqual([]);
+      // 2 CAD + 2 KWD + 1 JPY intentional name differences, 0 on the two empty days.
+      expect(run1.differences).toHaveLength(5);
+      expect(run1.differences.find((d) => d.currency === "JPY")!.delta).toBe("0");
+      expect(run1.differences.find((d) => d.currency === "KWD")!.delta).toBe("0.000");
+
+      // 1 fils off on KWD Other Expenses (12.346 vs 12.345) -> real diffs + CLI exits 1!
+      sqlite
+        .prepare(
+          `UPDATE report_runs
+           SET raw_json = replace(raw_json, '"12.345"', '"12.346"')
+           WHERE source_id = 'report:trial_balance:2025-01-01:2025-12-31:KWD:default'`,
+        )
+        .run();
+      const kwdOff = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      expect(
+        kwdOff.differences
+          .filter(countsAsDifference)
+          .filter((d) => d.currency === "KWD")
+          .map((d) => [d.line, d.delta]),
+      ).toEqual([
+        ["Operating Expenses / Debit", "-0.001"],
+        ["Operating Expenses — Bank Fees / Debit", "+5.120"],
+        ["Operating Expenses — Online Services / Debit", "+7.225"],
+        ["Operating Expenses — Other Expenses / Debit", "-12.346"],
+      ]);
+      // Mixed output: both real differences AND intentional name differences show cleanly!
+      const mixedShared = formatShareableComparison(kwdOff);
+      expect(mixedShared).toContain("Found 4 difference(s)");
+      expect(mixedShared).toContain("Intentional name differences");
+      expect(mixedShared).toContain("4 difference(s), 1 intentional name difference(s)");
+    } finally {
+      sqlite.close();
+    }
+
+    // CLI exits 1 when real differences exist alongside intentional name differences.
+    let printed = "";
+    vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+      printed += String(line);
+    });
+    process.argv = [
+      "node",
+      "compare-freshbooks-reports.ts",
+      "--report=trial-balance",
+      "--share",
+      "--json",
+    ];
+    vi.resetModules();
+    await import("./compare-freshbooks-reports");
+    expect(process.exitCode).toBe(1);
+    const parsed = JSON.parse(printed) as {
+      reports: Array<{ currency: string; period: { start: string }; differenceCount: number }>;
+    };
+    const kwdReport = parsed.reports.find(
+      (r) => r.currency === "KWD" && r.period.start === "2025-01-01",
+    );
+    expect(kwdReport!.differenceCount).toBe(4);
+    const cadReport = parsed.reports.find(
+      (r) => r.currency === "CAD" && r.period.start === "2025-01-01",
+    );
+    expect(cadReport!.differenceCount).toBe(0);
+  });
 });
