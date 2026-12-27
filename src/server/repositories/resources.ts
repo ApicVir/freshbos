@@ -192,6 +192,7 @@ import type { PaymentSchedule } from "../../shared/payment-schedule";
 import {
   creditRefunds,
   isCreditApplicationPayment,
+  isCreditFundingPayment,
   isMoneyOnAccountCreditType,
   isOverpaymentCreditType,
   isPrepaymentCreditType,
@@ -12306,6 +12307,19 @@ function updateTypedResourceImpl(
       const relinking =
         invoiceSourceId !== previousInvoiceSourceId ||
         (requestedClient !== null && requestedClient !== previousClientSourceId);
+      // The money a FreshBooks prepayment brought in is already held as that client's credit.
+      if (
+        invoiceSourceId !== previousInvoiceSourceId &&
+        isCreditFundingPayment({
+          fromCredit: Boolean(existing.fromCredit),
+          invoiceSourceId: previousInvoiceSourceId,
+          creditNoteSourceId: (existing.creditNoteSourceId as string | null) ?? null,
+        })
+      )
+        throw httpError(
+          400,
+          "This payment is the money received for a prepayment, which is held as the client's credit. Apply that credit to the invoice instead.",
+        );
       if (relinking) {
         // Moving a receipt moves invoice and client together, checked like a new payment (#231).
         // The client follows the new invoice unless the request names one, which must match it.

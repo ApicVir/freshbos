@@ -584,6 +584,27 @@ describe("imported prepayment edge cases", () => {
     expect(rowCell(runReport(db, "tax-summary", { ...JAN, method: "cash" }), /^HST/, 2)).toBe(65);
   });
 
+  it("refuses to put the money received for a prepayment on an invoice, which would spend it twice", () => {
+    const { db, acme } = seedImportedScenario("USD");
+    const inv = any(
+      createTypedResource(db, "invoices", {
+        clientSourceId: acme.sourceId,
+        status: "sent",
+        createDate: "2026-03-05",
+        dueDate: "2026-04-04",
+        lines: [{ name: "Support", qty: 1, unitCost: 1000 }],
+      }),
+    );
+    expect(() =>
+      updateTypedResource(db, "payments", "81100", { invoiceSourceId: inv.sourceId }),
+    ).toThrow(/apply that credit to the invoice/i);
+    const bs = runReport(db, "balance-sheet", { asOf: "2026-03-31" });
+    expect(rowCell(bs, /^Client Credits/)).toBe(0);
+    expect(rowCell(bs, /^Accounts Receivable/)).toBe(1000);
+    // Its note can still be changed.
+    updateTypedResource(db, "payments", "81100", { note: "Check 1042" });
+  });
+
   it("keeps BosBooks-native credits with explicit creditNoteSourceId working as before", async () => {
     const { db, acme } = seedImportedScenario("USD");
     const nativePrepay = any(
