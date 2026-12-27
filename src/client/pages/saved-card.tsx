@@ -399,13 +399,13 @@ export function autoPayRetryingText(
 ): string {
   const failed = `AutoPay failed: ${failureReason(state.message)}.`;
   if (state.retryWontCharge === "client")
-    return `${failed} The invoice was moved to another client since, so it won't be charged again automatically. Use Retry payment to charge the client it's for now.`;
+    return `${failed} The invoice was moved to another client, so it won't be charged again automatically. Use Retry payment to charge the client it's for now.`;
   if (state.retryWontCharge === "currency")
-    return `${failed} The invoice's currency changed since, so it won't be charged again automatically. Use Retry payment to charge it.`;
+    return `${failed} The invoice's currency changed, so it won't be charged again automatically. Use Retry payment to charge it.`;
   if (state.retryWontCharge === "paid")
-    return `${failed} The invoice was paid since, so it won't be charged again automatically. Use Retry payment to charge anything that's still due.`;
+    return `${failed} The invoice was paid another way, so it won't be charged again automatically. Use Retry payment to charge anything that's still due.`;
   const amount = state.retryAmount
-    ? ` for ${money(state.retryAmount, currency)}, the amount that was declined less anything paid since`
+    ? ` for ${money(state.retryAmount, currency)}, the amount that stayed unpaid since AutoPay started`
     : "";
   return `${failed} ${what} will be tried again${when ? ` on ${when}` : " within 24 hours"}${amount}. The client was emailed.`;
 }
