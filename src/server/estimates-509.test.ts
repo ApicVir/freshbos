@@ -301,4 +301,20 @@ describe("converted estimates (#690)", () => {
     expect(accept.status).toBe(409);
     expect((await getEstimate(est.sourceId)).uiStatus).toBe("invoiced");
   });
+
+  it("keep a never-sent draft hidden from the client when they are saved again", async () => {
+    const { clientSourceId } = await setup();
+    const est = await newEstimate({ clientSourceId, status: "draft" });
+    expect((await action(est.sourceId, "convert_to_invoice")).status).toBe(200);
+    const stored = () =>
+      t!.sqlite
+        .prepare("SELECT display_status FROM estimates WHERE source_id = ?")
+        .get(est.sourceId);
+    expect(stored()).toEqual({ display_status: "draft" });
+    const saved = await t!.request("PUT", `/api/resources/estimates/${est.sourceId}`, {
+      notes: "Thanks",
+    });
+    expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+    expect(stored()).toEqual({ display_status: "draft" });
+  });
 });

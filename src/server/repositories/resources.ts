@@ -715,7 +715,8 @@ function depositFromBody(
 
 /**
  * An update that doesn't mention the deposit keeps a saved percent, against the new total. A saved
- * flat amount changes only when the currency can't hold it (50.55 USD is 51 in JPY).
+ * flat amount changes only when the currency can't hold it (50.55 USD is 51 in JPY) or the new total
+ * is less than it.
  */
 function depositKept(
   prevRaw: Record<string, unknown>,
@@ -728,7 +729,8 @@ function depositKept(
     return { percent, amount: percentAmount(newBase, percent, currency, { percent, amount }) };
   }
   const scale = moneyScale(currency);
-  const held = fromMinor(roundedCurrencyMinor(amount, currency), scale);
+  const rounded = fromMinor(roundedCurrencyMinor(amount, currency), scale);
+  const held = newBase === null ? rounded : Math.min(rounded, Math.max(0, newBase));
   return held === amount ? undefined : { percent: 0, amount: held };
 }
 
@@ -12704,7 +12706,15 @@ function updateTypedResourceImpl(
         );
       const reofferred = wasAccepted && !wasInvoiced && offerChanged;
       const uiStatus = reofferred ? "sent" : (requestedStatus ?? currentStatus);
-      const displayStatus = uiStatus === "draft" ? "draft" : "sent";
+      // Converted without ever being sent: the client still doesn't see it. (existing says "invoiced".)
+      const neverSent =
+        wasInvoiced &&
+        db
+          .select({ shown: estimates.displayStatus })
+          .from(estimates)
+          .where(eq(estimates.sourceId, sourceId))
+          .get()?.shown === "draft";
+      const displayStatus = uiStatus === "draft" || neverSent ? "draft" : "sent";
       const validUntil = estimateValidUntilFromBody(body);
       const style = documentStyleFields(body);
       const hasStyle = Object.keys(style).length > 0;
