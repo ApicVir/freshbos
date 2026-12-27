@@ -13066,12 +13066,11 @@ function updateTypedResourceImpl(
         (body.notes ?? body.description) !== undefined
           ? str(body.notes ?? body.description)
           : (existing.notes as string | null);
-      const categorySourceId =
-        (body.categorySourceId ?? body.categoryid) !== undefined
-          ? str(body.categorySourceId ?? body.categoryid)
-          : (existing.categorySourceId as string | null);
-      if (categorySourceId !== existing.categorySourceId)
-        requireExpenseCategory(db, categorySourceId);
+      const categorySourceId = str(
+        sentValue(body.categorySourceId, body.categoryid, existing.categorySourceId),
+      );
+      const categoryChanged = categorySourceId !== existing.categorySourceId;
+      const category = categoryChanged ? requireExpenseCategory(db, categorySourceId) : undefined;
       // `has`, not `??`: null removes the client or project (#276).
       const clientSourceId = has("clientSourceId", "clientid")
         ? str(body.clientSourceId ?? body.clientid)
@@ -13300,9 +13299,13 @@ function updateTypedResourceImpl(
         ...prevRaw,
         vendor,
         notes: notes ?? "",
-        categoryid: categorySourceId
-          ? Number(categorySourceId) || categorySourceId
-          : prevRaw.categoryid,
+        ...(categoryChanged
+          ? {
+              categoryid: Number(categorySourceId) || categorySourceId,
+              category_name: category?.category ?? null,
+              is_cogs: Boolean(category?.isCogs),
+            }
+          : {}),
         clientid: clientSourceId ? Number(clientSourceId) || 0 : 0,
         projectid: projectSourceId ? Number(projectSourceId) || 0 : 0,
         amount: moneyObj(amountVal, currency),
@@ -13337,6 +13340,7 @@ function updateTypedResourceImpl(
           vendor,
           notes,
           categorySourceId,
+          ...(categoryChanged ? { isCogs: Boolean(category?.isCogs) } : {}),
           clientSourceId,
           projectSourceId,
           invoiceSourceId,
