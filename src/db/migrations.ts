@@ -5,6 +5,7 @@ import { simplefinConnectionId, simplefinTransactionId } from "../shared/simplef
 import { markImportedMembers } from "./imported-members";
 import { mergeUncategorizedCategories } from "./merge-uncategorized";
 import { INVOICE_REMINDERS_WHERE_SQL } from "./invoice-reminders-index";
+import { INVOICE_PROJECT_SQL } from "./invoice-project-index";
 import { SECURITY_ADVISORY_WHERE_SQL } from "./security-advisory-index";
 import { ACTIVE_RECURRING_SQL } from "./recurring-active";
 import { BASELINE_SCHEMA_SQL } from "./schema-sql";
@@ -2291,6 +2292,18 @@ export const MIGRATIONS: Migration[] = [
           result_json TEXT NOT NULL,
           created_at TEXT NOT NULL
         );
+      `);
+    },
+  },
+  {
+    id: 70,
+    name: "project_invoice_indexes",
+    up(db) {
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS invoice_lines_project_idx ON invoice_lines (${INVOICE_PROJECT_SQL})
+          WHERE ${INVOICE_PROJECT_SQL} IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS invoices_project_idx ON invoices (${INVOICE_PROJECT_SQL})
+          WHERE ${INVOICE_PROJECT_SQL} IS NOT NULL;
       `);
     },
   },

@@ -475,6 +475,28 @@ describe("an estimate made into a flat-rate project is billed once", () => {
     expect(s.billed()).toBe(1000);
   });
 
+  it("scopes the project's invoice lines to clients the member may see", async () => {
+    const s = await estimate();
+    const project = await s.toProject();
+    const inv = await s.toInvoice();
+    const url = `/api/resources/invoices?projectSourceId=${project}`;
+    const admin = s.member("admin");
+    const employee = s.member("employee", [project]);
+    const team = (await s.call("GET", "/api/team-members")).json.data;
+    const id = team.find((m: any) => m.email === "admin@example.com").sourceId;
+    const restrict = await s.call("PUT", `/api/team-members/${id}`, {
+      clientAccess: { mode: "specific", clientIds: ["c-globex"] },
+    });
+    expect(restrict.status).toBe(200);
+    for (const list of [url, `${url}&limit=1`]) {
+      expect((await s.call("GET", list)).json.data.map((i: any) => i.sourceId)).toEqual([
+        inv.json.data.sourceId,
+      ]);
+      expect((await s.call("GET", list, undefined, admin.cookie)).json.data).toEqual([]);
+      expect((await s.call("GET", list, undefined, employee.cookie)).status).toBe(403);
+    }
+  });
+
   it("stays with the project made from it when the estimate is assigned to another one", async () => {
     const s = await estimate();
     const project = await s.toProject();

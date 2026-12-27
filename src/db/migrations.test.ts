@@ -199,6 +199,8 @@ describe("migrateDatabase", () => {
     sqlite = new Database(":memory:");
     migrateDatabase(sqlite);
     const lookups = [
+      "SELECT invoice_source_id FROM invoice_lines WHERE cast(case when json_valid(raw_json) then json_extract(raw_json, '$.project_id') end as text) = ?",
+      "SELECT * FROM invoices WHERE cast(case when json_valid(raw_json) then json_extract(raw_json, '$.project_id') end as text) = ?",
       "DELETE FROM invoice_lines WHERE invoice_source_id = ?",
       "DELETE FROM invoice_payment_options WHERE invoice_source_id = ?",
       "DELETE FROM estimate_lines WHERE estimate_source_id = ?",
