@@ -797,7 +797,7 @@ describe("compareFreshBooksReports", () => {
     }
   });
 
-  it("compares FreshBooks trial balance data as accrual with sub-accounts rolled up, lists sub-accounts only when both sides have them, handles nulls, states the as-of figure, and redacts --share output", () => {
+  it("compares FreshBooks trial balance data as accrual with sub-accounts rolled up, lists sub-accounts only when both sides have them, handles nulls, states the period-movement figure, and redacts --share output", () => {
     const { sqlite, db } = seedMatchingBooks(process.env.DATABASE_URL!);
     try {
       // FreshBooks splits Cash into two sub-accounts (BosBooks has Cash without sub-accounts),
@@ -889,9 +889,9 @@ describe("compareFreshBooksReports", () => {
       expect(result.reports).toHaveLength(1);
       const run = result.reports[0]!;
       expect(run.basis).toBe("accrual");
-      // Output says which BosBooks figure it used (balances up to period end, not period-only).
-      expect(run.note).toMatch(/up to 2025-12-31/i);
-      expect(run.note).toMatch(/not period/i);
+      // Output says which BosBooks figure it used (period movement from its trial balance reports).
+      expect(run.note).toMatch(/2025-01-01\.\.2025-12-31/);
+      expect(run.note).toMatch(/movement/i);
 
       // Cash sub-accounts rolled up to 1017.00 match BosBooks' Cash (no sub-accounts on BB -> no sub diffs).
       expect(result.differences.some((d) => d.line.includes("Cash"))).toBe(false);
@@ -907,7 +907,8 @@ describe("compareFreshBooksReports", () => {
 
       // --share must not leak account names, sub-account names, or amounts where one side is zero.
       const shared = formatShareableComparison(result);
-      expect(shared).toContain("up to 2025-12-31");
+      expect(shared).toContain("2025-01-01..2025-12-31");
+      expect(shared).toMatch(/movement/i);
       expect(shared).not.toContain("Operating Expenses");
       expect(shared).not.toContain("Secret Retreat");
       expect(shared).not.toContain("Unnamed account");
@@ -1503,5 +1504,223 @@ describe("compareFreshBooksReports", () => {
     expect(printed).not.toContain("JPY-1");
     expect(printed).not.toContain("85.050");
     expect(printed).not.toContain("1100");
+  });
+
+  it("compares trial balance by period movement across prior years, partial ranges, and non-January fiscal years, suppresses only Retained Earnings closing rollover, and still catches real equity differences", () => {
+    const { sqlite, db } = seedMatchingBooks(process.env.DATABASE_URL!);
+    const cad = (amount: string) => ({ amount, code: "CAD" });
+    const row = (
+      account_name: string,
+      account_number: string | null,
+      account_type: string | null,
+      debit: string,
+      credit: string,
+      account_sub_name: string | null = null,
+    ) => ({
+      account_name,
+      account_number,
+      account_sub_name,
+      account_sub_number: null,
+      account_type,
+      categoryid: null,
+      sub_accountid: null,
+      debit: cad(debit),
+      credit: cad(credit),
+    });
+    const setTb = (start: string, end: string, data: unknown[]) => {
+      sqlite.prepare("DELETE FROM report_runs WHERE report_type = 'report:trial_balance'").run();
+      sqlite
+        .prepare(
+          `INSERT INTO report_runs (source_id, report_type, started_at, filters_json, raw_json)
+           VALUES (?, 'report:trial_balance', '2026-01-15', '{}', ?)`,
+        )
+        .run(
+          `report:trial_balance:${start}:${end}:CAD:default`,
+          JSON.stringify({
+            start_date: start,
+            end_date: end,
+            currency_code: "CAD",
+            data,
+          }),
+        );
+    };
+    const addInvoice = (
+      id: string,
+      num: string,
+      date: string,
+      net: string,
+      tax: string,
+      total: string,
+      paid: string,
+    ) => {
+      const out = (Number(total) - Number(paid)).toFixed(2);
+      sqlite
+        .prepare(
+          `INSERT INTO invoices (source_id, client_source_id, invoice_number, status, currency_code, amount, paid_amount, outstanding, create_date, visibility_state, raw_json)
+           VALUES (?, '10', ?, ?, 'CAD', ?, ?, ?, ?, 0, '{}')`,
+        )
+        .run(id, num, Number(out) === 0 ? "paid" : "sent", total, paid, out, date);
+      sqlite
+        .prepare(
+          `INSERT INTO invoice_lines (invoice_source_id, position, name, quantity, unit_cost_amount, amount, tax_name_1, tax_rate_1, tax_amount_1, raw_json)
+           VALUES (?, 1, 'Work', '1', ?, ?, 'HST', '13', ?, '{}')`,
+        )
+        .run(id, net, net, tax);
+    };
+    const addPayment = (id: string, invId: string, date: string, amount: string) => {
+      sqlite
+        .prepare(
+          `INSERT INTO payments (source_id, invoice_source_id, client_source_id, type, currency_code, amount, date, visibility_state, raw_json)
+           VALUES (?, ?, '10', 'Bank Transfer', 'CAD', ?, ?, 0, '{}')`,
+        )
+        .run(id, invId, amount, date);
+    };
+    const addExpense = (id: string, date: string, total: string, tax: string) => {
+      sqlite
+        .prepare(
+          `INSERT INTO expenses (source_id, category_source_id, vendor, date, currency_code, amount, visibility_state, raw_json)
+           VALUES (?, '50', 'Cloud Co', ?, 'CAD', ?, 0, '{}')`,
+        )
+        .run(id, date, total);
+      sqlite
+        .prepare(
+          `INSERT INTO expense_taxes (expense_source_id, slot, tax_name, tax_percent, tax_amount)
+           VALUES (?, 1, 'HST', '13', ?)`,
+        )
+        .run(id, tax);
+    };
+
+    try {
+      // Seed prior-year 2024 activity: invoice $500 + $65 HST = $565 paid on 2024-06-15;
+      // expense $113 ($100 + $13 HST) on 2024-06-20. Net 2024 profit = $400 (rolls into Retained Earnings in 2025).
+      // Also a 2025 Q1 invoice $200 + $26 HST = $226 paid on 2025-02-10, and Q1 expense $56.50 ($50 + $6.50 HST) on 2025-02-15.
+      // Existing seed has 2025 Q2: invoice $1000 + $130 HST = $1130 paid 2025-04-15, expense $113 ($100 + $13 HST) on 2025-04-20.
+      addInvoice("1901", "INV-2024", "2024-06-10", "500.00", "65.00", "565.00", "565.00");
+      addPayment("2901", "1901", "2024-06-15", "565.00");
+      addExpense("3901", "2024-06-20", "113.00", "13.00");
+
+      addInvoice("2002", "INV-2025-Q1", "2025-02-05", "200.00", "26.00", "226.00", "226.00");
+      addPayment("3002", "2002", "2025-02-10", "226.00");
+      addExpense("4002", "2025-02-15", "56.50", "6.50");
+
+      // 1) Full calendar year 2025 (FY starts Jan 1): 2024's $400 profit rolls into Retained Earnings,
+      // but FreshBooks' 2025 trial balance has ONLY 2025 movement and NO Retained Earnings line.
+      // 2025 movement: Cash = (226 - 56.50) + (1130 - 113) = 169.50 + 1017.00 = 1186.50 Dr;
+      // Sales Taxes Payable = (26 - 6.50) + (130 - 13) = 19.50 + 117.00 = 136.50 Cr;
+      // Sales = 1200.00 Cr; Operating Expenses (Software) = 150.00 Dr.
+      setTb("2025-01-01", "2025-12-31", [
+        row("Cash", "1000", "asset", "1186.50", "0.00"),
+        row("Sales Taxes Payable", "2200", "liability", "0.00", "136.50", "HST"),
+        row("Sales", "4000", "income", "0.00", "1200.00"),
+        row("Operating Expenses", "6000", "expense", "150.00", "0.00", "Software"),
+      ]);
+      const fullYear = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      expect(fullYear.differences).toEqual([]);
+      expect(fullYear.reports[0]!.note).toMatch(/2025-01-01\.\.2025-12-31/);
+      expect(fullYear.reports[0]!.note).toMatch(/movement/i);
+
+      // 2) Partial mid-year range (Q2 2025-04-01..2025-06-30): must subtract Q1 for BOTH balance-sheet AND income/expense accounts!
+      setTb("2025-04-01", "2025-06-30", [
+        row("Cash", "1000", "asset", "1017.00", "0.00"),
+        row("Sales Taxes Payable", "2200", "liability", "0.00", "117.00", "HST"),
+        row("Sales", "4000", "income", "0.00", "1000.00"),
+        row("Operating Expenses", "6000", "expense", "100.00", "0.00", "Software"),
+      ]);
+      const q2 = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      expect(q2.differences).toEqual([]);
+
+      // 3) Non-January fiscal year (fiscal year ends March 31 -> FY starts April 1):
+      // Calendar-year range 2025-01-01..2025-12-31 crosses the 2025-04-01 fiscal year boundary!
+      sqlite.prepare("UPDATE business_settings SET fiscal_year_end = '03-31'").run();
+      setTb("2025-01-01", "2025-12-31", [
+        row("Cash", "1000", "asset", "1186.50", "0.00"),
+        row("Sales Taxes Payable", "2200", "liability", "0.00", "136.50", "HST"),
+        row("Sales", "4000", "income", "0.00", "1200.00"),
+        row("Operating Expenses", "6000", "expense", "150.00", "0.00", "Software"),
+      ]);
+      const crossFy = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      expect(crossFy.differences).toEqual([]);
+
+      // Full non-January fiscal year 2025-04-01..2026-03-31: only Q2 2025 activity (FY2024 closed on 2025-03-31).
+      setTb("2025-04-01", "2026-03-31", [
+        row("Cash", "1000", "asset", "1017.00", "0.00"),
+        row("Sales Taxes Payable", "2200", "liability", "0.00", "117.00", "HST"),
+        row("Sales", "4000", "income", "0.00", "1000.00"),
+        row("Operating Expenses", "6000", "expense", "100.00", "0.00", "Software"),
+      ]);
+      const nonJanFy = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      expect(nonJanFy.differences).toEqual([]);
+
+      // Multi-year range 2024-06-01..2025-12-31 crossing FY boundary 2025-04-01:
+      // Cash = (565 - 113) + 1186.50 = 1638.50 Dr; Tax = (65 - 13) + 136.50 = 188.50 Cr;
+      // Sales = 500 + 1200 = 1700.00 Cr; Expenses = 100 + 150 = 250.00 Dr.
+      setTb("2024-06-01", "2025-12-31", [
+        row("Cash", "1000", "asset", "1638.50", "0.00"),
+        row("Sales Taxes Payable", "2200", "liability", "0.00", "188.50", "HST"),
+        row("Sales", "4000", "income", "0.00", "1700.00"),
+        row("Operating Expenses", "6000", "expense", "250.00", "0.00", "Software"),
+      ]);
+      const multiYear = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      expect(multiYear.differences).toEqual([]);
+
+      // 4) Real equity postings STILL show — including a manual posting directly to Retained Earnings (3900)
+      // that exactly cancels prior-year closing profit ($400 in calendar FY2024 -> $400 Dr Retained Earnings in 2025)!
+      sqlite.prepare("UPDATE business_settings SET fiscal_year_end = '12-31'").run();
+      sqlite
+        .prepare(
+          `INSERT INTO journal_entry_accounts (source_id, account_number, name, account_name, account_type, currency_code, raw_json)
+           VALUES ('acct-cash', '1000', 'Cash', 'Cash', 'asset', 'CAD', '{}'),
+                  ('acct-re', '3900', 'Retained Earnings', 'Retained Earnings', 'equity', 'CAD', '{}'),
+                  ('acct-oe', '3000', 'Owner''s Equity', 'Owner''s Equity', 'equity', 'CAD', '{}')`,
+        )
+        .run();
+      // Distribution of $400 directly from Retained Earnings (3900) + $250 owner contribution to Owner's Equity (3000) in 2025.
+      sqlite
+        .prepare(
+          `INSERT INTO journal_entry_details (source_id, entry_id, account_source_id, account_name, account_number, account_type, user_entered_date, debit_amount, credit_amount, currency_code, detail_type, raw_json)
+           VALUES ('je-1', 'mje-1', 'acct-re', 'Retained Earnings', '3900', 'equity', '2025-07-01', '400.00', '0.00', 'CAD', 'manual', '{}'),
+                  ('je-2', 'mje-1', 'acct-cash', 'Cash', '1000', 'asset', '2025-07-01', '0.00', '400.00', 'CAD', 'manual', '{}'),
+                  ('je-3', 'mje-2', 'acct-cash', 'Cash', '1000', 'asset', '2025-07-02', '250.00', '0.00', 'CAD', 'manual', '{}'),
+                  ('je-4', 'mje-2', 'acct-oe', 'Owner''s Equity', '3000', 'equity', '2025-07-02', '0.00', '250.00', 'CAD', 'manual', '{}')`,
+        )
+        .run();
+      // FreshBooks report omits both manual equity entries (Cash stays 1186.50, no equity rows).
+      setTb("2025-01-01", "2025-12-31", [
+        row("Cash", "1000", "asset", "1186.50", "0.00"),
+        row("Sales Taxes Payable", "2200", "liability", "0.00", "136.50", "HST"),
+        row("Sales", "4000", "income", "0.00", "1200.00"),
+        row("Operating Expenses", "6000", "expense", "150.00", "0.00", "Software"),
+      ]);
+      const realEquity = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      expect(realEquity.differences.map((d) => [d.line, d.delta])).toEqual([
+        ["Cash / Debit", "-150.00"],
+        ["Owner's Equity (3000) / Credit", "+250.00"],
+        ["Retained Earnings / Debit", "+400.00"],
+      ]);
+      // Redacted output must not leak equity account names or single-sided equity amounts.
+      const sharedEquity = formatShareableComparison(realEquity);
+      expect(sharedEquity).not.toContain("Owner's Equity");
+      expect(sharedEquity).not.toContain("Retained Earnings");
+      expect(sharedEquity).not.toContain("400.00");
+      expect(sharedEquity).not.toContain("250.00");
+      expect(sharedEquity).toContain("diff: only in BosBooks");
+
+      // 5) Missing start_date on trial balance cannot compute period movement -> notCompared.
+      sqlite.prepare("DELETE FROM report_runs WHERE report_type = 'report:trial_balance'").run();
+      sqlite
+        .prepare(
+          `INSERT INTO report_runs (source_id, report_type, started_at, filters_json, raw_json)
+           VALUES ('report:trial_balance:undated', 'report:trial_balance', '2026-01-15', '{}',
+             '{"end_date":"2025-12-31","currency_code":"CAD","data":[]}')`,
+        )
+        .run();
+      const undated = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      expect(undated.reports).toEqual([]);
+      expect(undated.notCompared).toMatchObject([
+        { reportType: "trial-balance", reason: "FreshBooks didn't say which dates it covers" },
+      ]);
+    } finally {
+      sqlite.close();
+    }
   });
 });

@@ -2,14 +2,18 @@ import type Database from "better-sqlite3";
 import type { DatabaseClient } from "../../db/client";
 import { money, refOrNull, stringOrNull } from "../../importers/context";
 import { loadReportBusinessInfo } from "../../server/repositories/business-info";
-import { loadTaxRules } from "../../server/repositories/account-mapping";
+import { loadTaxRules, normalizeAccountType } from "../../server/repositories/account-mapping";
+import type { AccountType } from "../../server/repositories/account-mapping";
+import { isBalanceSheetType } from "../../server/repositories/ledger";
 import { loadExpenseTaxSplit } from "../../server/repositories/tax-lines";
 import { billTaxes, isPostedBill } from "../../server/repositories/bill-tax";
 import { runReport } from "../../server/repositories/reports";
 import type { Params, Report } from "../../server/repositories/reports";
 import { bills, expenses, taxes } from "../../db/schema";
+import { fiscalYearOf, fiscalYearRange } from "../../shared/fiscal-year";
 import { formatMinor, moneyDecimals, parseMinor, parseScaled } from "../../shared/money";
 import { isReceivableInvoice } from "../../shared/receivables";
+import { addDays } from "../../shared/report-presets";
 
 export type ComparedReportType =
   | "tax-summary"
@@ -153,8 +157,7 @@ function reportScope(
 
   const start = day(resp.start_date) ?? askedStart;
   const end = day(resp.end_date) ?? askedEnd;
-  // A trial balance is as of its last day.
-  if (!end || (!start && type !== "trial-balance"))
+  if (!start || !end || start > end)
     return { reason: "FreshBooks didn't say which dates it covers" };
 
   const codes = (Array.isArray(resp.currency_codes) ? resp.currency_codes : [])
@@ -580,6 +583,155 @@ function makeDiff(params: {
   };
 }
 
+type TrialSub = { label: string; debit: number; credit: number };
+type TrialAcct = {
+  label: string;
+  debit: number;
+  credit: number;
+  subs: Map<string, TrialSub>;
+};
+
+type ParsedBbTrialLine = {
+  parentKey: string;
+  parentLabel: string;
+  subKey: string | null;
+  subLabel: string | null;
+  type: AccountType | null;
+  /** Signed balance in minor units (debit minus credit). */
+  net: number;
+};
+
+/**
+ * Computes BosBooks' trial-balance movement over `[period.start, period.end]` using only
+ * BosBooks' own `trial-balance` reports:
+ * - Balance-sheet accounts (asset, liability, equity): balance at `period.end` minus balance on
+ *   the day before `period.start`.
+ * - Income & expense accounts: summed across each fiscal-year segment in `[period.start, period.end]`
+ *   (because BosBooks' trial balance resets income & expenses at each fiscal year start).
+ * - Retained Earnings: removes only the synthetic closing transfer of prior fiscal years' net
+ *   income between `dayBefore(period.start)` and `period.end`, leaving any real postings to
+ *   Retained Earnings (or any other equity account) intact.
+ */
+function trialBalanceMovement(params: {
+  runReportImpl: (db: DatabaseClient, type: string, params: Params) => Report;
+  db: DatabaseClient;
+  period: { start: string; end: string };
+  currency: string;
+  basis: "accrual" | "cash";
+  decimals: number;
+  fiscalStartMonth: number;
+  fiscalStartDay: number;
+}): Map<string, TrialAcct> {
+  const { runReportImpl, db, period, currency, basis, decimals, fiscalStartMonth, fiscalStartDay } =
+    params;
+
+  const cache = new Map<string, ParsedBbTrialLine[]>();
+  const getTb = (asOf: string): ParsedBbTrialLine[] => {
+    const hit = cache.get(asOf);
+    if (hit) return hit;
+    const report = runReportImpl(db, "trial-balance", { asOf, currency, method: basis });
+    const parsed: ParsedBbTrialLine[] = [];
+    for (const row of report.rows) {
+      if (row.kind !== "line" || row.cells[0] === "—") continue;
+      const parts = row.label.split(/\s+—\s+/);
+      const parentRaw = parts[0] ?? row.label;
+      const subRaw = parts.length > 1 ? parts.slice(1).join(" — ") : null;
+      const parentKey = normLabel(parentRaw);
+      const subKey = subRaw && normLabel(subRaw) !== parentKey ? normLabel(subRaw) : null;
+      const debit = moneyToMinor(row.cells[1] ?? 0, decimals);
+      const credit = moneyToMinor(row.cells[2] ?? 0, decimals);
+      parsed.push({
+        parentKey,
+        parentLabel: parentRaw,
+        subKey,
+        subLabel: subKey ? subRaw : null,
+        type: normalizeAccountType(String(row.cells[0] ?? "")),
+        net: debit - credit,
+      });
+    }
+    cache.set(asOf, parsed);
+    return parsed;
+  };
+
+  type NetSub = { label: string; net: number };
+  type NetAcct = { label: string; net: number; subs: Map<string, NetSub> };
+  const nets = new Map<string, NetAcct>();
+  const addLine = (line: ParsedBbTrialLine, sign: 1 | -1) => {
+    const prev = nets.get(line.parentKey) ?? {
+      label: line.parentLabel,
+      net: 0,
+      subs: new Map<string, NetSub>(),
+    };
+    prev.net += sign * line.net;
+    if (line.subKey && line.subLabel) {
+      const prevSub = prev.subs.get(line.subKey) ?? { label: line.subLabel, net: 0 };
+      prevSub.net += sign * line.net;
+      prev.subs.set(line.subKey, prevSub);
+    }
+    nets.set(line.parentKey, prev);
+  };
+
+  const beforeStart = addDays(period.start, -1);
+  // 1) Balance-sheet accounts: cumulative end minus cumulative day-before-start.
+  for (const line of getTb(period.end)) {
+    if (!line.type || isBalanceSheetType(line.type)) addLine(line, 1);
+  }
+  for (const line of getTb(beforeStart)) {
+    if (!line.type || isBalanceSheetType(line.type)) addLine(line, -1);
+  }
+
+  // 2) Income & expense accounts: sum each fiscal-year segment covered by [period.start, period.end].
+  const startFy = fiscalYearOf(period.start, fiscalStartMonth, fiscalStartDay);
+  const endFy = fiscalYearOf(period.end, fiscalStartMonth, fiscalStartDay);
+  for (let fy = startFy; fy <= endFy; fy += 1) {
+    const { start: fyStart, end: fyEnd } = fiscalYearRange(fy, fiscalStartMonth, fiscalStartDay);
+    const segStart = fy === startFy ? period.start : fyStart;
+    const segEnd = fy === endFy ? period.end : fyEnd;
+    for (const line of getTb(segEnd)) {
+      if (line.type && !isBalanceSheetType(line.type)) addLine(line, 1);
+    }
+    if (segStart > fyStart) {
+      for (const line of getTb(addDays(segStart, -1))) {
+        if (line.type && !isBalanceSheetType(line.type)) addLine(line, -1);
+      }
+    }
+  }
+
+  // 3) Remove only the synthetic prior-year profit closing transfer into Retained Earnings.
+  const beforeStartFy = fiscalYearOf(beforeStart, fiscalStartMonth, fiscalStartDay);
+  let closedPriorIeNet = 0;
+  for (let fy = beforeStartFy; fy < endFy; fy += 1) {
+    const { end: fyEnd } = fiscalYearRange(fy, fiscalStartMonth, fiscalStartDay);
+    for (const line of getTb(fyEnd)) {
+      if (line.type && !isBalanceSheetType(line.type)) closedPriorIeNet += line.net;
+    }
+  }
+  if (closedPriorIeNet !== 0) {
+    const re = nets.get("retained earnings") ?? {
+      label: "Retained Earnings",
+      net: 0,
+      subs: new Map<string, NetSub>(),
+    };
+    re.net -= closedPriorIeNet;
+    nets.set("retained earnings", re);
+  }
+
+  const toDebitCredit = (net: number) =>
+    net > 0 ? { debit: net, credit: 0 } : { debit: 0, credit: -net };
+
+  const out = new Map<string, TrialAcct>();
+  for (const [key, entry] of nets) {
+    const subs = new Map<string, TrialSub>();
+    for (const [subKey, sub] of entry.subs) {
+      if (sub.net === 0) continue;
+      subs.set(subKey, { label: sub.label, ...toDebitCredit(sub.net) });
+    }
+    if (entry.net === 0 && subs.size === 0) continue;
+    out.set(key, { label: entry.label, ...toDebitCredit(entry.net), subs });
+  }
+  return out;
+}
+
 /** Compares every stored FreshBooks report run line-by-line against BosBooks' own reports. Read-only. */
 export function compareFreshBooksReports(
   db: DatabaseClient,
@@ -829,26 +981,24 @@ export function compareFreshBooksReports(
           );
         }
       } else if (bbType === "trial-balance") {
-        const bb = runReportImpl(db, "trial-balance", {
-          asOf: period.end,
+        const bbAccts = trialBalanceMovement({
+          runReportImpl,
+          db,
+          period,
           currency,
-          method: basis,
+          basis,
+          decimals,
+          fiscalStartMonth: business.fiscalYearStartMonth,
+          fiscalStartDay: business.fiscalYearStartDay,
         });
-        const asOfNote = `BosBooks used balances up to ${period.end} (as of period end), not period-only activity`;
-        runNote = [runNote, asOfNote].filter(Boolean).join(". ");
+        const movementNote = `BosBooks used ${period.start}..${period.end} movement from its trial balance reports`;
+        runNote = [runNote, movementNote].filter(Boolean).join(". ");
         const fbAccountsRaw =
           (Array.isArray(resp.data) && resp.data) ||
           (Array.isArray(resp.accounts) && resp.accounts) ||
           (Array.isArray(resp.trial_balance) && resp.trial_balance) ||
           (Array.isArray(resp.rows) && resp.rows) ||
           null;
-        type TrialSub = { label: string; debit: number; credit: number };
-        type TrialAcct = {
-          label: string;
-          debit: number;
-          credit: number;
-          subs: Map<string, TrialSub>;
-        };
         const fbAccts = new Map<string, TrialAcct>();
         for (const item of fbAccountsRaw ?? []) {
           if (!isRecord(item)) continue;
@@ -885,31 +1035,29 @@ export function compareFreshBooksReports(
           }
           fbAccts.set(key, prev);
         }
-        const bbAccts = new Map<string, TrialAcct>();
-        for (const row of bb.rows) {
-          if (row.kind !== "line" || row.cells[0] === "—") continue;
-          const parts = row.label.split(/\s+—\s+/);
-          const parentRaw = parts[0] ?? row.label;
-          const subRaw = parts.length > 1 ? parts.slice(1).join(" — ") : null;
-          const key = normLabel(parentRaw);
-          const prev = bbAccts.get(key) ?? {
-            label: parentRaw,
-            debit: 0,
-            credit: 0,
-            subs: new Map<string, TrialSub>(),
-          };
-          const debit = moneyToMinor(row.cells[1] ?? 0, decimals);
-          const credit = moneyToMinor(row.cells[2] ?? 0, decimals);
-          prev.debit += debit;
-          prev.credit += credit;
-          if (subRaw && normLabel(subRaw) !== key) {
-            const subKey = normLabel(subRaw);
-            const prevSub = prev.subs.get(subKey) ?? { label: subRaw, debit: 0, credit: 0 };
-            prevSub.debit += debit;
-            prevSub.credit += credit;
-            prev.subs.set(subKey, prevSub);
+        for (const acct of fbAccts.values()) {
+          if (
+            !Number.isNaN(acct.debit) &&
+            !Number.isNaN(acct.credit) &&
+            acct.debit > 0 &&
+            acct.credit > 0
+          ) {
+            const net = acct.debit - acct.credit;
+            acct.debit = net > 0 ? net : 0;
+            acct.credit = net < 0 ? -net : 0;
           }
-          bbAccts.set(key, prev);
+          for (const sub of acct.subs.values()) {
+            if (
+              !Number.isNaN(sub.debit) &&
+              !Number.isNaN(sub.credit) &&
+              sub.debit > 0 &&
+              sub.credit > 0
+            ) {
+              const net = sub.debit - sub.credit;
+              sub.debit = net > 0 ? net : 0;
+              sub.credit = net < 0 ? -net : 0;
+            }
+          }
         }
         const accountKeys = fbAccountsRaw ? [...fbAccts.keys(), ...bbAccts.keys()] : [];
         for (const key of [...new Set(accountKeys)].sort()) {
@@ -943,21 +1091,21 @@ export function compareFreshBooksReports(
           }
         }
         if (resp.total_debit !== undefined) {
-          const bbCard = bb.summaryCards?.find((c) => c.label === "Total Debits");
+          const bbTotalDebit = [...bbAccts.values()].reduce((sum, a) => sum + a.debit, 0);
           check(
             "Total Debits",
             "Total Debits",
             moneyToMinor(resp.total_debit, decimals),
-            moneyToMinor(bbCard?.value ?? 0, decimals),
+            bbTotalDebit,
           );
         }
         if (resp.total_credit !== undefined) {
-          const bbCard = bb.summaryCards?.find((c) => c.label === "Total Credits");
+          const bbTotalCredit = [...bbAccts.values()].reduce((sum, a) => sum + a.credit, 0);
           check(
             "Total Credits",
             "Total Credits",
             moneyToMinor(resp.total_credit, decimals),
-            moneyToMinor(bbCard?.value ?? 0, decimals),
+            bbTotalCredit,
           );
         }
       } else if (bbType === "payments-collected") {
