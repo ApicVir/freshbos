@@ -52,18 +52,40 @@ if (dbPath !== ":memory:" && !existsSync(dbPath)) {
           continue;
         }
 
-        const count = db
-          .select()
-          .from(sourceRecords)
-          .where(eq(sourceRecords.endpointId, entry.endpointId))
-          .all().length;
-        const expected = await distinctRecordCount(manifest?.id ?? latestExport.id, entry);
+        const dbIds = new Set(
+          db
+            .select({ sourceId: sourceRecords.sourceId })
+            .from(sourceRecords)
+            .where(eq(sourceRecords.endpointId, entry.endpointId))
+            .all()
+            .map((r) => r.sourceId),
+        );
+        const snapshotIds = await snapshotSourceIds(manifest?.id ?? latestExport.id, entry);
+        const expected = snapshotIds ? snapshotIds.size : entry.records;
+        const count = dbIds.size;
+
+        let missing = 0;
+        let extra = 0;
+        if (snapshotIds) {
+          for (const id of snapshotIds) if (!dbIds.has(id)) missing += 1;
+          for (const id of dbIds) if (!snapshotIds.has(id)) extra += 1;
+        } else {
+          missing = Math.max(0, expected - count);
+          extra = Math.max(0, count - expected);
+        }
+
+        const extraNote =
+          missing > 0 && extra > 0
+            ? ` (${missing} missing from snapshot, ${extra} from earlier import(s))`
+            : extra > 0
+              ? ` (${extra} from earlier import(s))`
+              : "";
 
         checks.push({
           id: `count:${entry.endpointId}`,
           label: `${entry.label} count`,
-          status: count === expected ? "pass" : "fail",
-          details: `FreshBooks rows: ${entry.records}; distinct source entities: ${expected}; SQLite source_records: ${count}`,
+          status: missing === 0 ? "pass" : "fail",
+          details: `FreshBooks rows: ${entry.records}; distinct source entities: ${expected}; SQLite source_records: ${count}${extraNote}`,
         });
       }
 
@@ -363,14 +385,15 @@ function parseJsonObject(json: string): Record<string, unknown> {
   }
 }
 
-async function distinctRecordCount(
+async function snapshotSourceIds(
   exportId: string,
   entry: SnapshotManifest["entries"][number],
-): Promise<number> {
+): Promise<Set<string> | null> {
   const recordsFile = entry.files.find((file) => file.endsWith("records.json"));
-  if (!recordsFile) return entry.records;
+  if (!recordsFile) return null;
 
   const recordsPath = path.join(config.importDir, "raw", exportId, recordsFile);
+  if (!existsSync(recordsPath)) return null;
   const records = JSON.parse(await readFile(recordsPath, "utf-8")) as unknown[];
-  return new Set(records.filter(isRecord).map(sourceId)).size;
+  return new Set(records.filter(isRecord).map(sourceId));
 }

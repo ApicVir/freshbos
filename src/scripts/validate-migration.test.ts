@@ -480,4 +480,172 @@ describe("pnpm run freshbooks:validate", () => {
     });
     expect(lost.exitCode).toBe(1);
   });
+
+  it("passes when an earlier import left extra report runs or list records behind, and still fails when any record from the latest snapshot is missing", async () => {
+    const dbPath = process.env.DATABASE_URL!;
+    const dataDir = process.env.FRESHBOS_DATA_DIR!;
+    const exportId = "exp-new";
+    const tbDir = path.join(dataDir, "freshbooks", "raw", exportId, "report:trial_balance");
+    const invDir = path.join(dataDir, "freshbooks", "raw", exportId, "report:invoice_details");
+    const clientsDir = path.join(dataDir, "freshbooks", "raw", exportId, "clients");
+    mkdirSync(tbDir, { recursive: true });
+    mkdirSync(invDir, { recursive: true });
+    mkdirSync(clientsDir, { recursive: true });
+
+    const tbRecords = Array.from({ length: 18 }, (_, i) => {
+      const y = 2009 + i;
+      return {
+        id: `report:trial_balance:${y}-01-01:${y}-12-31:CAD:default`,
+        start_date: `${y}-01-01`,
+        end_date: `${y}-12-31`,
+        currency_code: "CAD",
+        data: [],
+      };
+    });
+    const invRecords = [
+      {
+        id: "report:invoice_details:2024-01-01:2024-12-31:CAD:default",
+        start_date: "2024-01-01",
+        end_date: "2024-12-31",
+        currency_code: "CAD",
+        clients: [],
+      },
+      {
+        id: "report:invoice_details:2025-01-01:2025-12-31:CAD:default",
+        start_date: "2025-01-01",
+        end_date: "2025-12-31",
+        currency_code: "CAD",
+        clients: [],
+      },
+    ];
+    const clientRecords = [
+      { id: 101, userid: 101, organization: "Acme Corp", currency_code: "CAD", vis_state: 0 },
+      { id: 102, userid: 102, organization: "Initech LLC", currency_code: "CAD", vis_state: 0 },
+    ];
+    writeFileSync(path.join(tbDir, "records.json"), JSON.stringify(tbRecords));
+    writeFileSync(path.join(invDir, "records.json"), JSON.stringify(invRecords));
+    writeFileSync(path.join(clientsDir, "records.json"), JSON.stringify(clientRecords));
+
+    const { sqlite, ctx } = makeContext(dbPath);
+    // Earlier import left an undated trial_balance, an undated invoice_details, and an older client.
+    recordSourceExport(
+      sqlite,
+      {
+        id: "exp-old",
+        createdAt: "2026-01-10T00:00:00.000Z",
+        accountId: "acct-1",
+        businessId: "b-1",
+      },
+      { id: "exp-old", createdAt: "2026-01-10T00:00:00.000Z", entries: [] },
+    );
+    importRecordBatch(ctx, { exportId: "exp-old", mode: "merge" }, "report:trial_balance", [
+      { id: "report:trial_balance:default", data: [] },
+    ]);
+    importRecordBatch(ctx, { exportId: "exp-old", mode: "merge" }, "report:invoice_details", [
+      { id: "report:invoice_details:default", clients: [] },
+    ]);
+    importRecordBatch(ctx, { exportId: "exp-old", mode: "merge" }, "clients", [
+      { id: 99, userid: 99, organization: "Old Client", currency_code: "CAD", vis_state: 0 },
+    ]);
+
+    // Latest snapshot imports all 18 trial balance runs, 2 invoice detail runs, and 2 clients.
+    recordSourceExport(
+      sqlite,
+      {
+        id: exportId,
+        createdAt: "2026-01-15T00:00:00.000Z",
+        accountId: "acct-1",
+        businessId: "b-1",
+      },
+      {
+        id: exportId,
+        createdAt: "2026-01-15T00:00:00.000Z",
+        entries: [
+          {
+            endpointId: "report:trial_balance",
+            label: "Trial Balance",
+            path: "/reports/accounting/trial_balance",
+            exportedAt: "2026-01-15T00:00:00.000Z",
+            pages: 18,
+            total: 18,
+            records: 18,
+            files: ["report:trial_balance/records.json"],
+            checksum: "a",
+            status: "ok",
+          },
+          {
+            endpointId: "report:invoice_details",
+            label: "Invoice Details",
+            path: "/reports/accounting/invoice_details",
+            exportedAt: "2026-01-15T00:00:00.000Z",
+            pages: 2,
+            total: 2,
+            records: 2,
+            files: ["report:invoice_details/records.json"],
+            checksum: "b",
+            status: "ok",
+          },
+          {
+            endpointId: "clients",
+            label: "Clients",
+            path: "/users/clients",
+            exportedAt: "2026-01-15T00:00:00.000Z",
+            pages: 1,
+            total: 2,
+            records: 2,
+            files: ["clients/records.json"],
+            checksum: "c",
+            status: "ok",
+          },
+        ],
+      },
+    );
+    importRecordBatch(ctx, { exportId, mode: "merge" }, "report:trial_balance", tbRecords);
+    importRecordBatch(ctx, { exportId, mode: "merge" }, "report:invoice_details", invRecords);
+    importRecordBatch(ctx, { exportId, mode: "merge" }, "clients", clientRecords);
+    sqlite.close();
+
+    // 1) Everything from the latest snapshot is present + 1 older row each -> MUST PASS.
+    const ok = await runValidateCli();
+    expect(ok.checks.find((c) => c.id === "count:report:trial_balance")).toMatchObject({
+      status: "pass",
+      details: expect.stringContaining("SQLite source_records: 19"),
+    });
+    expect(ok.checks.find((c) => c.id === "count:report:invoice_details")).toMatchObject({
+      status: "pass",
+      details: expect.stringContaining("SQLite source_records: 3"),
+    });
+    expect(ok.checks.find((c) => c.id === "count:clients")).toMatchObject({
+      status: "pass",
+      details: expect.stringContaining("SQLite source_records: 3"),
+    });
+    expect(ok.exitCode).toBeUndefined();
+
+    // 2) Delete one row from the latest snapshot on BOTH report:trial_balance (leaving 17+2=19 >= 18!)
+    // and clients (leaving 1+1=2 === 2!) -> MUST STILL FAIL because a snapshot record is missing!
+    const { sqlite: sqlite2, ctx: ctx2 } = makeContext(dbPath);
+    importRecordBatch(ctx2, { exportId: "exp-old", mode: "merge" }, "report:trial_balance", [
+      { id: "report:trial_balance:legacy-2", data: [] },
+    ]);
+    sqlite2
+      .prepare(
+        "DELETE FROM source_records WHERE endpoint_id = 'report:trial_balance' AND source_id = 'report:trial_balance:2026-01-01:2026-12-31:CAD:default'",
+      )
+      .run();
+    sqlite2
+      .prepare("DELETE FROM source_records WHERE endpoint_id = 'clients' AND source_id = '102'")
+      .run();
+    sqlite2.close();
+
+    const lost = await runValidateCli();
+    expect(lost.checks.find((c) => c.id === "count:report:trial_balance")).toMatchObject({
+      status: "fail",
+      details: expect.stringContaining("1 missing from snapshot"),
+    });
+    expect(lost.checks.find((c) => c.id === "count:clients")).toMatchObject({
+      status: "fail",
+      details: expect.stringContaining("1 missing from snapshot"),
+    });
+    expect(lost.exitCode).toBe(1);
+  });
 });
