@@ -538,8 +538,7 @@ export function applyStripeRefunds(
 
     if (deltaMinor !== 0) {
       // Recompute even for a deleted payment's invoice: it simply no longer counts.
-      if (payment.invoiceSourceId)
-        recomputeInvoiceBalances(db, payment.invoiceSourceId, "money changed");
+      if (payment.invoiceSourceId) recomputeInvoiceBalances(db, payment.invoiceSourceId, true);
       else if (payment.clientSourceId) recomputeClientBalances(db, payment.clientSourceId);
     }
     const inv = payment.invoiceSourceId

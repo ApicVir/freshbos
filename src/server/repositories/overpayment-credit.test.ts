@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import { sql } from "drizzle-orm";
 import * as schema from "../../db/schema";
 import { importDomainRecord } from "../../importers";
-import { importRecordBatch, recordSourceExport } from "../../importers/records";
+import { importRecordBatch, recordSourceExport, upsertSourceRecord } from "../../importers/records";
 import { freshBooksFixtures } from "../freshbooks/fake-freshbooks";
 import { loadClientStatement } from "../services/pdf-service";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
@@ -571,7 +571,17 @@ describe("imported FreshBooks overpayment credits", () => {
   function book(paid = "140.00", code = "USD", creditDate = "2024-03-10") {
     const ctx = setup(100, code);
     const source = { sqlite: t!.sqlite, importedAt, identity };
-    importDomainRecord(source, "payments", {
+    const meta = { exportId: "first", importedAt };
+    recordSourceExport(t!.sqlite, { id: meta.exportId, createdAt: importedAt });
+    const load = (endpointId: string, raw: Record<string, unknown>) => {
+      importDomainRecord(source, endpointId, raw);
+      upsertSourceRecord(t!.sqlite, meta, endpointId, raw);
+    };
+    upsertSourceRecord(t!.sqlite, meta, "invoices", {
+      id: ctx.inv.sourceId,
+      amount: { amount: "100.00", code },
+    });
+    load("payments", {
       id: 800,
       invoiceid: ctx.inv.sourceId,
       clientid: ctx.client.sourceId,
@@ -581,7 +591,7 @@ describe("imported FreshBooks overpayment credits", () => {
       overpaymentid: 900,
       vis_state: 0,
     });
-    importDomainRecord(source, "creditNotes", {
+    load("creditNotes", {
       id: 900,
       clientid: ctx.client.sourceId,
       credit_number: "CR-900",
@@ -654,6 +664,57 @@ describe("imported FreshBooks overpayment credits", () => {
       409,
       /overpayment on invoice/,
     );
+  });
+
+  // $140 received for a $100 invoice, stored by FreshBooks as a $100 payment and a $40 credit.
+  it.each([
+    ["move", { credit: [0, 40], cash: 140, receivable: 0 }],
+    ["add payment", { credit: [90, 0], cash: 190, receivable: 0 }],
+    ["raise the total", { credit: [40, 0], cash: 140, receivable: 10 }],
+    ["lower the total", { credit: [50, 0], cash: 140, receivable: 0 }],
+    ["delete payment", { credit: [0, 0], cash: 0, receivable: 100 }],
+    ["delete and restore payment", { credit: [40, 0], cash: 140, receivable: 0 }],
+  ])("%s keeps the money of a split receipt", async (step, expected) => {
+    const { db, inv, client, pay } = book("100");
+    const other = any(createTypedResource(db, "clients", { organization: "Initech" }));
+    const total = (unitCost: number) =>
+      updateTypedResource(db, "invoices", inv.sourceId, {
+        lines: [{ name: "Work", qty: 1, unitCost }],
+      });
+    if (step === "move")
+      updateTypedResource(db, "invoices", inv.sourceId, { clientSourceId: other.sourceId });
+    else if (step === "add payment") pay(inv.sourceId, 50, "2024-04-10");
+    else if (step === "raise the total") total(110);
+    else if (step === "lower the total") total(90);
+    else {
+      deleteTypedResource(db, "payments", "800");
+      if (step === "delete and restore payment")
+        await executeResourceAction(db, "payments", "800", "restore", {});
+    }
+    const sheet = runReport(db, "balance-sheet", AS_OF);
+    expect({
+      credit: [client, other].map((c) => Number.parseFloat(clientCredit(db, c.sourceId)[0])),
+      cash: bsLine(sheet, /^Cash/),
+      receivable: bsLine(sheet, /^Accounts Receivable/),
+    }).toEqual(expected);
+  });
+
+  it("a split receipt's credit is still there to spend, and to protect, after a change", async () => {
+    const { db, inv, newInvoice, pay } = book("100");
+    const other = newInvoice(60);
+    pay(inv.sourceId, 50, "2024-04-10");
+    const apply = (amount: number, date: string) =>
+      executeResourceAction(db, "invoices", other.sourceId, "apply_credit", { amount, date });
+    // $40 came in March, the other $50 in April.
+    await expectStatus(() => apply(41, "2024-03-20"), 409, /only 40.00 USD/);
+    await apply(40, "2024-03-20");
+    expect(credit(db, "900")).toMatchObject({ amount: "90.00", remainingAmount: "50.00" });
+    await expectStatus(() => deleteTypedResource(db, "payments", "800"), 409, /already applied/);
+    // A payment moved to another invoice takes nothing of the credit along.
+    const next = newInvoice(100);
+    updateTypedResource(db, "payments", "800", { invoiceSourceId: next.sourceId });
+    expect(credit(db, "900").amount).toBe("40.00");
+    expect(bsLine(runReport(db, "balance-sheet", AS_OF), /^Cash/)).toBe(190);
   });
 
   it("rolls back changes that would take back applied or refunded money", async () => {

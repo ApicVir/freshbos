@@ -5674,12 +5674,10 @@ export function recurringTemplatePricingChanged(
 /** rawJson flag: the invoice shows as sent only because a payment was recorded on a draft. */
 const DRAFT_UNTIL_PAID = "draft_until_paid";
 
-type SettlementChange = "payment added" | "money changed";
-
 export function recomputeInvoiceBalances(
   db: DatabaseClient,
   invoiceSourceId: string,
-  change?: SettlementChange,
+  moneyChanged = false,
 ) {
   const baseCurrency = loadReportBusinessInfo(db).baseCurrency;
   const inv = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
@@ -5792,7 +5790,7 @@ export function recomputeInvoiceBalances(
 
   // Payments above the total become (or update) the client's Overpayment credit. Throws 409 when
   // the change would shrink a credit below what was already applied or refunded.
-  syncOverpaymentCredit(db, inv, activePays, baseCurrency, change);
+  syncOverpaymentCredit(db, inv, activePays, baseCurrency, moneyChanged);
 
   if (inv.clientSourceId) {
     recomputeClientBalances(db, inv.clientSourceId);
@@ -6035,17 +6033,19 @@ function availableOverpayment(
       .orderBy(asc(payments.date))
       .all();
     let excess = -toMinor(num(invoice?.amount), 3);
+    const beside = overpaymentBesidePayments(db, cn.sourceId, source) ?? 0;
     let used = 0;
     let i = 0;
     for (const use of uses) {
       while (i < receipts.length && (receipts[i].date ?? "").slice(0, 10) <= use.date)
         excess += toMinor(num(receipts[i++].amount), 3);
       used += use.minor;
-      if (asOf && use.date >= asOf) available = Math.min(available, excess - used);
-      if (used > excess)
+      const funded = beside > 0 ? Math.max(0, excess) + beside : excess;
+      if (asOf && use.date >= asOf) available = Math.min(available, funded - used);
+      if (used > funded)
         throw httpError(
           409,
-          `Credit #${label} would use ${storedMoney(fromMinor(used, 3), currency)} ${currency} by ${use.date}, when only ${storedMoney(fromMinor(Math.max(0, excess), 3), currency)} ${currency} was available. Use a later refund or credit payment date, or move the overpayment earlier.`,
+          `Credit #${label} would use ${storedMoney(fromMinor(used, 3), currency)} ${currency} by ${use.date}, when only ${storedMoney(fromMinor(Math.max(0, funded), 3), currency)} ${currency} was available. Use a later refund or credit payment date, or move the overpayment earlier.`,
         );
     }
   }
@@ -6171,6 +6171,43 @@ function linkedOverpaymentCredit(db: DatabaseClient, invoiceSourceId: string) {
     .get();
 }
 
+/**
+ * The part of an imported Overpayment credit that FreshBooks kept beside the invoice's payments, in
+ * thousandths: a $140 check for a $100 invoice can come as a $100 payment and a $40 credit. That
+ * money came with the payment that names the credit, and goes when that payment is deleted. Null
+ * without FreshBooks' own records: then nothing here can tell.
+ */
+function overpaymentBesidePayments(
+  db: DatabaseClient,
+  creditSourceId: string,
+  invoiceSourceId: string,
+): number | null {
+  const original = (endpointId: string, sourceId: string) =>
+    db
+      .select({ amount: sourceRecords.amount })
+      .from(sourceRecords)
+      .where(and(eq(sourceRecords.endpointId, endpointId), eq(sourceRecords.sourceId, sourceId)))
+      .get();
+  const credit = original("creditNotes", creditSourceId);
+  if (!credit) return null;
+  const funding = db
+    .select({ visibilityState: payments.visibilityState })
+    .from(payments)
+    .where(eq(payments.overpaymentId, creditSourceId))
+    .all();
+  if (funding.length > 0 && funding.every((p) => p.visibilityState === 1)) return 0;
+  const paid = db
+    .select({ amount: sourceRecords.amount })
+    .from(sourceRecords)
+    .where(
+      sql`${sourceRecords.endpointId} = 'payments' and cast(json_extract(${sourceRecords.rawJson}, '$.invoiceid') as text) = ${invoiceSourceId} and coalesce(json_extract(${sourceRecords.rawJson}, '$.vis_state'), 0) <> 1`,
+    )
+    .all()
+    .reduce((sum, p) => sum + toThousandths(p.amount), 0);
+  const total = toThousandths(original("invoices", invoiceSourceId)?.amount);
+  return Math.max(0, toThousandths(credit.amount) - Math.max(0, paid - total));
+}
+
 /** How much of a credit was applied to invoices (per invoice) and refunded, in minor units. */
 export function creditUsage(db: DatabaseClient, cn: typeof creditNotes.$inferSelect) {
   const pays = creditPayments(db, cn);
@@ -6258,12 +6295,15 @@ function syncOverpaymentCredit(
   inv: typeof invoices.$inferSelect,
   activePays: Array<typeof payments.$inferSelect>,
   baseCurrency: string,
-  change?: SettlementChange,
+  moneyChanged = false,
 ) {
   const existing = linkedOverpaymentCredit(db, inv.sourceId);
   const totalMinor = toMinor(num(inv.amount), 3);
   const paidMinor = activePays.reduce((s, p) => s + toMinor(num(p.amount), 3), 0);
-  const excessMinor = (inv.visibilityState ?? 0) === 1 ? 0 : Math.max(0, paidMinor - totalMinor);
+  const beside = existing ? overpaymentBesidePayments(db, existing.sourceId, inv.sourceId) : null;
+  const besideMinor = beside ?? 0;
+  const excessMinor =
+    (inv.visibilityState ?? 0) === 1 ? 0 : Math.max(0, paidMinor - totalMinor) + besideMinor;
   const currency = (inv.currencyCode || baseCurrency).toUpperCase();
   const invLabel = inv.invoiceNumber || inv.sourceId;
 
@@ -6273,25 +6313,18 @@ function syncOverpaymentCredit(
   const wasActive = existing && existing.visibilityState !== 1;
   const currentMinor = wasActive ? toMinor(num(existing.amount), 3) : 0;
   if (existing && existingRaw.overpayment_source === "freshbooks") {
-    // FreshBooks can record just the invoice amount and hold the rest as cash on account.
-    // A balance refresh or the first matching receipt must not discard that separate credit.
-    if (
-      !change ||
-      (change === "payment added" && activePays.length === 1 && paidMinor === totalMinor)
-    )
-      return;
+    // FreshBooks' figures stay until BosBooks changes this invoice's money.
+    if (!moneyChanged || beside === null) return;
     const lock = financialLockDate(db);
     if (lock) {
       const lockedPaid = activePays.reduce(
         (sum, p) => sum + (p.date && p.date.slice(0, 10) <= lock ? toMinor(num(p.amount), 3) : 0),
         0,
       );
-      const lockedExcess = Math.max(0, lockedPaid - totalMinor);
+      const inLock = !!existing.date && existing.date.slice(0, 10) <= lock;
+      const lockedExcess = Math.max(0, lockedPaid - totalMinor) + (inLock ? besideMinor : 0);
       // A later receipt can add to a locked overpayment, but cannot rewrite its cash or AR.
-      if (
-        lockedExcess > currentMinor ||
-        (existing.date && existing.date.slice(0, 10) <= lock && lockedExcess < currentMinor)
-      )
+      if (lockedExcess > currentMinor || (inLock && lockedExcess < currentMinor))
         assertNoLockedInvoiceSettlement(db, inv.sourceId, baseCurrency);
     }
     delete existingRaw.overpayment_source;
@@ -6309,7 +6342,9 @@ function syncOverpaymentCredit(
       break;
     }
   }
-  const dateVal = crossDate ?? businessToday(loadReportBusinessInfo(db));
+  // Money kept beside the payments was received on the imported credit's own date.
+  const dateVal =
+    (besideMinor > 0 && existing?.date) || crossDate || businessToday(loadReportBusinessInfo(db));
   const amountVal = storedMoney(fromMinor(excessMinor, 3), currency);
   const description = `Overpayment on invoice #${invLabel}`;
 
@@ -9902,7 +9937,7 @@ function createTypedResourceImpl(
         recomputeCreditNoteBalance(db, creditNoteSourceId, true);
       }
       if (invoiceSourceId) {
-        recomputeInvoiceBalances(db, invoiceSourceId, "payment added");
+        recomputeInvoiceBalances(db, invoiceSourceId, true);
       } else if (clientSourceId) {
         recomputeClientBalances(db, clientSourceId);
       }
@@ -12160,11 +12195,7 @@ function updateTypedResourceImpl(
         totalChanged ||
         isRestoringDeleted ||
         (visibilityState === 1 && !staysDeleted);
-      return recomputeInvoiceBalances(
-        db,
-        sourceId,
-        settlementChanged ? "money changed" : undefined,
-      );
+      return recomputeInvoiceBalances(db, sourceId, settlementChanged);
     }
 
     case "estimates": {
@@ -12662,7 +12693,7 @@ function updateTypedResourceImpl(
       }
       // Moved to another invoice: the one it came from is owed again.
       if (previousInvoiceSourceId && previousInvoiceSourceId !== invoiceSourceId) {
-        recomputeInvoiceBalances(db, previousInvoiceSourceId, "money changed");
+        recomputeInvoiceBalances(db, previousInvoiceSourceId, true);
       }
       if (invoiceSourceId) {
         const paymentChanged =
@@ -12671,7 +12702,7 @@ function updateTypedResourceImpl(
           dateVal !== existing.date ||
           num(amountVal) !== num(existing.amount) ||
           (visibilityState === 1) !== (existing.visibilityState === 1);
-        recomputeInvoiceBalances(db, invoiceSourceId, paymentChanged ? "money changed" : undefined);
+        recomputeInvoiceBalances(db, invoiceSourceId, paymentChanged);
       } else if (clientSourceId) {
         recomputeClientBalances(db, clientSourceId);
       }
@@ -15070,14 +15101,7 @@ function deleteTypedResourceImpl(
       const baseCurrency = loadReportBusinessInfo(db).baseCurrency;
       assertNoLockedInvoiceSettlement(db, sourceId, baseCurrency);
       const inv = db.select().from(invoices).where(eq(invoices.sourceId, sourceId)).get();
-      if (inv)
-        syncOverpaymentCredit(
-          db,
-          { ...inv, visibilityState: 1 },
-          [],
-          baseCurrency,
-          "money changed",
-        );
+      if (inv) syncOverpaymentCredit(db, { ...inv, visibilityState: 1 }, [], baseCurrency, true);
       const billedProjects = projectsOnInvoice(db, sourceId);
       const res = db
         .update(invoices)
@@ -15138,7 +15162,7 @@ function deleteTypedResourceImpl(
       else if (deletedIsCreditApplication && existing?.clientSourceId)
         recomputeClientCreditBalances(db, String(existing.clientSourceId));
       if (existing?.invoiceSourceId)
-        recomputeInvoiceBalances(db, String(existing.invoiceSourceId), "money changed");
+        recomputeInvoiceBalances(db, String(existing.invoiceSourceId), true);
       else if (existing?.clientSourceId)
         recomputeClientBalances(db, String(existing.clientSourceId));
       return res;
@@ -17300,7 +17324,7 @@ function executeSyncResourceAction(
             .run();
           for (const pid of relinked) recomputeProjectTotals(db, pid);
           if (restoringDeleted && linkedOverpaymentCredit(db, sourceId))
-            recomputeInvoiceBalances(db, sourceId, "money changed");
+            recomputeInvoiceBalances(db, sourceId, true);
           else if (existing.clientSourceId)
             recomputeClientBalances(db, String(existing.clientSourceId));
         } else if (resource === "estimates") {
