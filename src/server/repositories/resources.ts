@@ -5058,6 +5058,11 @@ function relinkConvertedEstimate(
     .run();
 }
 
+/** An import can have ui_status "created" for a draft and no display_status. */
+function isDraftEstimateStatus(status: string) {
+  return ["draft", "created"].includes(status.trim().toLowerCase());
+}
+
 /** Why an accepted or converted estimate's status can't be changed by hand (#509). */
 function estimateStatusLockedMessage(invoiced: boolean): string {
   return invoiced
@@ -12714,7 +12719,7 @@ function updateTypedResourceImpl(
           .from(estimates)
           .where(eq(estimates.sourceId, sourceId))
           .get()?.shown === "draft";
-      const displayStatus = uiStatus === "draft" || neverSent ? "draft" : "sent";
+      const displayStatus = isDraftEstimateStatus(uiStatus) || neverSent ? "draft" : "sent";
       const validUntil = estimateValidUntilFromBody(body);
       const style = documentStyleFields(body);
       const hasStyle = Object.keys(style).length > 0;
@@ -17532,12 +17537,13 @@ function executeSyncResourceAction(
         vis_state: 0,
       });
       const logs = Array.isArray(est.auditLogsJson) ? [...est.auditLogsJson] : [];
+      const wasDraft = isDraftEstimateStatus(est.uiStatus);
       logs.push({
         id: logs.length + 1,
         estimateid: Number(sourceId) || sourceId,
         event: "Invoiced",
         status: 6,
-        display_status: "sent",
+        display_status: wasDraft ? "draft" : "sent",
         accepted: Boolean(est.accepted),
         invoiced: true,
         created_at: nowFb,
@@ -17545,7 +17551,12 @@ function executeSyncResourceAction(
       });
 
       // The status it goes back to if the invoice is deleted (#509).
-      if (est.uiStatus && est.uiStatus !== "invoiced") raw.status_before_invoiced = est.uiStatus;
+      if (wasDraft) {
+        raw.status_before_invoiced = "draft";
+        raw.display_status = "draft";
+      } else if (est.uiStatus && est.uiStatus !== "invoiced") {
+        raw.status_before_invoiced = est.uiStatus;
+      }
       raw.status = 6;
       raw.ui_status = "invoiced";
       raw.invoiced = true;
@@ -17557,8 +17568,8 @@ function executeSyncResourceAction(
           invoiced: true,
           uiStatus: "invoiced",
           v3Status: "invoiced",
-          // One readable status, like the other estimate statuses (#690). displayStatus stays as it
-          // was (a never-sent draft stays hidden from the client); the API shows it as invoiced.
+          // The portal still needs a draft marker once all other statuses say Invoiced (#690).
+          ...(wasDraft ? { displayStatus: "draft" } : {}),
           status: "invoiced",
           invoiceIdsJson: existingInvLinks,
           auditLogsJson: logs,
