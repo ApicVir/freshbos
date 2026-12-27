@@ -77,6 +77,7 @@ export type BatchResult = {
   conflicts: string[];
   locked?: string[];
   issuedHere?: string[];
+  matchedHere?: string[];
   failed?: Array<{ id: string; message: string }>;
 };
 
@@ -250,6 +251,7 @@ export function importRecordBatch(
     ? sqlite.prepare(`SELECT 1 FROM "${localTable}" WHERE source_id = ? LIMIT 1`)
     : null;
   const pointsAtLocalRecord = localReferenceCheck(sqlite, endpointId);
+  const grouped = groupedBankRecord(ctx, endpointId);
   const issuedHere =
     endpointId === "invoiceProfiles"
       ? sqlite.prepare(
@@ -307,6 +309,10 @@ export function importRecordBatch(
     // FreshBooks' own: that's someone else's, so the record isn't imported either.
     if (pointsAtLocalRecord(raw)) {
       result.conflicts.push(id);
+      return;
+    }
+    if (grouped(id, raw)) {
+      (result.matchedHere ??= []).push(id);
       return;
     }
     if (issuedHere?.get(id)) {
@@ -428,6 +434,7 @@ function mergeBatchResult(into: BatchResult, from: BatchResult) {
   into.conflicts.push(...from.conflicts);
   if (from.locked?.length) (into.locked ??= []).push(...from.locked);
   if (from.issuedHere?.length) (into.issuedHere ??= []).push(...from.issuedHere);
+  if (from.matchedHere?.length) (into.matchedHere ??= []).push(...from.matchedHere);
   if (from.failed?.length) (into.failed ??= []).push(...from.failed);
 }
 
@@ -669,6 +676,33 @@ const BANK_MATCH_TYPE: Record<string, string> = {
   billPayments: "bill_payment",
 };
 
+/** Refreshing one part of a local match could change the total, even in a finished statement. */
+function groupedBankRecord({ sqlite }: ImportContext, endpoint: string) {
+  const type = BANK_MATCH_TYPE[endpoint];
+  if (!type && endpoint !== "creditNotes") return () => false;
+  const record = sqlite.prepare(
+    endpoint === "expenses"
+      ? "SELECT 1 FROM bank_transactions WHERE matched_expense_source_id = ? LIMIT 1 OFFSET 1"
+      : endpoint === "creditNotes"
+        ? `SELECT 1 FROM bank_transaction_matches WHERE match_type = 'credit_refund'
+           AND instr(match_source_id, ? || ':') = 1 GROUP BY match_source_id HAVING count(*) > 1`
+        : `SELECT 1 FROM bank_transaction_matches WHERE match_type = '${type}' AND match_source_id = ? LIMIT 1 OFFSET 1`,
+  );
+  const line =
+    endpoint === "expenses" &&
+    sqlite.prepare(
+      `SELECT 1 FROM bank_transactions t LEFT JOIN bank_transaction_matches m ON m.bank_transaction_source_id = t.source_id
+     WHERE t.source_id = ? AND (
+       EXISTS (SELECT 1 FROM bank_transactions WHERE matched_expense_source_id = t.matched_expense_source_id LIMIT 1 OFFSET 1)
+       OR (m.match_type IN ('payment','other_income','bill_payment','tax_payment','credit_refund')
+         AND EXISTS (SELECT 1 FROM bank_transaction_matches WHERE match_type = m.match_type AND match_source_id = m.match_source_id LIMIT 1 OFFSET 1)))`,
+    );
+  return (id: string, raw: JsonRecord) =>
+    Boolean(
+      record.get(id) || (line && line.get(stringOrNull(raw.transactionid) ?? `exp-tx-${id}`)),
+    );
+}
+
 /**
  * Whether any record of `endpointId` imported before this run might have been deleted since: one
  * this run didn't write (in refresh mode every record still in FreshBooks is rewritten; in merge
@@ -741,6 +775,7 @@ export function importDeletedRecords(
       why: "a bill payment recorded in BosBooks",
     });
   const matchType = BANK_MATCH_TYPE[endpointId];
+  const grouped = groupedBankRecord(ctx, endpointId);
   if (matchType)
     usedBy.push({
       check: sqlite.prepare(
@@ -784,8 +819,8 @@ export function importDeletedRecords(
       continue;
     }
     const use = usedBy.find((u) => u.check.get(id));
-    if (use) {
-      result.inUse.push({ id, why: use.why });
+    if (use || grouped(id, raw)) {
+      result.inUse.push({ id, why: use?.why ?? "bank transactions matched in BosBooks" });
       continue;
     }
     // FreshBooks' dates can differ from this copy's (a date corrected here): check the books too.

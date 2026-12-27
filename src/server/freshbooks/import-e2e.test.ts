@@ -628,6 +628,36 @@ describe("FreshBooks import end to end", () => {
     expectReconciled(app, "USD");
   });
 
+  it("keeps both bank lines of an expense on refresh and on a deletion in FreshBooks", async () => {
+    const { app, fb, run } = await setup({ perPage: 50 });
+    expect((await run()).status).toBe("completed");
+    app.sqlite.exec(`UPDATE bank_transactions SET amount = '10.00' WHERE source_id = '88001';
+      INSERT INTO bank_transactions (source_id, amount, matched_expense_source_id, raw_json)
+      SELECT 'second', printf('%.2f', amount - 10), source_id, '{}' FROM expenses WHERE source_id = '91008'`);
+    const lines = () =>
+      app.sqlite
+        .prepare(
+          "SELECT source_id, amount FROM bank_transactions WHERE matched_expense_source_id = '91008' ORDER BY source_id",
+        )
+        .all();
+    const before = lines();
+    expect(before).toHaveLength(2);
+    const refreshed = await run("refresh");
+    expect(refreshed.status).toBe("completed");
+    expect(
+      refreshed.progress.resources.find((r) => r.id === "expenses")?.notImported,
+    ).toContainEqual(expect.objectContaining({ reason: "in_use", ids: ["91008"] }));
+    expect(lines()).toEqual(before);
+    fb.deleteRecord("expenses", 91008);
+    expect((await run("refresh")).status).toBe("completed");
+    expect(lines()).toEqual(before);
+    expect(
+      app.sqlite
+        .prepare("SELECT visibility_state AS v FROM expenses WHERE source_id = '91008'")
+        .get(),
+    ).toEqual({ v: 0 });
+  });
+
   it("leaves an expense with the bank transaction it was matched to here with others", async () => {
     const { app, run } = await setup({ perPage: 50 });
     expect((await run()).status).toBe("completed");
