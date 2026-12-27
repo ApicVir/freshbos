@@ -161,7 +161,7 @@ describe("matching several bank transactions to one record", () => {
         ).sourceId;
       const a = await deposit(amount - part);
       const record = await income(String(amount), { currencyCode });
-      expect(await failure(group(a, [await line(-part)], record))).toMatch(/^400/);
+      expect(await failure(group(a, [await line(-1)], record))).toMatch(/^400/);
       expect((await group(a, [await deposit(part)], record)).groupSize).toBe(2);
     }
   });
