@@ -15087,6 +15087,13 @@ function updateTypedResourceImpl(
     }
 
     case "journalEntrySubAccounts": {
+      for (const parent of [body.parentAccountSourceId, body.parentid, body.accountSourceId]) {
+        if (parent !== undefined && str(parent) !== existing.parentAccountSourceId)
+          throw httpError(
+            400,
+            "A sub-account can't change parents. Create a new sub-account under the other parent.",
+          );
+      }
       const name =
         (body.name ?? body.account_sub_name ?? body.title) !== undefined
           ? str(body.name ?? body.account_sub_name ?? body.title)
