@@ -4203,6 +4203,9 @@ interface RetainerRow {
   /** The period today falls in (else the latest), with the time drawn down in it. */
   currentPeriod?: RetainerPeriod | null;
   periods?: RetainerPeriod[];
+  /** Its client was deleted: it bills nothing until the client is restored (#342, #1471). */
+  billingStopped?: boolean;
+  stoppedReason?: string | null;
 }
 
 /** One retainer period and its drawdown (src/server/repositories/retainer-usage.ts). */
@@ -4338,8 +4341,13 @@ export function RetainersPage() {
             <div className="cell-main">{r.frequency || (raw.frequency as string) || "Monthly"}</div>
             <div className="cell-sub">
               Started {formatDate(r.startDate || (raw.startDate as string))}
-              {r.nextIssueDate ? ` · Next invoice ${formatDate(r.nextIssueDate)}` : ""}
+              {!r.billingStopped && r.nextIssueDate
+                ? ` · Next invoice ${formatDate(r.nextIssueDate)}`
+                : ""}
             </div>
+            {r.billingStopped ? (
+              <div className="cell-sub">{r.stoppedReason || "Stopped: the client was deleted"}</div>
+            ) : null}
           </div>
         );
       },
@@ -4389,7 +4397,7 @@ export function RetainersPage() {
             )}
           </div>
           <div className="cell-sub">
-            <StatusBadge status={templateStatusLabel(r.status)} />
+            <StatusBadge status={r.billingStopped ? "Stopped" : templateStatusLabel(r.status)} />
           </div>
         </div>
       ),

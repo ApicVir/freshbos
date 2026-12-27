@@ -1,0 +1,174 @@
+/**
+ * Templates, retainers, projects, expenses, time and credits can't be saved on, or moved to, a client
+ * that was deleted or merged into another (#1471), as invoices and estimates can't (#691). Records
+ * already on such a client keep it, and edits that leave the client alone still save. A deleted
+ * client's retainer says it is stopped.
+ */
+import { afterEach, describe, expect, it } from "vite-plus/test";
+import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
+
+let t: ReturnType<typeof createTestApp> | undefined;
+afterEach(() => {
+  t?.close();
+  t = undefined;
+});
+
+async function setup() {
+  t = createTestApp();
+  await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
+  const app = t;
+  const client = async (organization: string) =>
+    (await app.request("POST", "/api/resources/clients", { organization })).json.data
+      .sourceId as string;
+  return {
+    app,
+    acme: await client("Acme Inc."),
+    globex: await client("Globex Corp."),
+    initech: await client("Initech"),
+  };
+}
+
+const LINES = [{ name: "Work", qty: 1, unitCost: 100 }];
+const EXPENSE = { vendor: "North Supply", amount: "50", date: "2026-01-10" };
+const RECORDS = [
+  ["resources/recurringProfiles", "recurring template", { frequency: "m", linesJson: LINES }],
+  ["resources/retainers", "retainer", { title: "Care", startDate: "2026-01-01", amount: "200" }],
+  ["resources/projects", "project", { title: "Spring catalog" }],
+  ["resources/expenses", "expense", EXPENSE],
+  ["expenses", "expense", EXPENSE],
+  ["resources/timeEntries", "time entry", { duration: 3600, startedAt: "2026-01-10T15:00:00Z" }],
+  ["resources/creditNotes", "credit", { date: "2026-01-10", lines: LINES }],
+] as const;
+
+describe("a record can't be on a deleted or merged client (#1471)", () => {
+  for (const [path, noun, body] of RECORDS) {
+    it(`/api/${path} refuses a deleted client, new and on edit`, async () => {
+      const { app, acme, globex, initech } = await setup();
+      const list = path === "expenses" ? "resources/expenses" : path;
+      // One already on Globex before it is deleted.
+      const kept = await app.request("POST", `/api/${path}`, { ...body, clientSourceId: globex });
+      expect(kept.status, JSON.stringify(kept.json)).toBe(201);
+      expect((await app.request("DELETE", `/api/resources/clients/${globex}`)).status).toBe(200);
+      const countBefore = (await app.request("GET", `/api/${list}`)).json.data.length;
+
+      const made = await app.request("POST", `/api/${path}`, { ...body, clientSourceId: globex });
+      expect(made.status, JSON.stringify(made.json)).toBe(409);
+      expect(made.json.error).toBe(
+        `This client was deleted. Restore the client first to add a ${noun} for them.`,
+      );
+      expect(made.json.code).toBe("client_deleted");
+      expect((await app.request("GET", `/api/${list}`)).json.data).toHaveLength(countBefore);
+
+      // Moving another record onto the deleted client is refused too.
+      const ok = await app.request("POST", `/api/${path}`, { ...body, clientSourceId: acme });
+      expect(ok.status, JSON.stringify(ok.json)).toBe(201);
+      const at = `/api/${path}/${ok.json.data.sourceId}`;
+      const moved = await app.request("PUT", at, { clientSourceId: globex });
+      expect(moved.status, JSON.stringify(moved.json)).toBe(409);
+      expect(moved.json.error).toMatch(/deleted\. Restore the client first/);
+
+      // The record already on the deleted client is left alone, and still takes edits that keep it.
+      const keptAt = `/api/${path}/${kept.json.data.sourceId}`;
+      const edit = await app.request("PUT", keptAt, { clientSourceId: globex, notes: "Updated" });
+      expect(edit.status, JSON.stringify(edit.json)).toBe(200);
+      expect(edit.json.data.clientSourceId).toBe(globex);
+
+      // A client merged into another: choose the one that was kept.
+      const merge = await app.request("POST", `/api/clients/${acme}/merge`, {
+        duplicateSourceId: initech,
+      });
+      expect(merge.status, JSON.stringify(merge.json)).toBe(200);
+      const merged = await app.request("POST", `/api/${path}`, {
+        ...body,
+        clientSourceId: initech,
+      });
+      expect(merged.status, JSON.stringify(merged.json)).toBe(409);
+      expect(merged.json.error).toBe(
+        `This client was merged into another client. Choose the client that was kept for this ${noun}.`,
+      );
+      expect(merged.json.code).toBe("client_merged");
+
+      // Restored, the client takes new work again.
+      const restored = await app.request("PUT", `/api/resources/clients/${globex}`, {
+        visibilityState: 0,
+      });
+      expect(restored.status).toBe(200);
+      const again = await app.request("POST", `/api/${path}`, { ...body, clientSourceId: globex });
+      expect(again.status, JSON.stringify(again.json)).toBe(201);
+    });
+  }
+
+  it("refuses a new invoice for a merged client with the merge message", async () => {
+    const { app, acme, initech } = await setup();
+    await app.request("POST", `/api/clients/${acme}/merge`, { duplicateSourceId: initech });
+    const res = await app.request("POST", "/api/resources/invoices", {
+      clientSourceId: initech,
+      lines: LINES,
+    });
+    expect(res.status).toBe(409);
+    expect(res.json.error).toMatch(/merged into another client\. Choose the client that was kept/);
+  });
+
+  it("a timer or recurring expense can't start on a deleted client", async () => {
+    const { app, globex } = await setup();
+    await app.request("DELETE", `/api/resources/clients/${globex}`);
+    const timer = await app.request("PUT", "/api/timer", {
+      running: true,
+      elapsedSec: 0,
+      startedAtMs: Date.now(),
+      clientSourceId: globex,
+    });
+    expect(timer.status, JSON.stringify(timer.json)).toBe(409);
+    const recurring = await app.request("POST", "/api/expenses/recurring", {
+      frequency: "m",
+      nextDate: "2099-01-10",
+      template: { vendor: "North Supply", amount: "50", clientSourceId: globex },
+    });
+    expect(recurring.status, JSON.stringify(recurring.json)).toBe(409);
+    expect(recurring.json.error).toMatch(/deleted\. Restore the client first/);
+  });
+
+  it("Copy Previous Week leaves out time for a deleted client", async () => {
+    const { app, acme, globex } = await setup();
+    for (const clientSourceId of [acme, globex])
+      await app.request("POST", "/api/resources/timeEntries", {
+        clientSourceId,
+        duration: 3600,
+        startedAt: "2026-11-30T15:00:00Z",
+      });
+    await app.request("DELETE", `/api/resources/clients/${globex}`);
+    const copy = await app.request(
+      "POST",
+      "/api/resources/timeEntries/all/actions/copy_previous_week",
+      { weekStart: "2026-12-06" },
+    );
+    expect(copy.status, JSON.stringify(copy.json)).toBeLessThan(300);
+    expect(copy.json.copied ?? copy.json.data?.copied).toBe(1);
+  });
+
+  it("a deleted client's retainer reads as stopped", async () => {
+    const { app, acme, globex } = await setup();
+    for (const clientSourceId of [acme, globex])
+      await app.request("POST", "/api/resources/retainers", {
+        title: "Care",
+        startDate: "2026-01-01",
+        amount: "200",
+        clientSourceId,
+      });
+    await app.request("DELETE", `/api/resources/clients/${globex}`);
+    const rows = (await app.request("GET", "/api/resources/retainers")).json.data as Array<{
+      sourceId: string;
+      clientSourceId: string;
+      billingStopped: boolean;
+      stoppedReason: string | null;
+    }>;
+    const of = (id: string) => rows.find((r) => r.clientSourceId === id)!;
+    expect(of(acme)).toMatchObject({ billingStopped: false, stoppedReason: null });
+    expect(of(globex)).toMatchObject({
+      billingStopped: true,
+      stoppedReason: "Stopped: the client was deleted",
+    });
+    const one = await app.request("GET", `/api/resources/retainers/${of(globex).sourceId}`);
+    expect(one.json.data.stoppedReason).toBe("Stopped: the client was deleted");
+  });
+});

@@ -37,6 +37,9 @@ import type { AutoBillResult } from "../payments/saved-cards";
 import { loadReportBusinessInfo, businessToday } from "../repositories/business-info";
 import { isDateLocked } from "../repositories/lock-date";
 import { addLockedSkip } from "./locked-skips";
+import { deletedClientIds, stoppedBillingClientIds } from "../repositories/client-standing";
+
+export { deletedClientIds, stoppedBillingClientIds };
 import { recordRecurringHistory } from "./mrr-history";
 import type { LockedSkip } from "./locked-skips";
 import {
@@ -283,30 +286,6 @@ export function claimRun(
     )
     .run(profileSourceId, issueDate, new Date().toISOString()) as { changes?: number };
   return (res.changes ?? 0) > 0;
-}
-
-const deletedClientsSql = sql`SELECT source_id AS id FROM clients
-  WHERE visibility_state = 1
-     OR (visibility_state = 2 AND json_valid(raw_json) AND json_extract(raw_json, '$.deleted_in_freshbooks') = 1)`;
-
-/** Existing invoices' reminders and late fees depend only on the client's deletion (#342). */
-export function deletedClientIds(db: DatabaseClient): Set<string> {
-  return new Set(db.all<{ id: string }>(deletedClientsSql).map((r) => r.id));
-}
-
-/** Templates and retainers stop for deleted or missing clients. Archived clients still bill. */
-export function stoppedBillingClientIds(db: DatabaseClient): Set<string> {
-  return new Set(
-    db
-      .all<{ id: string }>(
-        sql`${deletedClientsSql}
-            UNION SELECT client_source_id FROM recurring_profiles
-            WHERE client_source_id NOT IN (SELECT source_id FROM clients)
-            UNION SELECT client_source_id FROM retainers
-            WHERE client_source_id NOT IN (SELECT source_id FROM clients)`,
-      )
-      .map((r) => r.id),
-  );
 }
 
 /** Why a client can't be billed by a template or retainer, or null when it can. */
