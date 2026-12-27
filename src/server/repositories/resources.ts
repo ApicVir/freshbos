@@ -144,6 +144,7 @@ import {
   applyCreditAmountProblem,
   applyCreditDefaultThousandths,
   isWholeUnitResidue,
+  itemRateProblem,
   moneyAmountProblem,
   moneyDecimals,
   settleAmountProblem,
@@ -1108,24 +1109,15 @@ function fmt2(value: unknown, currency: string | null | undefined): string {
 /**
  * An item's rate as stored text: the line's precision (up to 4 decimals, like formatUnitCost), never
  * fewer than the currency keeps ("25.50", KWD "1.500"), so an item saved from a line at 0.0055 or
- * 1234.565 fills that exact rate on the next document (#688). Whole-unit currencies (JPY, KRW…)
- * still refuse fractional rates (matching itemRateProblem).
+ * 1234.565 fills that exact rate on the next document (#688). A rate that can't be kept as sent
+ * ("12,50", 0.5 JPY) is refused as Import Items refuses it, not saved as 0.
  */
 function itemRate(value: unknown, currency?: string | null): string {
-  assertUnitCost(value);
   const raw = isRecord(value) ? value.amount : value;
-  if (
-    !writingStoredAmounts() &&
-    currency &&
-    moneyDecimals(currency) === 0 &&
-    raw !== undefined &&
-    raw !== null &&
-    raw !== ""
-  ) {
-    const problem = currencyDecimalsProblem(String(raw), currency);
-    if (problem) throw httpError(400, problem);
-  }
-  return storedItemRate(typeof raw === "number" || typeof raw === "string" ? raw : 0, currency);
+  const rate = raw === undefined || raw === null ? "" : String(raw).trim();
+  const problem = rate && !writingStoredAmounts() ? itemRateProblem(rate, currency) : null;
+  if (problem) throw httpError(400, problem);
+  return storedItemRate(rate || 0, currency);
 }
 
 /** Refuses a currency-only edit when a stored rate/price has more decimals than the new currency keeps. */

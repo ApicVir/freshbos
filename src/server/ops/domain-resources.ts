@@ -633,6 +633,15 @@ function createBankConnection(
   return getResource(ctx.db, "bankConnections", sourceId);
 }
 
+/** A bank line's amount as stored, on create and on edit: refused when it can't be kept as sent. */
+function bankLineAmount(value: unknown, currencyCode: string): string {
+  if (typeof value !== "string" && typeof value !== "number")
+    throw new OpError(400, "Enter the amount as a number, like 125.50");
+  const problem = moneyAmountProblem(value, currencyCode);
+  if (problem) throw new OpError(400, problem);
+  return storedMoney(value, currencyCode);
+}
+
 function createBankTransaction(
   ctx: OpContext,
   body: Record<string, unknown>,
@@ -655,14 +664,12 @@ function createBankTransaction(
   if (!isRealIsoDay(date)) throw new OpError(400, invalidDateMessage(date));
   const merchant = stringOrNull(body.merchant ?? body.vendor ?? body.title) ?? "";
   const description = stringOrNull(body.description ?? body.notes) ?? merchant;
-  const amountNum = Number(body.amount);
-  if (!Number.isFinite(amountNum)) throw new OpError(400, "amount must be a number");
   const currencyCode = (
     stringOrNull(body.currencyCode ?? body.currency_code) ??
     connection.currencyCode ??
     defaultCurrency
   ).toUpperCase();
-  const amount = storedMoney(amountNum, currencyCode);
+  const amount = bankLineAmount(body.amount, currencyCode);
   const status = stringOrNull(body.status) ?? "imported";
   const matchedExpenseSourceId = stringOrNull(
     body.matchedExpenseSourceId ?? body.matched_expense_source_id,
@@ -1559,11 +1566,7 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     let amount = stringOrNull(existingRecord.amount);
     if (body.amount !== undefined || currencyChanged) {
       const value = body.amount !== undefined ? body.amount : amount;
-      if (typeof value !== "string" && typeof value !== "number")
-        throw new OpError(400, "Enter the amount as a number, like 125.50");
-      const problem = moneyAmountProblem(value, effectiveCurrency);
-      if (problem) throw new OpError(400, problem);
-      amount = storedMoney(value, effectiveCurrency);
+      amount = bankLineAmount(value, effectiveCurrency);
     }
     const date = stringOrNull(body.date ?? existingRecord.date);
     // Changing a matched line's amount, currency or date breaks its match (transfer pair, expense,

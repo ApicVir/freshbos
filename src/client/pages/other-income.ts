@@ -2,6 +2,7 @@
 import { splitExpenseTotal } from "../../shared/expense-tax";
 import {
   fromThousandths,
+  moneyAmountProblem,
   storedMoney,
   toThousandths,
   withoutThousandsCommas,
@@ -233,9 +234,13 @@ export function parseOtherIncomeCsv(
     const currency = (col(r, "currency", "currency code") || opts.baseCurrency).toUpperCase();
     if (!/^[A-Z]{3}$/.test(currency))
       problems.push(`Line ${line}: currency must be a three-letter code, such as USD`);
+    const amountProblem = amount === null ? null : moneyAmountProblem(amount, currency);
+    if (amountProblem) problems.push(`Line ${line}: ${amountProblem}`);
     const taxText = col(r, "taxamount", "tax amount", "tax");
     const taxAmount = money(taxText);
     if (taxText && taxAmount === null) problems.push(`Line ${line}: tax amount must be a number`);
+    const taxProblem = taxAmount === null ? null : moneyAmountProblem(taxAmount, currency);
+    if (taxProblem) problems.push(`Line ${line}: tax: ${taxProblem}`);
     const taxName = col(r, "taxname", "tax name") || (taxAmount ? "Tax" : "");
     const taxPercent = col(r, "taxpercent", "tax percent", "tax rate") || null;
     const taxes: OtherIncomeTax[] =
