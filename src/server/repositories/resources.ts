@@ -11833,10 +11833,7 @@ function updateTypedResourceImpl(
         (body.pCountry ?? body.p_country ?? body.country) !== undefined
           ? str(body.pCountry ?? body.p_country ?? body.country)
           : (existing.pCountry as string | null);
-      const currencyCode =
-        (body.currencyCode ?? body.currency_code) !== undefined
-          ? str(body.currencyCode ?? body.currency_code)
-          : (existing.currencyCode as string | null);
+      const currencyCode = str(sentValue(body.currencyCode, body.currency_code, existing.currencyCode));
       const note =
         (body.note ?? body.notes) !== undefined
           ? str(body.note ?? body.notes)
