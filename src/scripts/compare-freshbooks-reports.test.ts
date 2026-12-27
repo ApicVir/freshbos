@@ -2994,6 +2994,65 @@ describe("compareFreshBooksReports", () => {
     expect(printed).not.toContain("90.00");
   });
 
+  it("counts a category named like its account when matching money under other names", () => {
+    const { sqlite, db } = seedMatchingBooks(process.env.DATABASE_URL!);
+    const cad = (amount: string) => ({ amount, code: "CAD" });
+    const ctx: ImportContext = {
+      sqlite,
+      db,
+      importedAt: "2026-01-15T00:00:00.000Z",
+      identity: {
+        userSourceId: "u-1",
+        businessSourceId: "b-1",
+        accountSourceId: "acct-1",
+        baseCurrency: "CAD",
+        timezone: "UTC",
+      },
+    };
+    const opt = { exportId: "exp-1", mode: "merge" as const };
+    try {
+      importRecordBatch(ctx, opt, "expenseCategories", [
+        { id: 200, category: "Cost of Goods Sold", is_cogs: true, vis_state: 0 },
+        { id: 201, category: "Subcontractors", is_cogs: true, vis_state: 0 },
+      ]);
+      importRecordBatch(ctx, opt, "expenses", [
+        { id: 4020, categoryid: 200, date: "2025-05-01", amount: cad("300.00"), vis_state: 0 },
+        { id: 4021, categoryid: 201, date: "2025-05-02", amount: cad("200.00"), vis_state: 0 },
+      ]);
+      const saveTb = (otherExpenses: string) =>
+        changeReport(sqlite, "report:trial_balance", (r) => {
+          const rows = (r.data as Array<Record<string, unknown>>).slice(0, 4);
+          rows[0]!.debit = cad("517.00");
+          r.data = [
+            ...rows,
+            {
+              account_name: "Cost of Goods Sold",
+              account_sub_name: "Other Expenses",
+              account_type: "expense",
+              debit: cad(otherExpenses),
+              credit: cad("0.00"),
+            },
+          ];
+        });
+      const compare = () =>
+        compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] }).differences;
+
+      saveTb("500.00");
+      expect(compare().map((d) => [d.category, d.line])).toEqual([
+        [
+          "intentional_difference",
+          "Cost of Goods Sold (1 sub-account name in FreshBooks vs 2 sub-account names in BosBooks; equal amounts)",
+        ],
+      ]);
+
+      // One cent off is still a difference in the money.
+      saveTb("500.01");
+      expect(compare().filter(countsAsDifference)).toHaveLength(3);
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("handles stress cases for account name differences and empty trial balances: cancelling mistakes, bills, taxed expenses, JPY/KWD, sign flips, delete/restore, locked month, repeated runs, and mixed real+name CLI exit code", async () => {
     const dbPath = process.env.DATABASE_URL!;
     const { sqlite, db } = seedMatchingBooks(dbPath);

@@ -1950,6 +1950,19 @@ export function compareFreshBooksReports(
                 });
               }
             }
+            // A category named like its account has no sub-account line: its money is what the others leave.
+            const ownNet = (a: TrialAcct) =>
+              [...a.subs.values()].reduce((n, s) => n - s.debit + s.credit, a.debit - a.credit);
+            const fbOwn = ownNet(fbAcct!);
+            const bbOwn = ownNet(bbAcct!);
+            const own = (net: number) => ({
+              key,
+              label,
+              debit: Math.max(net, 0),
+              credit: Math.max(-net, 0),
+            });
+            if (fbOwn && bbOwn === 0) fbOnlySubs.push(own(fbOwn));
+            if (bbOwn && fbOwn === 0) bbOnlySubs.push(own(bbOwn));
             const parentType = fbAcct?.type ?? bbAcct?.type ?? null;
             const collapsedSubKeys = new Set<string>();
             if (
