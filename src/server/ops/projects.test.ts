@@ -265,6 +265,174 @@ describe("convert an estimate to a project", () => {
   });
 });
 
+describe("an estimate made into a flat-rate project is billed once", () => {
+  const EST = "/api/resources/estimates/e1/actions";
+  /** The estimate e1 (1,000.00 before tax), with what its project and its own invoice do. */
+  async function estimate() {
+    const s = await setup();
+    const toProject = async (body: Record<string, unknown> = { projectType: "flat_rate" }) => {
+      const res = await s.call("POST", `${EST}/convert_to_project`, body);
+      expect(res.status, JSON.stringify(res.json)).toBeLessThan(300);
+      return String(res.json.projectSourceId);
+    };
+    const toInvoice = () => s.call("POST", `${EST}/convert_to_invoice`, {});
+    const billProject = (id: string, body: Record<string, unknown> = {}) =>
+      s.call("POST", `/api/resources/projects/${id}/actions/generate_invoice`, body);
+    /** What the client was asked for, before tax, on every invoice that isn't deleted. */
+    const billed = () => {
+      const live = new Set(
+        s.t.db
+          .select()
+          .from(schema.invoices)
+          .all()
+          .filter((i) => i.visibilityState !== 1)
+          .map((i) => i.sourceId),
+      );
+      return s.t.db
+        .select()
+        .from(schema.invoiceLines)
+        .all()
+        .filter((l) => live.has(l.invoiceSourceId))
+        .reduce((sum, l) => sum + Number(l.amount), 0);
+    };
+    return { ...s, toProject, toInvoice, billProject, billed };
+  }
+
+  it("project first: the estimate's invoice bills the project", async () => {
+    const s = await estimate();
+    const project = await s.toProject();
+    const inv = await s.toInvoice();
+    expect(inv.status, JSON.stringify(inv.json)).toBe(200);
+    const again = await s.billProject(project);
+    expect(s.billed()).toBe(1000);
+    expect(again.json).toMatchObject({ ok: false, code: "already_billed" });
+    // Bill it again, on purpose, still works.
+    expect((await s.billProject(project, { rebill: true })).status).toBe(200);
+  });
+
+  it("project first, and billed: the estimate can't be converted until that invoice is deleted", async () => {
+    const s = await estimate();
+    const project = await s.toProject();
+    const fromProject = await s.billProject(project);
+    expect(fromProject.status, JSON.stringify(fromProject.json)).toBe(200);
+    const refused = await s.toInvoice();
+    expect(s.billed()).toBe(1000);
+    expect(refused.status).toBe(409);
+    expect(refused.json.error).toMatch(/already invoiced.*bill it twice/);
+
+    await s.call("DELETE", `/api/resources/invoices/${fromProject.json.data.sourceId}`);
+    expect((await s.toInvoice()).status).toBe(200);
+    expect(s.billed()).toBe(1000);
+    // And the project's deleted invoice doesn't come back on top of it.
+    const restored = await s.call(
+      "POST",
+      `/api/resources/invoices/${fromProject.json.data.sourceId}/actions/restore`,
+      {},
+    );
+    expect(restored.status).toBe(409);
+    expect(s.billed()).toBe(1000);
+  });
+
+  it("invoice first: the project starts out billed, until that invoice is deleted", async () => {
+    const s = await estimate();
+    const inv = await s.toInvoice();
+    const project = await s.toProject();
+    const again = await s.billProject(project);
+    expect(s.billed()).toBe(1000);
+    expect(again.json).toMatchObject({ ok: false, code: "already_billed" });
+    const shown = await s.call("GET", `/api/resources/projects/${project}`);
+    expect(shown.json.data).toMatchObject({ billedStatus: "billed" });
+
+    // Saved from the app's editor, which sends back the lines it loaded: it still bills the project.
+    const path = `/api/resources/invoices/${inv.json.data.sourceId}`;
+    const loaded = (await s.call("GET", path)).json.data.rawJson.lines as any[];
+    const saved = await s.call("PUT", path, {
+      lines: loaded.map((l) => ({
+        name: l.name,
+        description: "Phase one",
+        qty: l.qty,
+        unitCost: l.unit_cost.amount,
+        modernTimeEntries: [],
+        expenseSourceId: null,
+        ...(l.project_id ? { projectSourceId: String(l.project_id) } : {}),
+      })),
+    });
+    expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+    expect((await s.billProject(project)).json).toMatchObject({ code: "already_billed" });
+
+    await s.call("DELETE", path);
+    expect((await s.billProject(project)).status).toBe(200);
+    expect(s.billed()).toBe(1000);
+  });
+
+  it("an invoice deleted before the project was made doesn't come back on top of the project's", async () => {
+    const s = await estimate();
+    const inv = await s.toInvoice();
+    const path = `/api/resources/invoices/${inv.json.data.sourceId}`;
+    await s.call("DELETE", path);
+    const project = await s.toProject();
+    expect((await s.billProject(project)).status).toBe(200);
+    const restored = await s.call("PUT", path, { visibilityState: 0 });
+    expect(s.billed()).toBe(1000);
+    expect(restored.status).toBe(409);
+  });
+
+  it("a deleted project frees the estimate, and comes back billed", async () => {
+    const s = await estimate();
+    const project = await s.toProject();
+    await s.call("DELETE", `/api/resources/projects/${project}`);
+    expect((await s.toInvoice()).status).toBe(200);
+    await s.call("POST", `/api/resources/projects/${project}/actions/restore`, {});
+    await s.billProject(project);
+    expect(s.billed()).toBe(1000);
+  });
+
+  it("follows a project whose price was raised: only the rest is left to bill", async () => {
+    const s = await estimate();
+    const project = await s.toProject();
+    await s.call("PUT", `/api/resources/projects/${project}`, { fixedPriceAmount: "1200.00" });
+    expect((await s.toInvoice()).status).toBe(200);
+    expect((await s.billProject(project)).status).toBe(200);
+    expect(s.billed()).toBe(1200);
+  });
+
+  it("holds for a discounted estimate, and for a project made before the link was kept", async () => {
+    const s = await estimate();
+    s.t.db
+      .update(schema.estimates)
+      .set({ discountValue: "10", discountTotal: "-100.00" })
+      .where(eq(schema.estimates.sourceId, "e1"))
+      .run();
+    const project = await s.toProject();
+    const row = s.t.db.select().from(schema.projects).get()!;
+    const { estimate_source_id: _link, ...raw } = row.rawJson as Record<string, unknown>;
+    s.t.db.update(schema.projects).set({ rawJson: raw }).run();
+    const inv = await s.toInvoice();
+    expect(inv.json.data).toMatchObject({ discountTotal: expect.stringMatching(/100\.00/) });
+    expect((await s.billProject(project)).json).toMatchObject({ code: "already_billed" });
+  });
+
+  it("leaves a project with a price of its own, and an hourly one, to be billed as well", async () => {
+    const own = await estimate();
+    const big = await own.createProject({
+      title: "Yearly plan",
+      clientSourceId: "c-acme",
+      projectType: "fixed_price",
+      fixedPriceAmount: "9000.00",
+    });
+    await own.toProject({ projectSourceId: big });
+    expect((await own.toInvoice()).status).toBe(200);
+    expect((await own.billProject(big)).status).toBe(200);
+    expect(own.billed()).toBe(10_000);
+
+    const hourly = await estimate();
+    await hourly.toProject({ projectType: "hourly" });
+    const inv = await hourly.toInvoice();
+    expect(inv.status).toBe(200);
+    expect(inv.json.data.lines.some((l: any) => l.projectSourceId)).toBe(false);
+  });
+});
+
 describe("project manager", () => {
   it("defaults to whoever creates the project, and can be any active team member", async () => {
     const s = await setup();

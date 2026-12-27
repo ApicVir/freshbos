@@ -12,7 +12,13 @@
  */
 import { and, asc, eq, sql } from "drizzle-orm";
 import { clients, estimates, projects, projectServices, services } from "../../db/schema";
-import { createTypedResource, getResource, inTransaction } from "../repositories/resources";
+import {
+  createTypedResource,
+  estimateSubtotal,
+  getResource,
+  inTransaction,
+  linkFlatProjectToEstimate,
+} from "../repositories/resources";
 import { listTeamMembers } from "../services/auth-service";
 import { checkApiEndpointPermission } from "../../shared/api-permissions";
 import { JSON_LIST_SQL, jsonListParam } from "../../db/sql-lists";
@@ -118,19 +124,6 @@ type EstimateWithLines = typeof estimates.$inferSelect & {
   lines?: Array<{ name?: string | null; amount?: string | null }>;
   discountTotal?: string | null;
 };
-
-/**
- * The estimate's amount before taxes (lines less discount): what a flat-rate project is billed.
- * `discountTotal` is stored as a negative amount (-100.00), so take its absolute value off.
- */
-function estimateSubtotal(est: EstimateWithLines): string {
-  const lines = Array.isArray(est.lines) ? est.lines : [];
-  const minor =
-    lines.reduce((sum, l) => sum + currencyMinor(l.amount ?? 0, est.currencyCode), 0) -
-    Math.abs(currencyMinor(est.discountTotal, est.currencyCode));
-  // In the estimate's currency's minor units: a KWD estimate keeps its fils (#460).
-  return formatCurrencyMinor(Math.max(0, minor), est.currencyCode);
-}
 
 /** The business's services named on the estimate's lines (case and spacing ignored). */
 function estimateServices(ctx: OpContext, est: EstimateWithLines) {
@@ -372,6 +365,7 @@ export async function convertEstimateToProject(
           | undefined;
         if (!created?.sourceId) throw new OpError(500, "The project couldn't be created");
         id = created.sourceId;
+        if (flat) linkFlatProjectToEstimate(ctx.db, est, id);
       }
       addProjectServices(ctx, id, found);
       ctx.db

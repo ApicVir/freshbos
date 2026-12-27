@@ -4723,6 +4723,108 @@ function withoutInvoiceLink(value: unknown, invoiceSourceId: string): unknown[] 
 }
 
 /**
+ * The estimate's amount before taxes (lines less discount): what a flat-rate project is billed.
+ * `discountTotal` is stored as a negative amount (-100.00), so take its absolute value off.
+ */
+export function estimateSubtotal(est: {
+  lines?: Array<{ amount?: string | null }>;
+  discountTotal?: string | null;
+  currencyCode?: string | null;
+}): string {
+  const lines = Array.isArray(est.lines) ? est.lines : [];
+  const minor =
+    lines.reduce((sum, l) => sum + currencyMinor(l.amount ?? 0, est.currencyCode), 0) -
+    Math.abs(currencyMinor(est.discountTotal, est.currencyCode));
+  // In the estimate's currency's minor units: a KWD estimate keeps its fils (#460).
+  return formatCurrencyMinor(Math.max(0, minor), est.currencyCode);
+}
+
+/**
+ * The flat-rate project made from an estimate. Its price is the estimate's, so the estimate's
+ * invoice bills it. A project the estimate was only assigned to has a price of its own. A deleted
+ * one counts too: restored, it's still billed by that invoice.
+ */
+function flatProjectMadeFrom(
+  db: DatabaseClient,
+  est: Parameters<typeof estimateSubtotal>[0] & {
+    sourceId: string;
+    projectSourceId?: string | null;
+  },
+): typeof projects.$inferSelect | undefined {
+  if (!est.projectSourceId) return undefined;
+  const p = db.select().from(projects).where(eq(projects.sourceId, est.projectSourceId)).get();
+  if (!p || !isFlatRateProject(p)) return undefined;
+  const madeFrom = isRecord(p.rawJson) ? str(p.rawJson.estimate_source_id) : null;
+  // Projects made before that was kept are told by their price.
+  const same = madeFrom
+    ? madeFrom === est.sourceId
+    : toThousandths(p.fixedPriceAmount ?? 0) === toThousandths(estimateSubtotal(est));
+  return same ? p : undefined;
+}
+
+/**
+ * A flat-rate project was just made from an estimate: keeps the estimate on it, and marks the lines
+ * of the estimate's own invoice, if it has one, as billing the project, so its price isn't billed
+ * twice. A deleted invoice's too: it can't be restored once the project is billed another way.
+ */
+export function linkFlatProjectToEstimate(
+  db: DatabaseClient,
+  est: { sourceId: string; projectSourceId?: string | null },
+  projectSourceId: string,
+): void {
+  const p = db.select().from(projects).where(eq(projects.sourceId, projectSourceId)).get();
+  if (!p) return;
+  const projectRaw = isRecord(p.rawJson) ? p.rawJson : {};
+  db.update(projects)
+    .set({ rawJson: { ...projectRaw, estimate_source_id: est.sourceId } })
+    .where(eq(projects.sourceId, projectSourceId))
+    .run();
+  const own = db.select().from(invoices).where(eq(invoices.estimateSourceId, est.sourceId)).all();
+  for (const inv of own) {
+    const marked = new Set<string>();
+    for (const l of db
+      .select()
+      .from(invoiceLines)
+      .where(eq(invoiceLines.invoiceSourceId, inv.sourceId))
+      .all()) {
+      const raw = isRecord(l.rawJson) ? l.rawJson : {};
+      const project = str(raw.project_id);
+      // Added to the invoice since: another project's work, time, an expense, a late fee.
+      if (
+        (project && project !== est.projectSourceId) ||
+        lineTimeEntryIds(l.modernTimeEntriesJson).length > 0 ||
+        l.expenseSourceId ||
+        !isDiscountableLine(l) ||
+        isBadDebtLine(l)
+      )
+        continue;
+      db.update(invoiceLines)
+        .set({ rawJson: { ...raw, project_id: projectSourceId } })
+        .where(eq(invoiceLines.id, l.id))
+        .run();
+      marked.add(String(raw.lineid));
+    }
+    // The invoice's own copy of its lines too: the editor loads and saves that one.
+    const invRaw = isRecord(inv.rawJson) ? inv.rawJson : {};
+    if (marked.size > 0 && Array.isArray(invRaw.lines))
+      db.update(invoices)
+        .set({
+          rawJson: {
+            ...invRaw,
+            lines: invRaw.lines.map((l: unknown) =>
+              isRecord(l) && marked.has(String(l.lineid))
+                ? { ...l, project_id: projectSourceId }
+                : l,
+            ),
+          },
+        })
+        .where(eq(invoices.sourceId, inv.sourceId))
+        .run();
+  }
+  recomputeProjectTotals(db, projectSourceId);
+}
+
+/**
  * The invoice an estimate was converted to was deleted (#509): the estimate is no longer Invoiced
  * and goes back to the status it had (accepted stays accepted), so it can be converted again.
  */
@@ -16707,6 +16809,15 @@ function executeSyncResourceAction(
           `This estimate has already been converted to invoice ${converted.invoiceNumber ?? converted.sourceId}.`,
         );
       }
+      const flatProject = flatProjectMadeFrom(db, est);
+      if (flatProject) {
+        const billing = flatProjectBilling(flatProject, est.currencyCode || baseCurrency);
+        if (billing.billedInFull || billing.billed > 0)
+          throw httpError(
+            409,
+            `This estimate's project ${flatProject.title || flatProject.sourceId} was already invoiced, so converting the estimate would bill it twice. To bill the project again, use Generate Invoice on the project.`,
+          );
+      }
 
       const newInvoice = createTypedResource(
         db,
@@ -16726,7 +16837,10 @@ function executeSyncResourceAction(
           dueDate: termsDueDate(db, est.clientSourceId, today),
           presentation: est.presentationJson,
           ...documentStyleFields(isRecord(est.rawJson) ? est.rawJson : {}),
-          lines: linesCopied(est.lines),
+          // This invoice bills the project made from the estimate, which isn't offered again then.
+          lines: linesCopied(est.lines).map((l) =>
+            flatProject ? { ...l, projectSourceId: flatProject.sourceId } : l,
+          ),
         },
         options,
       ) as Record<string, unknown>;
