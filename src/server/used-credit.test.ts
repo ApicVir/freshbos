@@ -87,6 +87,18 @@ it("keeps a credit's discount and tax when the saved lines come back unchanged",
   const changed = await api("PUT", path, { lines: [{ ...line, taxPercent1: 7 }] });
   expect(changed.amount).toBe("214.00");
 });
+it("keeps a credit's tax rates when one of the returned lines is changed", async () => {
+  const clientSourceId = await client("Example Co");
+  const taxes = { taxName1: "GST", taxPercent1: 5, taxName2: "PST", taxPercent2: 7 };
+  const note = await add("creditNotes", {
+    clientSourceId,
+    lines: [{ name: "Work", qty: 1, unitCost: 40, ...taxes }],
+  });
+  const path = "resources/creditNotes/" + note.sourceId;
+  const { lines } = await api("GET", path);
+  const edited = await api("PUT", path, { lines: [{ ...lines[0], qty: 2 }] });
+  expect(edited.amount).toBe("89.60");
+});
 
 const apply = async (owner: string, creditId: string, amount: number, unitCost = 100) => {
   const inv = await sale(owner, unitCost);

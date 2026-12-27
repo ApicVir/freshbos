@@ -686,7 +686,17 @@ function depositFromBody(
   prevRaw: Record<string, unknown> = {},
   currency?: string | null,
 ): Deposit | undefined {
-  const percentIn = sentValue(body.depositPercent, body.depositPercentage);
+  const saved = savedDeposit(prevRaw);
+  // A document sent back as it was read, with only its deposit amount changed, asks for that amount.
+  const amountChanged =
+    body.depositPercent === undefined &&
+    body.depositAmount !== undefined &&
+    saved.percent > 0 &&
+    num(body.depositPercentage) === saved.percent &&
+    minorOf(body.depositAmount, currency) !== minorOf(saved.amount, currency);
+  const percentIn = amountChanged
+    ? undefined
+    : sentValue(body.depositPercent, body.depositPercentage);
   if (percentIn === undefined && body.depositAmount === undefined) return undefined;
   const percent = Math.min(100, Math.max(0, num(percentIn)));
   // A flat deposit with more decimals than the currency keeps is refused, not rounded (#717).
@@ -694,13 +704,12 @@ function depositFromBody(
   // A flat deposit is at most the total (FreshBooks can't ask for more than the invoice either).
   const amount =
     percent > 0
-      ? percentAmount(total, percent, currency, savedDeposit(prevRaw))
+      ? percentAmount(total, percent, currency, saved)
       : Math.min(
           round2(Math.max(0, num(body.depositAmount)), currency),
           Math.max(0, round2(total, currency)),
         );
-  if (amount <= 0 && percentIn !== undefined && savedDeposit(prevRaw).percent <= 0)
-    return undefined;
+  if (amount <= 0 && percentIn !== undefined && saved.percent <= 0) return undefined;
   return { percent, amount };
 }
 
@@ -4153,7 +4162,15 @@ export function getResource(
         .where(eq(creditNoteLines.creditNoteSourceId, sourceId))
         .orderBy(asc(creditNoteLines.id))
         .all();
-      return { ...cn, lines };
+      // With the tax rates, as an invoice's lines have them: a credit line's taxAmount is money, and
+      // without a rate beside it an edited line sent back would be charged that many percent.
+      return {
+        ...cn,
+        lines: lines.map((l) => {
+          const { taxRate1 = null, taxRate2 = null } = lineCopied(l);
+          return { ...l, taxRate1, taxRate2 };
+        }),
+      };
     }
     case "journalEntryAccounts": {
       const acct = db

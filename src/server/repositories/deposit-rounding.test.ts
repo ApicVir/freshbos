@@ -46,6 +46,10 @@ describe("a saved deposit", () => {
       await s.send("PUT", path, await s.send("GET", path));
       await s.send("PUT", path, { lines: [{ name: "Work", qty: 1, unitCost: 2000 }] });
       expect(await s.deposit(resource, doc.sourceId)).toBe(500);
+      // Its amount changed in what was returned: the new amount counts, not the percentage beside it.
+      await s.send("PUT", path, { ...(await s.send("GET", path)), depositAmount: "300" });
+      const flat = await s.send("GET", path);
+      expect([flat.depositAmount, flat.depositPercentage]).toEqual(["300.00", null]);
     },
   );
 
