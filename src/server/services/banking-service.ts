@@ -61,6 +61,8 @@ import {
   DEMO_MAX_STATEMENT_ROWS,
   isOfx,
   MAX_STATEMENT_DESCRIPTION,
+  ofxAmountSign,
+  ofxRowSays,
   MAX_STATEMENT_ROWS,
   parseCsvStatement,
   tooManyStatementRows,
@@ -68,6 +70,7 @@ import {
 import type {
   AmountSign,
   CsvStatementParse,
+  OfxSign,
   StatementField,
 } from "../../shared/bank-statement-csv";
 import {
@@ -129,6 +132,8 @@ export type ParsedStatementTransaction = {
   /** The account has this row with money in and money out the other way around. */
   isOppositeImported?: boolean;
   matchedExpenseSourceId?: string | null;
+  /** OFX: its type or description says the other direction from the one it is read as (#1514). */
+  signDisagrees?: boolean;
 };
 
 const CATEGORIZER_ID = "expense-categorizer";
@@ -1298,8 +1303,13 @@ export function parseStatementRaw(
   accountId: string | null;
   bankId: string | null;
   ledgerBalance: number | null;
-  /** CSV only: how a single Amount column was read (see parseCsvStatement). */
+  /**
+   * How a single Amount column was read (see parseCsvStatement), or for OFX which way a positive
+   * amount went (see ofxAmountSign).
+   */
   amountSign?: CsvStatementParse["amountSign"];
+  /** OFX only: where its sign came from, and whether to ask before importing. */
+  ofxSign?: OfxSign;
   /** CSV only: rows that aren't transactions. */
   skippedLines?: CsvStatementParse["skipped"];
   transactions: ParsedStatementTransaction[];
@@ -1398,8 +1408,13 @@ function parseStatement(
   accountId: string | null;
   bankId: string | null;
   ledgerBalance: number | null;
-  /** CSV only: how a single Amount column was read (see parseCsvStatement). */
+  /**
+   * How a single Amount column was read (see parseCsvStatement), or for OFX which way a positive
+   * amount went (see ofxAmountSign).
+   */
   amountSign?: CsvStatementParse["amountSign"];
+  /** OFX only: where its sign came from, and whether to ask before importing. */
+  ofxSign?: OfxSign;
   /** CSV only: rows that aren't transactions. */
   skippedLines?: CsvStatementParse["skipped"];
   transactions: ParsedStatementTransaction[];
@@ -1570,15 +1585,13 @@ function parseStatement(
   // Parsing is read-only. Every row sees the same category rules and tax settings.
   const model = buildMerchantModel(db);
   const defaults = getBankingDefaults(db);
+  const account = db
+    .select({ currencyCode: bankConnections.currencyCode, rawJson: bankConnections.rawJson })
+    .from(bankConnections)
+    .where(eq(bankConnections.sourceId, bankConnectionSourceId))
+    .get();
   // For a file that doesn't name its currency.
-  const defaultCurrency =
-    payload.defaultCurrency ||
-    db
-      .select({ currencyCode: bankConnections.currencyCode })
-      .from(bankConnections)
-      .where(eq(bankConnections.sourceId, bankConnectionSourceId))
-      .get()?.currencyCode ||
-    defaults.baseCurrency;
+  const defaultCurrency = payload.defaultCurrency || account?.currencyCode || defaults.baseCurrency;
 
   if (ofx) {
     const currencyCode = (extractOfxTag(content, "CURDEF") || defaultCurrency).toUpperCase();
@@ -1617,11 +1630,19 @@ function parseStatement(
       if (value === null) throw new Error(`Row ${idx + 1} has an invalid amount.`);
       return value;
     });
-    const ofxSigned = parsedAmounts.some((amount) => amount < 0);
+    const types = parts.map((block) => (extractOfxTag(block, "TRNTYPE") ?? "").toUpperCase());
+    const texts = parts.map((block) =>
+      [extractOfxTag(block, "NAME"), extractOfxTag(block, "MEMO")].filter(Boolean).join(" "),
+    );
+    const ofxSign = ofxAmountSign(
+      parsedAmounts.map((amount, idx) => ({ amount, trnType: types[idx], text: texts[idx] })),
+      payload.amountSign,
+      ofxSignOf(account),
+    );
 
     for (let idx = 0; idx < parts.length; idx++) {
       const rawBlock = parts[idx];
-      const trnType = (extractOfxTag(rawBlock, "TRNTYPE") || "DEBIT").toUpperCase();
+      const trnType = types[idx] || "DEBIT";
       const dtPosted = readCsvDate(dates[idx], dateFormat);
       if (!dtPosted)
         throw new Error(
@@ -1644,14 +1665,18 @@ function parseStatement(
         "Bank Transaction";
       const merchant = cleanMerchantDisplayName(name || memo || description);
 
-      // OFX amounts are signed from the account holder's side: negative is money out, positive is
-      // money in, for bank and card statements alike. Only a file whose amounts are all positive
+      // OFX amounts are signed from the account holder's side: negative is money out. Some card
+      // issuers write it the other way around (#1514), and a file whose amounts are all positive
       // (some banks export it that way) falls back to the transaction type.
-      const isCharge = ofxSigned
-        ? trnAmtRaw < 0
-        : !OFX_MONEY_IN_TYPES.has(trnType) &&
-          !/payment thank you|paiement merci/i.test(description) &&
-          trnAmtRaw !== 0;
+      const isCharge =
+        ofxSign.sign === "unsigned"
+          ? !OFX_MONEY_IN_TYPES.has(trnType) &&
+            !/payment thank you|paiement merci/i.test(description) &&
+            trnAmtRaw !== 0
+          : ofxSign.sign === "positive-out"
+            ? trnAmtRaw > 0
+            : trnAmtRaw < 0;
+      const says = ofxRowSays(types[idx], texts[idx]);
       const normalizedAmount = isCharge ? Math.abs(trnAmtRaw) : -Math.abs(trnAmtRaw);
 
       const cat = categorize(
@@ -1691,6 +1716,9 @@ function parseStatement(
           currencyCode,
         ),
         matchedExpenseSourceId: dupMatch?.expId ?? null,
+        ...(says && trnAmtRaw !== 0 && says !== (isCharge ? "out" : "in")
+          ? { signDisagrees: true }
+          : {}),
       });
     }
 
@@ -1702,6 +1730,8 @@ function parseStatement(
       accountId,
       bankId,
       ledgerBalance,
+      amountSign: ofxSign.sign,
+      ofxSign,
       transactions,
     };
   }
@@ -2033,16 +2063,29 @@ export function parseAndImportBankStatement(
   }
 
   if (conn) {
+    const raw = isRecord(conn.rawJson) ? conn.rawJson : {};
+    // The way this import read a signed OFX file, chosen or seen in its rows, is the account's
+    // from now on: a later file with one payment in it is read the same way (#1514).
+    const sign = parsed.ofxSign;
+    const remember =
+      sign && (sign.from === "chosen" || sign.from === "file") && sign.sign !== "unsigned"
+        ? sign.sign
+        : null;
+    const rawJson = {
+      ...raw,
+      ...(parsed.ledgerBalance !== null
+        ? // The one the account was added with is out of date (see bankConnectionRow).
+          { balance: undefined }
+        : {}),
+      ...(remember ? { ofxAmountSign: remember } : {}),
+    };
     db.update(bankConnections)
       .set({
         lastSyncedAt: nowIso,
         ...(parsed.ledgerBalance !== null
-          ? {
-              balance: storedMoney(parsed.ledgerBalance, parsed.currencyCode),
-              // The one the account was added with is out of date (see bankConnectionRow).
-              rawJson: { ...(isRecord(conn.rawJson) ? conn.rawJson : {}), balance: undefined },
-            }
+          ? { balance: storedMoney(parsed.ledgerBalance, parsed.currencyCode) }
           : {}),
+        ...(parsed.ledgerBalance !== null || remember ? { rawJson } : {}),
       })
       .where(eq(bankConnections.sourceId, connectionSourceId))
       .run();
@@ -2074,6 +2117,14 @@ export function parseAndImportBankStatement(
     ...(warnings.length > 0 ? { warning: warnings.join(" ") } : {}),
     transactions: importedRows,
   };
+}
+
+/** How earlier OFX imports into the account read a positive amount (#1514), if any did. */
+export function ofxSignOf(
+  conn: Pick<typeof bankConnections.$inferSelect, "rawJson"> | null | undefined,
+): "positive-in" | "positive-out" | null {
+  const sign = isRecord(conn?.rawJson) ? conn.rawJson.ofxAmountSign : null;
+  return sign === "positive-in" || sign === "positive-out" ? sign : null;
 }
 
 /** A bank account's "start importing from" date (#286), or null to import everything. */
