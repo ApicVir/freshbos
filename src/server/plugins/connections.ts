@@ -279,11 +279,6 @@ export function syncConnection(services: AppServices, user: string, plugin: Plug
   return oneAtATime(services.db, `plugin:${user}:${id}`, async () => {
     const row = load(sqlite, user, id);
     if (!row) return;
-    // Earlier previews saved connections without a list of imported IDs.
-    if (!Object.hasOwn(row, "brought_json")) {
-      sqlite.exec("ALTER TABLE plugin_connections ADD COLUMN brought_json TEXT");
-      row.brought_json = null;
-    }
     const ctx = contextOf(services, user, name);
     // They left the team: their key goes with them.
     if (!ctx) return removeConnection(sqlite, user, id);
