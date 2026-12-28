@@ -2826,30 +2826,14 @@ export function ClientDetailPage() {
 
       {/* Tab 5: Credits */}
       {shownSubTab === "credits" && (
-        <section className="ui-table-section">
-          <div className="ui-table-titlebar">
-            <div className="ui-table-title-left">
-              <h2>Credits for {name}</h2>
-              <button
-                type="button"
-                className="ui-quick-add-btn"
-                title="New Credit"
-                onClick={() => setNewCreditOpen(true)}
-              >
-                <Plus />
-              </button>
-            </div>
-          </div>
-
-          <ClientCreditsPanel
-            clientName={name}
-            clientSourceId={effectiveClientId}
-            defaultCurrency={defaultCur}
-            credits={allCredits}
-            invoices={invoicesQuery.data ?? []}
-            onNewCredit={() => setNewCreditOpen(true)}
-          />
-        </section>
+        <ClientCreditsPanel
+          clientName={name}
+          clientSourceId={effectiveClientId}
+          defaultCurrency={defaultCur}
+          credits={allCredits}
+          invoices={invoicesQuery.data ?? []}
+          onNewCredit={() => setNewCreditOpen(true)}
+        />
       )}
 
       {/* Tab 6: Checkout Links */}
