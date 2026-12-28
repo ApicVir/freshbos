@@ -1403,7 +1403,11 @@ async function closeBeforeMove(ctx: OpContext, sourceId: string, clientSourceId:
   });
 }
 
-async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResourceInput>) {
+export async function updateResource(
+  ctx: OpContext,
+  input: z.infer<typeof UpdateResourceInput>,
+  saveRelated?: () => void,
+) {
   const { db } = ctx;
   const resource = writableResource(ctx, "PUT", input);
   const { sourceId } = input;
@@ -1426,7 +1430,7 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
   const projectServiceList = resource === "projects" ? takeProjectServiceIds(ctx, body) : null;
   if (setsDeleted(body)) {
     requirePermission(ctx, "DELETE", `/api/resources/${resource}/${encodeURIComponent(sourceId)}`);
-    await removeResource(ctx, resource, sourceId, exactLookup);
+    await removeResource(ctx, resource, sourceId, exactLookup, saveRelated);
     return { ok: true as const, data: getResource(db, resource, sourceId, exactLookup) };
   }
   const existingRecord = existing as Record<string, unknown>;
@@ -1695,6 +1699,7 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
         assertTransactionUnlocked(db, resource, sourceId);
         rotateShareLinkOnNewClient(ctx, resource, sourceId, existingRecord, row);
         newItems = addedItems(db, resource, sourceId, body);
+        saveRelated?.();
         if (projectServiceList) {
           setProjectServices(ctx, sourceId, projectServiceList);
           return getResource(db, resource, sourceId);
@@ -1847,6 +1852,7 @@ async function removeResource(
   resource: ReturnType<typeof writableResource>,
   sourceId: string,
   lookup?: ResourceLookupOptions,
+  saveRelated?: () => void,
 ) {
   {
     const { db } = ctx;
@@ -1874,7 +1880,10 @@ async function removeResource(
     } else if (isTypedResource(resource)) {
       assertTransactionUnlocked(db, resource, sourceId);
       // Repository errors keep their own status (e.g. 409 for an invoice that has payments).
-      deleteTypedResource(db, resource, sourceId, exactLookup);
+      inTransaction(db, () => {
+        deleteTypedResource(db, resource, sourceId, exactLookup);
+        saveRelated?.();
+      });
     } else {
       db.update(businessResources)
         .set({ status: "deleted", visibilityState: 1, updatedAt: new Date().toISOString() })
