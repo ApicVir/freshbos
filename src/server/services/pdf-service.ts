@@ -26,6 +26,7 @@ import type { DocumentFont, DocumentTemplate } from "../../shared/document-style
 import { uniqueTaxesByName } from "../repositories/account-mapping";
 import { taxLabel, taxRegistrationNumbers } from "../../shared/document-style";
 import { rawLineMoney, storedDocumentTotals } from "../../shared/stored-totals";
+import type { StoredLine } from "../../shared/stored-totals";
 import { getBusinessProfile, readSettings } from "../settings-store";
 import type { PdfImage } from "./pdf-image";
 import { richTextBlocks, sanitizeRichText } from "../../shared/rich-text";
@@ -895,7 +896,8 @@ function creditPaperParts(db: DatabaseClient, sourceId: string): PaperParts | nu
     .orderBy(asc(creditNoteLines.id))
     .all()
     .map((l) => {
-      const raw = (l.rawJson ?? {}) as Record<string, unknown>;
+      // A credit's line rows keep the taxes, and the raw line their percents.
+      const { rate1, rate2 } = rawLineMoney((l.rawJson ?? {}) as Record<string, unknown>, currency);
       return {
         name: l.name || "",
         description: l.description || "",
@@ -903,20 +905,18 @@ function creditPaperParts(db: DatabaseClient, sourceId: string): PaperParts | nu
         unitCost: num(l.unitCostAmount),
         amount: num(l.amount),
         taxName1: l.taxName1,
-        taxRate1: rawLineTaxPercent(raw, 1),
+        taxRate1: rate1,
         taxAmount1: num(l.taxAmount1),
         taxName2: l.taxName2,
-        taxRate2: rawLineTaxPercent(raw, 2),
+        taxRate2: rate2,
         taxAmount2: num(l.taxAmount2),
       };
     });
-  const storedTotal = sumMoneyRows(
-    stored.flatMap((l) => [l.amount, l.taxAmount1, l.taxAmount2]),
-    currency,
-  );
+  const totalsOf = (rows: StoredLine[]) =>
+    storedDocumentTotals(rows, { currencyCode: currency }, sender.taxNumbers, R.t("tax"));
   // Lines that don't add up to the credit (an overpayment, some imports): one line for the whole.
   const lines =
-    stored.length > 0 && fmtMoney(storedTotal, currency) === fmtMoney(total, currency)
+    stored.length > 0 && fmtMoney(totalsOf(stored).total, currency) === fmtMoney(total, currency)
       ? stored
       : [
           {
@@ -933,11 +933,11 @@ function creditPaperParts(db: DatabaseClient, sourceId: string): PaperParts | nu
             taxAmount2: 0,
           },
         ];
-  const subtotal = sumMoneyRows(
-    lines.map((l) => l.amount),
-    currency,
-  );
-  const taxed = lines.some((l) => l.taxAmount1 !== 0 || l.taxAmount2 !== 0);
+  const { subtotal, taxes } = totalsOf(lines);
+  const taxRows = taxes.map((t) => ({
+    label: taxLabel(t.name, t.percent, t.registrationNumber),
+    amount: t.amount,
+  }));
 
   const clientPerson = [client?.firstName, client?.lastName].filter(Boolean).join(" ");
   const clientTaxId = clientTaxIdLine({}, client);
@@ -1010,7 +1010,7 @@ function creditPaperParts(db: DatabaseClient, sourceId: string): PaperParts | nu
           <td class="label">${esc(R.t("subtotal"))}</td>
           <td class="val">${esc(fmtMoney(subtotal, currency))}</td>
         </tr>
-        ${taxed ? taxRowsHtml(lines, currency, sender.taxNumbers) : ""}
+        ${taxRowsHtml(taxRows, currency)}
         <tr class="total-row">
           <td class="label">${esc(R.t("total"))}</td>
           <td class="val">${esc(fmtMoney(total, currency))}</td>
