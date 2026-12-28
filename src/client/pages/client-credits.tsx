@@ -8,13 +8,13 @@ import { Link } from "@tanstack/react-router";
 import { apiSend, invalidateFinancialViews, newRequestId } from "../lib/api";
 import type { GenericRow, InvoiceRow } from "../lib/api";
 import {
+  creditFigures,
   creditLabel,
   creditSentStatus,
   creditTypeLabel,
   overpaymentInvoiceSourceId,
   refundCredit,
 } from "../lib/credits";
-import { creditRefunds } from "../../shared/credits";
 import {
   fromThousandths,
   applyCreditAmountProblem,
@@ -48,21 +48,9 @@ const typeOf = (c: GenericRow) =>
   (c as unknown as { creditType?: string | null }).creditType ??
   (c.rawJson?.credit_type as string | undefined);
 
-/** Applied to invoices / refunded / left, in thousandths. */
-function creditFigures(c: GenericRow) {
-  const total = toThousandths(c.amount);
-  const refunded = creditRefunds(c.rawJson).reduce((acc, r) => acc + toThousandths(r.amount), 0);
-  const remaining = creditRemainingThousandths(c);
-  const applied = Math.max(0, total - remaining - refunded);
-  return { total, applied, refunded, remaining };
-}
-
-/** What is left of a credit, in a word. */
-function balanceLabel(c: GenericRow): string {
-  const { total, applied, refunded, remaining } = creditFigures(c);
-  if (remaining <= 0) return refunded > 0 && applied === 0 ? "Refunded" : "Applied";
-  return remaining < total ? "Partial" : "Available";
-}
+/** Applied to invoices, refunded and left, in thousandths, with a word for what is left. */
+const figuresOf = (c: GenericRow) =>
+  creditFigures(toThousandths(c.amount), creditRemainingThousandths(c), c.rawJson);
 
 export function useInvalidateCredits() {
   const qc = useQueryClient();
@@ -210,7 +198,7 @@ export function ClientCreditsPanel({
             ) : (
               (c.rawJson?.description as string) || c.title || "Credit"
             )}
-            {creditRefunds(c.rawJson).map((r) => (
+            {figuresOf(c).refunds.map((r) => (
               <div key={r.id} className="cell-sub">
                 Refunded {money(r.amount, curOf(c))} on {formatDate(r.date)}
                 {r.method ? ` (${r.method})` : ""}{" "}
@@ -227,26 +215,26 @@ export function ClientCreditsPanel({
       key: "amount",
       header: "Amount",
       num: true,
-      render: (c) => `${money(thousandthsToAmount(creditFigures(c).total), curOf(c))} ${curOf(c)}`,
+      render: (c) => `${money(thousandthsToAmount(figuresOf(c).total), curOf(c))} ${curOf(c)}`,
     },
     {
       key: "applied",
       header: "Applied",
       num: true,
-      render: (c) => money(thousandthsToAmount(creditFigures(c).applied), curOf(c)),
+      render: (c) => money(thousandthsToAmount(figuresOf(c).applied), curOf(c)),
     },
     {
       key: "refunded",
       header: "Refunded",
       num: true,
-      render: (c) => money(thousandthsToAmount(creditFigures(c).refunded), curOf(c)),
+      render: (c) => money(thousandthsToAmount(figuresOf(c).refunded), curOf(c)),
     },
     {
       key: "available",
       header: "Available",
       num: true,
       render: (c) => (
-        <strong>{money(thousandthsToAmount(creditFigures(c).remaining), curOf(c))}</strong>
+        <strong>{money(thousandthsToAmount(figuresOf(c).remaining), curOf(c))}</strong>
       ),
     },
     {
@@ -256,7 +244,7 @@ export function ClientCreditsPanel({
         const sent = creditSentStatus(c);
         return (
           <span style={{ display: "inline-flex", gap: 4 }}>
-            <StatusBadge status={balanceLabel(c)} />
+            <StatusBadge status={figuresOf(c).label} />
             {sent ? <StatusBadge status={sent} /> : null}
           </span>
         );
@@ -266,7 +254,7 @@ export function ClientCreditsPanel({
       key: "actions",
       header: "",
       render: (c) =>
-        creditFigures(c).remaining > 0 ? (
+        figuresOf(c).remaining > 0 ? (
           <span style={{ whiteSpace: "nowrap" }}>
             <button type="button" className="btn sm" onClick={() => setApplying(c)}>
               Apply
