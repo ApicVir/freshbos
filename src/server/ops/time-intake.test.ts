@@ -190,20 +190,6 @@ describe("PUT /api/time-intake/:source/:day", () => {
     expect(statuses(await send([draft()]))).toEqual({ a1: "added" });
   });
 
-  it.each(["update", "delete"])("rolls back the %s when the link write fails", async (action) => {
-    await send([draft()]);
-    const write = action === "update" ? "INSERT" : "DELETE";
-    t.sqlite
-      .prepare(
-        `CREATE TRIGGER no_link BEFORE ${write} ON time_intake_links BEGIN SELECT RAISE(ABORT, 'x'); END`,
-      )
-      .run();
-    await send(action === "update" ? [{ ...draft(), duration: 7200 }] : []);
-    expect(await time()).toMatchObject([{ duration: draft().duration }]);
-    t.sqlite.exec("DROP TRIGGER no_link");
-    expect(statuses(await send([draft()]))).toEqual({ a1: "unchanged" });
-  });
-
   it("refuses a day it can't read, and changes nothing", async () => {
     await send([draft()]);
     for (const [entries, day, source] of [

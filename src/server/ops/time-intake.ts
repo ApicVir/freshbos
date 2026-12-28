@@ -12,7 +12,7 @@ import { timeEntries } from "../../db/schema";
 import { isRealIsoDay } from "../../shared/iso-date";
 import { oneAtATime } from "../payments/charge-lock";
 import { isOwnTimeEntry } from "../services/record-scope";
-import { createResource, updateResource } from "./domain-resources";
+import { createResource, remove, update } from "./domain-resources";
 import { assertVisible, scopeOf } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
@@ -125,23 +125,15 @@ export const putDay = defineOp({
       const changed = link.sent_json !== sent;
       // Deleted in BosBooks by someone: the app doesn't bring it back.
       if (!entryExists(sourceId, changed || link.day !== day)) return { status: "deleted_here" };
-      const save = () => saveLink.run(user, source, externalId, day, sourceId, sent);
-      if (changed) await updateResource(ctx, { resource: "timeEntries", sourceId, body }, save);
-      else if (link.day !== day) save();
+      if (changed) await update.run(ctx, { resource: "timeEntries", sourceId, body });
+      if (changed || link.day !== day) saveLink.run(user, source, externalId, day, sourceId, sent);
       return { status: changed ? "changed" : "unchanged", timeEntrySourceId: sourceId };
     };
 
     const takeOut = async (link: Link): Promise<Outcome> => {
       const sourceId = link.time_entry_source_id;
-      const unlink = () => forget.run(user, source, link.external_id);
-      if (entryExists(sourceId, true)) {
-        // Setting deleted runs the normal delete checks and removes the link in that transaction.
-        await updateResource(
-          ctx,
-          { resource: "timeEntries", sourceId, body: { visibilityState: 1 } },
-          unlink,
-        );
-      } else unlink();
+      if (entryExists(sourceId, true)) await remove.run(ctx, { resource: "timeEntries", sourceId });
+      forget.run(user, source, link.external_id);
       return { status: "removed", timeEntrySourceId: sourceId };
     };
 
