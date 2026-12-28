@@ -62,6 +62,6 @@ On an entry that's already in BosBooks, a field you leave out stays as it is. Se
 | `deleted_here` | Someone deleted the time entry in BosBooks. It isn't brought back                                              |
 | `refused`      | Not saved, and `error` says why. The rest of the day still is. It's tried again the next time you send the day |
 
-Billed time is never changed or removed: it's `refused` until it's taken off its invoice. Time logged by hand, by someone else or by another `source` is never touched.
+BosBooks refuses changes and removals while an entry is billed, including time marked billed by hand or applied to a retainer. An identical entry still returns `unchanged`. Time logged by hand, by someone else or by another `source` is never touched.
 
 An entry that moves to another day keeps its time entry, as long as its `externalId` stays the same and its new day is sent before its old one.

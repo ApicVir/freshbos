@@ -117,6 +117,11 @@ describe("PUT /api/time-intake/:source/:day", () => {
     // The same day again is no news.
     expect(statuses(await send([draft()]))).toEqual({ a1: "unchanged" });
 
+    expect(statuses(await send([{ ...draft(), note: "New description" }]))).toEqual({
+      a1: "refused",
+    });
+    expect(await time()).toMatchObject([{ note: draft().note }]);
+
     const changed = await send([{ ...draft(), duration: 9000 }, call()]);
     expect(changed.status).toBe(200);
     expect(changed.json.data[0]).toMatchObject({
@@ -131,6 +136,17 @@ describe("PUT /api/time-intake/:source/:day", () => {
       duration: 5400,
       billed: true,
     });
+  });
+
+  it("keeps time billed to a retainer even when the sender clears the day", async () => {
+    const clientSourceId = await add("clients", { organization: "Paper Mill" });
+    await add("retainers", { clientSourceId, amount: "100.00", startDate: "2099-01-01" });
+    const day = "2099-01-02";
+    const entry = { externalId: "a1", clientSourceId, startedAt: day, duration: 600 };
+    await send([entry], day);
+    expect(await time()).toMatchObject([{ billed: true }]);
+    expect(statuses(await send([], day))).toEqual({ a1: "refused" });
+    expect(await time()).toHaveLength(1);
   });
 
   it("reports an entry it can't take, and takes it once that is fixed", async () => {

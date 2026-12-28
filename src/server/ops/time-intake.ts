@@ -6,11 +6,14 @@
  * through the same create, update and delete as everyone's, so permissions, billed time, history
  * and webhooks work as they do for time logged by hand. See docs/time-intake.md.
  */
+import { eq } from "drizzle-orm";
 import { z } from "zod";
+import { timeEntries } from "../../db/schema";
 import { isRealIsoDay } from "../../shared/iso-date";
 import { oneAtATime } from "../payments/charge-lock";
 import { createResource, remove, update } from "./domain-resources";
-import { defineOp } from "./types";
+import { assertVisible } from "./record-scope";
+import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
 const Id = z.string().trim().min(1).max(200);
@@ -79,7 +82,26 @@ export const putDay = defineOp({
     const forget = sqlite.prepare(
       "DELETE FROM time_intake_links WHERE user_source_id = ? AND source = ? AND external_id = ?",
     );
-    const entryExists = sqlite.prepare("SELECT 1 FROM time_entries WHERE source_id = ?");
+    const entryExists = (sourceId: string, writing: boolean) => {
+      const entry = ctx.db
+        .select()
+        .from(timeEntries)
+        .where(eq(timeEntries.sourceId, sourceId))
+        .get();
+      if (!entry) return false;
+      if (writing) {
+        assertVisible(ctx, "timeEntries", entry);
+        // Manual edits allow notes on invoices and changes to retainer time. Sync leaves both alone.
+        if (entry.billed)
+          throw new OpError(
+            409,
+            entry.invoiceSourceId
+              ? "Time billed on invoices can't be changed or removed. Remove it from the invoice first."
+              : "This time is billed. Mark it unbilled first.",
+          );
+      }
+      return true;
+    };
 
     const put = async (
       externalId: string,
@@ -97,9 +119,9 @@ export const putDay = defineOp({
         return { status: "added", timeEntrySourceId: sourceId };
       }
       const sourceId = link.time_entry_source_id;
-      // Deleted in BosBooks by someone: the app doesn't bring it back.
-      if (!entryExists.get(sourceId)) return { status: "deleted_here" };
       const changed = link.sent_json !== sent;
+      // Deleted in BosBooks by someone: the app doesn't bring it back.
+      if (!entryExists(sourceId, changed || link.day !== day)) return { status: "deleted_here" };
       if (changed) await update.run(ctx, { resource: "timeEntries", sourceId, body });
       if (changed || link.day !== day) saveLink.run(user, source, externalId, day, sourceId, sent);
       return { status: changed ? "changed" : "unchanged", timeEntrySourceId: sourceId };
@@ -107,7 +129,7 @@ export const putDay = defineOp({
 
     const takeOut = async (link: Link): Promise<Outcome> => {
       const sourceId = link.time_entry_source_id;
-      if (entryExists.get(sourceId)) await remove.run(ctx, { resource: "timeEntries", sourceId });
+      if (entryExists(sourceId, true)) await remove.run(ctx, { resource: "timeEntries", sourceId });
       forget.run(user, source, link.external_id);
       return { status: "removed", timeEntrySourceId: sourceId };
     };
