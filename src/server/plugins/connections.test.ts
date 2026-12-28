@@ -114,6 +114,28 @@ describe("a connected plugin", () => {
     expect(await time()).toMatchObject([{ note: "By hand" }]);
   });
 
+  it("keeps the original when a move to another day is refused", async () => {
+    await connect();
+    await sync();
+    const original = await time();
+    answer = () => ({
+      entries: [entry({ startedAt: "2026-11-05T14:00:00Z", projectSourceId: "999" })],
+    });
+    expect((await sync()).lastReport).toMatchObject({ refused: 1, removed: 0 });
+    expect(await time()).toEqual(original);
+  });
+
+  it("keeps both time entries when they swap days", async () => {
+    await connect();
+    const other = entry({ externalId: "a2", startedAt: "2026-11-05T14:00:00Z" });
+    answer = () => ({ entries: [entry(), other] });
+    await sync();
+    answer = () => ({
+      entries: [entry({ startedAt: other.startedAt }), { ...other, startedAt: entry().startedAt }],
+    });
+    expect((await sync()).lastReport).toMatchObject({ changed: 2, added: 0, removed: 0 });
+  });
+
   it("only looks at the last 30 days, and takes an entry sent twice once", async () => {
     await connect();
     answer = () => ({

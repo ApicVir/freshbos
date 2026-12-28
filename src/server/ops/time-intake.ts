@@ -55,20 +55,20 @@ type Outcome = {
 };
 type Link = { external_id: string; day: string; time_entry_source_id: string; sent_json: string };
 
-/** What one person has from `source` between two days, both included: each entry and its day. */
+/** Days with links for one person and source, both bounds included. */
 export function linkedDays(
   sqlite: SqliteDatabase,
   user: string,
   source: string,
   first: string,
   last: string,
-): Array<{ externalId: string; day: string }> {
+): Array<{ day: string }> {
   return sqlite
     .prepare(
-      `SELECT external_id AS externalId, day FROM time_intake_links
+      `SELECT DISTINCT day FROM time_intake_links
        WHERE user_source_id = ? AND source = ? AND day BETWEEN ? AND ?`,
     )
-    .all(user, source, first, last) as Array<{ externalId: string; day: string }>;
+    .all(user, source, first, last) as Array<{ day: string }>;
 }
 
 /** One entry BosBooks won't take (billed, archived project, ...) doesn't stop the rest of the day. */
@@ -83,11 +83,12 @@ async function orRefused(link: Link | undefined, fn: () => Promise<Outcome>): Pr
   }
 }
 
-/** PUT /api/time-intake/:source/:day: `{ entries: [{ externalId, startedAt, duration, ... }] }`. */
-export const putDay = defineOp({
-  access: "session",
-  input: TimeIntakeInput,
-  run: (ctx: OpContext, { source, day, entries }) => {
+export const timeIntake = {
+  run: (
+    ctx: OpContext,
+    { source, day, entries }: z.infer<typeof TimeIntakeInput>,
+    syncIds?: ReadonlySet<string>,
+  ) => {
     const user = ctx.session!.userSourceId;
     const { sqlite } = ctx;
     const linkOf = sqlite.prepare(
@@ -175,7 +176,8 @@ export const putDay = defineOp({
         const link = linkOf.get(user, source, externalId) as Link | undefined;
         data.push({ externalId, ...(await orRefused(link, () => put(externalId, body, link))) });
       }
-      const sent = new Set(entries.map((e) => e.externalId));
+      // In a multi-day sync a move, even a refused one, isn't a deletion on the old day.
+      const sent = syncIds ?? new Set(entries.map((e) => e.externalId));
       const before = sqlite
         .prepare(
           "SELECT * FROM time_intake_links WHERE user_source_id = ? AND source = ? AND day = ?",
@@ -190,4 +192,11 @@ export const putDay = defineOp({
       return { ok: true as const, data };
     });
   },
+};
+
+/** PUT /api/time-intake/:source/:day: `{ entries: [{ externalId, startedAt, duration, ... }] }`. */
+export const putDay = defineOp({
+  access: "session",
+  input: TimeIntakeInput,
+  run: timeIntake.run,
 });

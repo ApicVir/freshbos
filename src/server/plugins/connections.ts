@@ -17,7 +17,7 @@ import { addDays } from "../../shared/report-presets";
 import type { AppServices } from "../app-context";
 import { list } from "../ops/domain-resources";
 import { INACTIVE_STATUSES } from "../ops/session";
-import { linkedDays, putDay, TimeIntakeInput } from "../ops/time-intake";
+import { linkedDays, timeIntake, TimeIntakeInput } from "../ops/time-intake";
 import type { OpContext } from "../ops/types";
 import { OpError } from "../ops/types";
 import { oneAtATime } from "../payments/charge-lock";
@@ -231,20 +231,15 @@ async function run(
     const before = linkedDays(sqlite, user, manifest.id, first, today);
     const days = new Map<string, typeof entries>(before.map(({ day }) => [day, []]));
     // Once each: paging through a list that is still changing can bring the same entry twice.
-    for (const entry of new Map(entries.map((e) => [e.externalId, e])).values()) {
+    const unique = new Map(entries.map((e) => [e.externalId, e]));
+    for (const entry of unique.values()) {
       const day = entryLocalStart(entry.startedAt, timezone)!.slice(0, 10);
       if (day >= first && day <= today) days.set(day, [...(days.get(day) ?? []), entry]);
     }
-    // An entry that moved keeps its place in the books when its new day is sent before its old one.
-    const dayOf = new Map(before.map((l) => [l.externalId, l.day]));
-    const gains = (day: string) =>
-      days.get(day)!.some((e) => dayOf.has(e.externalId) && dayOf.get(e.externalId) !== day);
-    const inOrder = [...days.keys()].sort((a, b) => Number(gains(b)) - Number(gains(a)));
-    for (const day of inOrder) {
-      const { data } = await putDay.run(
-        ctx,
-        TimeIntakeInput.parse({ source: manifest.id, day, entries: days.get(day) }),
-      );
+    const syncIds = new Set(unique.keys());
+    for (const [day, dayEntries] of days) {
+      const input = TimeIntakeInput.parse({ source: manifest.id, day, entries: dayEntries });
+      const { data } = await timeIntake.run(ctx, input, syncIds);
       for (const { status, error } of data) {
         if (status === "unchanged" || status === "deleted_here") continue;
         report[status]++;
