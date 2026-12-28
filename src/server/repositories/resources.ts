@@ -27,10 +27,12 @@ import { onlineIncome } from "../payments/charge-income";
 import { and, asc, desc, eq, getTableName, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { SQL, SQLWrapper } from "drizzle-orm";
 import { transactionsMatchedTo, unmatchFromOthers } from "./bank-match-records";
+import type { DeletedGroup } from "./bank-match-records";
 import {
   assertRecordDeletable,
   assertRecordUpdatable,
   dropOneWayTransfer,
+  MATCH_TYPE_BY_RESOURCE,
   unmatchEditedRecord,
   isRecordReconciled,
   PAYMENT_RECONCILED_MESSAGE,
@@ -261,7 +263,12 @@ import {
   loadImportedPaymentIds,
   loadRecoverableExpenseTaxMinor,
 } from "./income";
-import { bankTransactionListRow } from "../services/reconciliation-service";
+import {
+  bankTransactionListRow,
+  matchBankTransaction,
+  matchBankTransactionToSeveral,
+  transactionMatch,
+} from "../services/reconciliation-service";
 import type { TransactionMatch } from "../services/reconciliation-service";
 import {
   canonicalUncategorized,
@@ -11782,18 +11789,21 @@ export function updateTypedResource(
     assertSavedClientExists(db, resource, updated, prev?.clientSourceId);
     if (resource === "retainers" && prev && isRecord(updated))
       assertRetainerInvoices(db, sourceId, prev, updated);
-    // A deleted record holds no match: one it has now was made by this edit, for its new amount.
-    if (prevMatched && Number(prevMatched.visibilityState ?? 0) !== 1 && isRecord(updated)) {
+    if (prevMatched && isRecord(updated)) {
       const next = updated as Record<string, unknown>;
+      const wasDeleted = Number(prevMatched.visibilityState ?? 0) === 1;
       // Imported records can lack a currency code: they are in the business's currency.
       const currencyOf = (r: Record<string, unknown>) =>
         (str(r.currencyCode) || getBusinessProfile(db).currency).toUpperCase();
-      if (
+      const changed =
         parseMinor(prevMatched.amount as string, 3) !== parseMinor(next.amount as string, 3) ||
-        currencyOf(prevMatched) !== currencyOf(next)
-      ) {
-        unmatchEditedRecord(db, resource, sourceId);
-      }
+        currencyOf(prevMatched) !== currencyOf(next);
+      // Every way of restoring a record comes through here. An expense has matched itself back.
+      const type = MATCH_TYPE_BY_RESOURCE[resource];
+      if (wasDeleted && type && Number(next.visibilityState ?? 0) !== 1)
+        rematchRestoredRecord(db, type, sourceId);
+      // A deleted record holds no match: one it has now was made by this edit, for its new amount.
+      if (!wasDeleted && changed) unmatchEditedRecord(db, resource, sourceId);
     }
     afterInventoryWrite(
       db,
@@ -14822,7 +14832,9 @@ function updateTypedResourceImpl(
                 baseCurrency,
             )
           : (existing.amount as string | null);
-      const active = body.active !== undefined ? Boolean(body.active) : Boolean(existing.active);
+      // Deleting a link used to switch it off too: restored, it is as its last save left it.
+      const wasActive = existing.visibilityState === 1 ? prevRaw.active : undefined;
+      const active = Boolean(body.active ?? wasActive ?? existing.active);
       const visibilityState =
         requestedVis !== undefined ? requestedVis : (existing.visibilityState as number | null);
       const nextRaw = { ...prevRaw, name, description, active, vis_state: visibilityState ?? 0 };
@@ -15350,10 +15362,7 @@ function unmatchDeletedRecord(db: DatabaseClient, matchType: string, sourceId: s
     db.update(bankTransactions)
       .set({
         status: "unmatched",
-        rawJson: {
-          ...raw,
-          deletedMatch: { matchType, matchSourceId: sourceId, amount: tx?.amount },
-        },
+        rawJson: { ...raw, deletedMatch: { matchType, matchSourceId: sourceId } },
       })
       .where(eq(bankTransactions.sourceId, m.id))
       .run();
@@ -15361,55 +15370,67 @@ function unmatchDeletedRecord(db: DatabaseClient, matchType: string, sourceId: s
 }
 
 /**
- * Restoring a deleted payment, other income or bill payment matches it back to the bank line it was matched to
- * when it was deleted, as restoring an expense does, if that line is still unmatched (#437).
+ * Restoring a deleted record matches it back to the bank lines it was matched to when it was deleted
+ * (#437), alone or together with others, by the rules of a match made by hand: lines that are matched
+ * to something else by now, or no longer add up, are left alone.
  */
 function rematchRestoredRecord(db: DatabaseClient, matchType: string, sourceId: string) {
-  const txs = db
+  const remembered = db
     .select()
     .from(bankTransactions)
     .where(
-      and(
-        isNull(bankTransactions.matchedExpenseSourceId),
-        sql`json_extract(${bankTransactions.rawJson}, '$.deletedMatch.matchType') = ${matchType}`,
-        sql`json_extract(${bankTransactions.rawJson}, '$.deletedMatch.matchSourceId') = ${sourceId}`,
+      or(
+        and(
+          sql`json_extract(${bankTransactions.rawJson}, '$.deletedMatch.matchType') = ${matchType}`,
+          sql`json_extract(${bankTransactions.rawJson}, '$.deletedMatch.matchSourceId') = ${sourceId}`,
+        ),
+        sql`exists (select 1 from json_each(${bankTransactions.rawJson}, '$.deletedMatch.records')
+          where json_extract(value, '$.type') = ${matchType}
+            and json_extract(value, '$.sourceId') = ${sourceId})`,
       ),
     )
     .all();
-  for (const tx of txs) {
-    const raw = isRecord(tx.rawJson) ? { ...tx.rawJson } : {};
-    const was = isRecord(raw.deletedMatch) ? raw.deletedMatch.amount : undefined;
-    delete raw.deletedMatch;
-    // A dead one-way transfer link isn't a match to leave alone.
-    dropOneWayTransfer(db, tx.sourceId);
-    const other = db
-      .select({ id: bankTransactionMatches.bankTransactionSourceId })
-      .from(bankTransactionMatches)
-      .where(eq(bankTransactionMatches.bankTransactionSourceId, tx.sourceId))
-      .get();
-    // Matched to something else since: leave it alone.
-    if (other) continue;
-    assertBankMatchUnlocked(db, tx);
-    // The line's amount was corrected since: leave it for review, as a restored expense does.
-    if (was !== undefined && was !== null && num(was) !== num(tx.amount)) {
-      db.update(bankTransactions)
-        .set({ rawJson: { ...raw, reviewReason: "changed match" } })
-        .where(eq(bankTransactions.sourceId, tx.sourceId))
-        .run();
-      continue;
+  const done = new Set<string>();
+  for (const { sourceId: first, rawJson } of remembered) {
+    if (done.has(first)) continue;
+    const was = (rawJson as { deletedMatch: Partial<DeletedGroup> }).deletedMatch;
+    const records = (was.records ?? [{ type: matchType, sourceId }]) as Parameters<
+      typeof matchBankTransactionToSeveral
+    >[2];
+    const ids = was.lines ?? [first];
+    const lines = db
+      .select()
+      .from(bankTransactions)
+      .where(inArray(bankTransactions.sourceId, ids))
+      .all();
+    for (const { sourceId: id } of lines) {
+      done.add(id);
+      // A dead one-way transfer link isn't a match to leave alone.
+      dropOneWayTransfer(db, id);
     }
-    db.insert(bankTransactionMatches)
-      .values({
-        bankTransactionSourceId: tx.sourceId,
-        matchType,
-        matchSourceId: sourceId,
-        createdAt: new Date().toISOString(),
-      })
-      .run();
-    db.update(bankTransactions)
-      .set({ status: "matched", rawJson: raw })
-      .where(eq(bankTransactions.sourceId, tx.sourceId))
-      .run();
+    if (lines.length < ids.length || lines.some((line) => transactionMatch(db, line))) continue;
+    for (const line of lines) assertBankMatchUnlocked(db, line);
+    let changed = false;
+    try {
+      const others = ids.filter((id) => id !== first);
+      if (records.length > 1 || others.length)
+        matchBankTransactionToSeveral(db, first, records, others);
+      else matchBankTransaction(db, first, records[0]!);
+    } catch (error) {
+      const { status } = error as { status?: number };
+      if (!status) throw error;
+      // Another of its records is still deleted. Restoring that one matches them.
+      if (status === 404) continue;
+      changed = true;
+    }
+    for (const line of lines) {
+      const { deletedMatch: _, ...raw } = line.rawJson as Record<string, unknown>;
+      db.update(bankTransactions)
+        // Leave a changed line, or one of a changed record, for review, as a restored expense does.
+        .set({ rawJson: changed ? { ...raw, reviewReason: "changed match" } : raw })
+        .where(eq(bankTransactions.sourceId, line.sourceId))
+        .run();
+    }
   }
 }
 
@@ -15463,6 +15484,8 @@ function expenseReplacedByBankMatchProblem(
 
 /** Restoring a deleted expense matches it back to the bank transaction it came from, if still free. */
 function rematchRestoredExpense(db: DatabaseClient, expenseSourceId: string) {
+  // One that was matched together with others.
+  rematchRestoredRecord(db, "expense", expenseSourceId);
   const expense = db
     .select({
       txId: expenses.transactionSourceId,
@@ -15825,7 +15848,7 @@ function deleteTypedResourceImpl(
     case "checkoutLinks":
       return db
         .update(checkoutLinks)
-        .set({ visibilityState: 1, active: false })
+        .set({ visibilityState: 1 })
         .where(eq(checkoutLinks.sourceId, sourceId))
         .run();
     case "invoiceProfiles":
@@ -17858,12 +17881,6 @@ function executeSyncResourceAction(
           const stored = getResource(db, resource, sourceId) as Record<string, unknown> | undefined;
           if (action === "archive" && Number(stored?.visibilityState ?? 0) !== 2)
             throw httpError(400, `The archive action isn't available for ${resource}`);
-          if (targetVis === 0 && Number(existing.visibilityState ?? 0) === 1) {
-            if (resource === "payments") rematchRestoredRecord(db, "payment", sourceId);
-            if (resource === "billPayments") rematchRestoredRecord(db, "bill_payment", sourceId);
-            if (resource === "otherIncome" || resource === "otherIncomes")
-              rematchRestoredRecord(db, "other_income", sourceId);
-          }
         }
       }
 
