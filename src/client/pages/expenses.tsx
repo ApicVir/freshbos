@@ -81,10 +81,9 @@ import type { BillListSearch, BillStatusFilter } from "../lib/bill-search";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { fromMinor, toMinor } from "../../shared/business";
 import {
-  currencyMinor,
   formatCurrencyMinor,
   moneyText,
-  roundMinorToCurrency,
+  roundedCurrencyMinor,
   settleAmountText,
   storedMoney,
 } from "../../shared/money";
@@ -332,7 +331,9 @@ function categoryIconProps(items: ExpenseCategoryItem[], id: string) {
   };
 }
 
-function expTaxAmount(e: ExpenseRow): number {
+/** The tax saved with the expense. Its raw copy can have only the rates (a FreshBooks import). */
+export function expTaxAmount(e: ExpenseRow): number {
+  if (e.tax_total != null) return e.tax_total;
   const raw = parseRaw(e);
   let total = 0;
   const t1 = raw.taxAmount1 as { amount?: string | number } | undefined;
@@ -3357,12 +3358,7 @@ function ImportExpensesCsvModal({
       const amount =
         parsedAmount === null
           ? null
-          : Number(
-              formatCurrencyMinor(
-                roundMinorToCurrency(currencyMinor(parsedAmount, currency), currency),
-                currency,
-              ),
-            );
+          : Number(formatCurrencyMinor(roundedCurrencyMinor(parsedAmount, currency), currency));
       if (!vendor) problems.push(`Line ${line}: missing vendor`);
       if (amount === null || amount <= 0)
         problems.push(`Line ${line}: amount must be a positive number`);

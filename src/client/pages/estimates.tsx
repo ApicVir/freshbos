@@ -69,7 +69,7 @@ import {
   documentDeposit,
   documentStyle,
 } from "./documents/line-taxes";
-import { storedDocumentTotals } from "./documents/totals";
+import { storedDocumentTotals } from "../../shared/stored-totals";
 import {
   documentAuditEvents,
   historyDate,
@@ -764,7 +764,10 @@ export function EstimateDetailPage() {
   const lifecycle = useDocumentLifecycle("estimates");
   const update = useUpdateResource("estimates");
   const createEstimate = useCreateResource<EstimateRow>("estimates");
-  const attachments = useDocumentAttachments("estimate", estimateId);
+  // A deleted estimate has none: asking for them only shows an error.
+  const isOpenable =
+    data?.data !== undefined && Number((data.data as unknown as Raw).visibilityState ?? 0) !== 1;
+  const attachments = useDocumentAttachments("estimate", isOpenable ? estimateId : undefined);
 
   const [showEmail, setShowEmail] = useState(false);
   // A notification's "Follow-up" (#570) opens the email dialog.
@@ -825,7 +828,11 @@ export function EstimateDetailPage() {
     "—";
 
   // Show the totals the server stored (same figures as the PDF and the client portal), never a recomputation.
-  const stored = storedDocumentTotals(est.lines ?? rawLines, est, taxNumbers);
+  const stored = storedDocumentTotals(
+    est.lines ?? rawLines,
+    { ...est, currencyCode: currency },
+    taxNumbers,
+  );
   const totalAmount = stored.total;
 
   const statusLabel = displayEstimateStatus(est);
@@ -1368,8 +1375,12 @@ export function EstimateDetailPage() {
           filter={{ estimateSourceId: est.sourceId }}
           style={{ marginBottom: 24 }}
         />
-        <DocumentAttachments kind="estimate" sourceId={est.sourceId} />
-        <DocumentComments kind="estimate" sourceId={est.sourceId} />
+        {!isDeleted && (
+          <>
+            <DocumentAttachments kind="estimate" sourceId={est.sourceId} />
+            <DocumentComments kind="estimate" sourceId={est.sourceId} />
+          </>
+        )}
 
         <DocumentHistory
           kind="estimate"

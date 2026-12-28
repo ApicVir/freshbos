@@ -40,6 +40,19 @@ describe("parseMoneyCell", () => {
   });
 });
 
+describe("thousands groups in a bank statement", () => {
+  it("reads groups of three, and lakhs", () => {
+    expect(parseMoneyCell("1,234,567.89")).toBe(1234567.89);
+    expect(parseMoneyCell("1.234.567,89")).toBe(1234567.89);
+    expect(parseMoneyCell("-12,34,567.00")).toBe(-1234567);
+  });
+
+  it("refuses commas and dots that don't group the digits", () => {
+    for (const cell of ["-12,34,56", "1,23.50", "1.23.456", "12,3456,789"])
+      expect(() => parseMoneyCell(cell), cell).toThrow(cell);
+  });
+});
+
 describe("bank statement CSV layouts", () => {
   // Was a bug: with one signed Amount column every row was a charge, so a +660 deposit imported
   // as "Money out $660" and the statement could never reconcile.

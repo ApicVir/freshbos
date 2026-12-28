@@ -27,6 +27,8 @@ import {
   businessResources,
   clients,
   expenseCategories,
+  invoiceLines,
+  invoices,
   timeEntries,
 } from "../../db/schema";
 import type { DatabaseClient } from "../../db/client";
@@ -83,7 +85,12 @@ import {
   bankTransactionListRow,
 } from "../services/reconciliation-service";
 import type { TransactionMatch } from "../services/reconciliation-service";
-import { visibleTransactionMatch, withoutHiddenSuggestion } from "./domain-reconciliation";
+import {
+  assertCurrentMatchVisible,
+  assertMatchRecordVisible,
+  visibleTransactionMatch,
+  withoutHiddenSuggestion,
+} from "./domain-reconciliation";
 import { revokePublicToken } from "../services/auth-store";
 import {
   BLOCKED_GENERIC_RESOURCES,
@@ -93,11 +100,14 @@ import {
 } from "../services/auth-service";
 import { generateNow, resumeClientTemplates, resumeTemplateSchedule } from "../recurring/recurring";
 import { getStripeCheckoutConfig } from "./public-shared";
+import { closeOtherPayments } from "./virtual-terminal";
+import { oneAtATime } from "../payments/charge-lock";
 import { sendReminderNow } from "../reminders/reminders";
 import {
   generateRetainerInvoice,
   invoiceRetainerExcess,
   resumeClientRetainers,
+  resumeRetainer,
   runRetainersStep,
 } from "../recurring/retainers";
 import { recordLockedSkips } from "../recurring/locked-skips";
@@ -150,6 +160,7 @@ import {
 import { removeConnectionFor } from "./domain-banking";
 import { assertMaySendEmail } from "./domain-activity";
 import { defineOp, OpError } from "./types";
+import { closedClient } from "../repositories/client-standing";
 import type { OpContext } from "./types";
 import {
   canonicalMoneyKind,
@@ -626,6 +637,15 @@ function createBankConnection(
   return getResource(ctx.db, "bankConnections", sourceId);
 }
 
+/** A bank line's amount as stored, on create and on edit: refused when it can't be kept as sent. */
+function bankLineAmount(value: unknown, currencyCode: string): string {
+  if (typeof value !== "string" && typeof value !== "number")
+    throw new OpError(400, "Enter the amount as a number, like 125.50");
+  const problem = moneyAmountProblem(value, currencyCode);
+  if (problem) throw new OpError(400, problem);
+  return storedMoney(value, currencyCode);
+}
+
 function createBankTransaction(
   ctx: OpContext,
   body: Record<string, unknown>,
@@ -648,18 +668,24 @@ function createBankTransaction(
   if (!isRealIsoDay(date)) throw new OpError(400, invalidDateMessage(date));
   const merchant = stringOrNull(body.merchant ?? body.vendor ?? body.title) ?? "";
   const description = stringOrNull(body.description ?? body.notes) ?? merchant;
-  const amountNum = Number(body.amount);
-  if (!Number.isFinite(amountNum)) throw new OpError(400, "amount must be a number");
   const currencyCode = (
     stringOrNull(body.currencyCode ?? body.currency_code) ??
     connection.currencyCode ??
     defaultCurrency
   ).toUpperCase();
-  const amount = storedMoney(amountNum, currencyCode);
+  const amount = bankLineAmount(body.amount, currencyCode);
   const status = stringOrNull(body.status) ?? "imported";
   const matchedExpenseSourceId = stringOrNull(
     body.matchedExpenseSourceId ?? body.matched_expense_source_id,
   );
+  // The same line sent again is the saved one; a different line needs its own ID.
+  const saved = getResource(ctx.db, "bankTransactions", sourceId);
+  if (saved) {
+    const same = { bankConnectionSourceId, date, amount, currencyCode };
+    if (Object.entries(same).some(([key, value]) => saved[key as keyof typeof saved] !== value))
+      throw new OpError(409, `A different bank transaction already has the ID ${sourceId}`);
+    return saved;
+  }
   if (matchedExpenseSourceId) assertExpenseUnmatched(ctx.db, matchedExpenseSourceId, sourceId);
   // In an account with its own ledger account a match posts on the transaction's date.
   if (matchedExpenseSourceId) assertBankMatchUnlocked(ctx.db, { bankConnectionSourceId, date });
@@ -712,9 +738,15 @@ function sendsClientNotification(body: Record<string, unknown>): boolean {
  * moment later, so the response (and the list it refreshes) has the real next invoice date.
  * Saving never emails anyone: these catch-up invoices are left as drafts to review and send, even
  * when the retainer sends automatically (that applies to the periods the schedule issues later).
- * Retainers never charge a card on issue.
+ * Retainers never charge a card on issue. `before` is the retainer before the change: one that was
+ * deleted picks up with the period running today, without billing the ones it missed.
  */
-async function catchUpRetainer(ctx: OpContext, sourceId: string) {
+async function catchUpRetainer(
+  ctx: OpContext,
+  sourceId: string,
+  before?: Record<string, unknown> | null,
+) {
+  if (Number(before?.visibilityState ?? 0) === 1) resumeRetainer(ctx.db, sourceId);
   const lockedSkips: LockedSkip[] = [];
   await runRetainersStep(
     {
@@ -881,18 +913,20 @@ function clientIdOf(body: Record<string, unknown>): string | null {
  * A deleted client can't be given new invoices or estimates (#691): FreshBooks' Deleted clients view
  * only offers Restore. Restore the client first. Archived clients still can, as in FreshBooks.
  */
-function assertClientBillable(db: DatabaseClient, body: Record<string, unknown>): void {
+function assertClientBillable(
+  db: DatabaseClient,
+  body: Record<string, unknown>,
+  resource: string,
+): void {
   const clientSourceId = clientIdOf(body);
   if (!clientSourceId) return;
-  const row = db
-    .select({ visibilityState: clients.visibilityState })
-    .from(clients)
-    .where(eq(clients.sourceId, clientSourceId))
-    .get();
-  if (row && Number(row.visibilityState ?? 0) === 1)
-    throw new OpError(409, "This client was deleted. Restore the client to invoice them again.", {
-      code: "client_deleted",
-    });
+  const closed = closedClient(
+    db,
+    clientSourceId,
+    resource === "estimates" ? "estimate" : "invoice",
+    { allowFreshBooksDeleted: true },
+  );
+  if (closed) throw new OpError(409, closed.message, { code: closed.code });
 }
 
 /** What each resource calls itself in "Choose one of your clients for this …". */
@@ -937,6 +971,12 @@ function assertClientExists(
       .where(eq(clients.sourceId, clientSourceId))
       .get();
     if (!row) throw new OpError(400, `Choose one of your clients for this ${noun}`);
+    // Nor a deleted client, or one merged into another (#1471). Invoices and estimates are
+    // checked by assertClientBillable (#691).
+    if (resource === "projects" || resource === "creditNotes") {
+      const closed = closedClient(db, clientSourceId, noun);
+      if (closed) throw new OpError(409, closed.message, { code: closed.code });
+    }
   }
 }
 
@@ -1142,7 +1182,7 @@ function assertRecurringAutoBillAllowed(
     throw new OpError(403, billingError);
 }
 
-async function createResource(
+export async function createResource(
   ctx: OpContext,
   input: z.infer<typeof CreateResourceInput>,
   saveMoneyReceipt?: (result: unknown) => void,
@@ -1186,7 +1226,8 @@ async function createResource(
     return { ok: true as const, data: credit, recordedAs: "credit" as const };
   }
   if (resource === "estimates") assertProposalImagesReadable(ctx, body);
-  if (resource === "invoices" || resource === "estimates") assertClientBillable(ctx.db, body);
+  if (resource === "invoices" || resource === "estimates")
+    assertClientBillable(ctx.db, body, resource);
   if (isRecurringResource(resource)) {
     assertRecurringAutoBillAllowed(ctx, resource, body);
     assertTemplateUnbilledAllowed(ctx, unwrapBody(body, resource).unbilled);
@@ -1328,6 +1369,40 @@ function assertExpenseUnmatched(db: DatabaseClient, expenseSourceId: string, txS
     throw new OpError(409, "That expense is already matched to another bank transaction");
 }
 
+/**
+ * Before an invoice moves to another client: a card form or Stripe page still open for the current one
+ * is closed, so their payment, and a card they asked to save, can't end up with the other client.
+ * Refused when someone else saved the invoice while Stripe was answering.
+ */
+async function closeBeforeMove(ctx: OpContext, sourceId: string, clientSourceId: string | null) {
+  const stripe = getStripeCheckoutConfig(ctx.services);
+  if (!stripe) return;
+  const load = () => ctx.db.select().from(invoices).where(eq(invoices.sourceId, sourceId)).get();
+  // The payment that is closed is noted in rawJson. updatedAt has no parts of a second, so the lines
+  // are compared themselves.
+  const version = () =>
+    recordVersion({
+      ...load(),
+      rawJson: null,
+      lines: ctx.db
+        .select()
+        .from(invoiceLines)
+        .where(eq(invoiceLines.invoiceSourceId, sourceId))
+        .orderBy(invoiceLines.id)
+        .all(),
+    });
+  const read = load();
+  if (!read || read.clientSourceId === clientSourceId) return;
+  const before = version();
+  await oneAtATime(ctx.db, sourceId, async () => {
+    const inv = load();
+    if (inv) await closeOtherPayments(ctx, stripe, inv);
+    // Compared with what this save was checked against, before it waited for its turn.
+    if (version() !== before)
+      throw new OpError(409, editConflictMessage("invoices"), { conflict: true });
+  });
+}
+
 async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResourceInput>) {
   const { db } = ctx;
   const resource = writableResource(ctx, "PUT", input);
@@ -1376,8 +1451,11 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     clientIdOf(body) !== null &&
     clientIdOf(body) !== stringOrNull(existingRecord.clientSourceId)
   )
-    assertClientBillable(db, body);
-  if (resource === "invoices") assertInvoiceWritable(existingRecord, input.body);
+    assertClientBillable(db, body, resource);
+  if (resource === "invoices") {
+    assertInvoiceWritable(existingRecord, input.body);
+    if (clientIdOf(body) !== null) await closeBeforeMove(ctx, sourceId, clientIdOf(body));
+  }
   if (resource === "payments") assertPaymentNotDeleted(existingRecord, input.body);
   const currentRaw = isRecord(existingRecord.rawJson) ? existingRecord.rawJson : {};
 
@@ -1497,6 +1575,13 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
 
   if (resource === "bankTransactions") {
     assertBankTransactionUnlocked(db, sourceId);
+    for (const account of [body.bankConnectionSourceId, body.bank_connection_source_id]) {
+      if (account !== undefined && stringOrNull(account) !== existingRecord.bankConnectionSourceId)
+        throw new OpError(
+          400,
+          "A bank transaction can't change accounts. Record it in the correct account instead.",
+        );
+    }
     // Lock Date (#211): a line marked as owner's equity or a loan posts on its date; it may not
     // move out of, into or within the locked period.
     assertTransactionUnlocked(db, resource, sourceId);
@@ -1520,7 +1605,9 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     );
     if (settingNewExpenseMatch) assertExpenseUnmatched(db, newExpenseMatch!, sourceId);
     const currencyCode =
-      stringOrNull(body.currencyCode ?? existingRecord.currencyCode)?.toUpperCase() ?? null;
+      stringOrNull(
+        body.currencyCode ?? body.currency_code ?? existingRecord.currencyCode,
+      )?.toUpperCase() ?? null;
     // Reconciliation treats an imported line without a code as the business currency.
     const baseCurrency = getBusinessProfile(db).currency.toUpperCase();
     const effectiveCurrency = currencyCode || baseCurrency;
@@ -1530,11 +1617,7 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     let amount = stringOrNull(existingRecord.amount);
     if (body.amount !== undefined || currencyChanged) {
       const value = body.amount !== undefined ? body.amount : amount;
-      if (typeof value !== "string" && typeof value !== "number")
-        throw new OpError(400, "Enter the amount as a number, like 125.50");
-      const problem = moneyAmountProblem(value, effectiveCurrency);
-      if (problem) throw new OpError(400, problem);
-      amount = storedMoney(value, effectiveCurrency);
+      amount = bankLineAmount(value, effectiveCurrency);
     }
     const date = stringOrNull(body.date ?? existingRecord.date);
     // Changing a matched line's amount, currency or date breaks its match (transfer pair, expense,
@@ -1547,6 +1630,10 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
         date !== existingRecord.date ||
         body.status === "unmatched") &&
       wasMatched;
+    // Undoing or replacing the match follows Client Access, as the match window does: a member
+    // can't unmatch a line matched to a client's record they can't see, or match a hidden expense.
+    if (settingNewExpenseMatch) assertMatchRecordVisible(ctx, "expense", newExpenseMatch);
+    if (settingNewExpenseMatch || breakMatch) assertCurrentMatchVisible(ctx, sourceId);
     inTransaction(db, () => {
       if (settingNewExpenseMatch || breakMatch) removeBankMatch(db, sourceId);
       db.update(bankTransactions)
@@ -1647,7 +1734,7 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     }
     // A retainer resumed or moved to an earlier start issues its started periods now too.
     if (resource === "retainers") {
-      await catchUpRetainer(ctx, sourceId);
+      await catchUpRetainer(ctx, sourceId, existingRecord);
       return { ok: true as const, data: getResource(db, resource, sourceId) ?? updated };
     }
     // Client Access turned on: "Email the client an invitation" (#554).
@@ -1778,6 +1865,8 @@ async function removeResource(
     } else if (resource === "bankTransactions") {
       assertBankTransactionUnlocked(db, sourceId);
       assertTransactionUnlocked(db, resource, sourceId);
+      // Deleting the line undoes its match, so it follows Client Access like unmatching does.
+      assertCurrentMatchVisible(ctx, sourceId);
       inTransaction(db, () => {
         forgetBankTransaction(db, sourceId);
         db.delete(bankTransactions).where(eq(bankTransactions.sourceId, sourceId)).run();
@@ -2332,6 +2421,10 @@ const anyAction = {
       RESTORE_ACTIONS.has(input.action)
         ? (getResource(ctx.db, resource, input.sourceId) as Record<string, unknown> | undefined)
         : undefined;
+    const retainerBefore =
+      resource === "retainers" && RESTORE_ACTIONS.has(input.action)
+        ? (getResource(ctx.db, resource, input.sourceId) as Record<string, unknown> | undefined)
+        : undefined;
     // Email errors (not configured 503 / invalid recipient 400 / delivery failure 502) keep their status.
     const result = await executeResourceAction(
       ctx.db,
@@ -2357,6 +2450,11 @@ const anyAction = {
     if (!replayed && clientWasDeleted && result.ok) {
       resumeClientTemplates(ctx.db, input.sourceId);
       resumeClientRetainers(ctx.db, input.sourceId);
+    }
+    // A restored retainer: the same as saving it with the list's Restore button.
+    if (!replayed && retainerBefore && result.ok) {
+      await catchUpRetainer(ctx, input.sourceId, retainerBefore);
+      Object.assign(result, { data: getResource(ctx.db, resource, input.sourceId) });
     }
     if (!replayed)
       ctx.services.recordEvent(`${resource}.${input.action}`, "local-action", {

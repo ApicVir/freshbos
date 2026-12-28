@@ -12,6 +12,8 @@ import * as agreementOps from "../ops/agreements";
 import * as business from "../ops/business";
 import * as expenses from "../ops/domain-expenses";
 import * as reporting from "../ops/domain-reporting";
+import * as reconciliation from "../ops/domain-reconciliation";
+import { RECORD_MATCH_TYPES } from "../services/reconciliation-service";
 import * as resources from "../ops/domain-resources";
 import { errorToResult } from "../ops/execute";
 import { OpError } from "../ops/types";
@@ -1029,6 +1031,66 @@ const TOOLS: ToolDef[] = [
         resource: "payments",
         body: withClientRequestId(requireBody(args), args),
       }),
+  },
+
+  {
+    name: "bank_match_candidates",
+    description:
+      "Find available records and other unmatched transactions in this bank account. Bank amounts are negative for deposits. Search records by name, amount or date.",
+    readOnly: true,
+    inputSchema: {
+      type: "object",
+      properties: { transactionId: { type: "string" }, search: { type: "string" } },
+      required: ["transactionId"],
+    },
+    staticPermission: { method: "GET", pathname: "/api/banking/transactions/id/match" },
+    permission: () => ({ method: "GET", pathname: "/api/banking/transactions/id/match" }),
+    execute: (ctx, args) => runOp(ctx, reconciliation.matchCandidates, { ...args, several: true }),
+  },
+  {
+    name: "match_bank_transactions",
+    description:
+      "Match one bank transaction to several records, or one record to a transaction plus additionalTransactionIds. Signed totals must agree exactly. Matching several records replaces the line's prior match.",
+    readOnly: false,
+    inputSchema: {
+      type: "object",
+      properties: {
+        transactionId: { type: "string" },
+        additionalTransactionIds: { type: "array", items: { type: "string" }, maxItems: 499 },
+        records: {
+          type: "array",
+          minItems: 1,
+          maxItems: 500,
+          items: {
+            type: "object",
+            properties: {
+              type: { type: "string", enum: RECORD_MATCH_TYPES },
+              sourceId: { type: "string" },
+            },
+            required: ["type", "sourceId"],
+          },
+        },
+      },
+      required: ["transactionId", "records"],
+    },
+    staticPermission: { method: "POST", pathname: "/api/banking/transactions/id/match-several" },
+    permission: () => ({ method: "POST", pathname: "/api/banking/transactions/id/match-several" }),
+    execute: (ctx, args) =>
+      runOp(ctx, reconciliation.matchSeveral, { transactionId: args.transactionId, body: args }),
+  },
+  {
+    name: "unmatch_bank_transaction",
+    description:
+      "Unmatch a bank transaction. This releases the entire match, including all other transactions in the group.",
+    readOnly: false,
+    inputSchema: {
+      type: "object",
+      properties: { transactionId: { type: "string" } },
+      required: ["transactionId"],
+    },
+    staticPermission: { method: "POST", pathname: "/api/banking/transactions/id/unmatch" },
+    permission: () => ({ method: "POST", pathname: "/api/banking/transactions/id/unmatch" }),
+    execute: (ctx, args) => runOp(ctx, reconciliation.unmatch, args),
   },
 
   // Projects & Time Tracking

@@ -23,7 +23,6 @@ import type { DocumentBrand, DocumentFont, DocumentTemplate } from "../../../sha
 import { taxRegistrationNumbers } from "../../../shared/document-style";
 import { computeDocumentTotals } from "../../pages/documents/totals";
 import { isValidHex } from "../../pages/settings/options";
-import { compoundTaxLookup } from "../../../shared/document-math";
 import { currencyOptions } from "../../pages/documents/locale";
 import { appendLines } from "../../pages/documents/unbilled-lines";
 import { apiGet, useResourceList } from "../../lib/api";
@@ -1180,6 +1179,8 @@ export interface PaperDocumentEditorProps {
   catalogItems?: CatalogItemOption[];
   /** The business's taxes; undefined until they have loaded. */
   availableTaxes?: TaxOption[];
+  /** Includes deleted taxes. Until loaded, saved lines use their stored compounding. */
+  isCompound?: (name: string) => boolean;
   /** Shown above the lines: items, services or taxes that couldn't be loaded. */
   linesNotice?: ReactNode;
   saving?: boolean;
@@ -1268,6 +1269,7 @@ export function PaperDocumentEditor({
   onSearchClients,
   catalogItems = [],
   availableTaxes: loadedTaxes,
+  isCompound,
   linesNotice,
   saving = false,
   sendDialog,
@@ -1623,9 +1625,6 @@ export function PaperDocumentEditor({
     for (const t of availableTaxes) if (t.number) out[t.name] = t.number;
     return out;
   }, [availableTaxes]);
-  // Until the taxes are in, a saved line compounds as it was stored.
-  const isCompound = useMemo(() => loadedTaxes && compoundTaxLookup(loadedTaxes), [loadedTaxes]);
-
   const taxRoundedOnce = initialData?.taxRoundedOnce;
 
   // Discount is applied before tax; amounts are computed in minor units (see pages/documents/totals.ts).

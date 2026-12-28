@@ -17,10 +17,12 @@
  * - The invoice must still have something due when the attempt runs.
  *
  * Charging only what was declined: a scheduled retry charges the client whose charge was declined,
- * for at most the amount declined (less when part was paid since). An invoice moved to another
- * client meanwhile isn't charged; it is declined, and the owner can use Retry payment.
+ * for at most the amount declined, less what was paid since. Money paid since that went back out (a
+ * refund, a deleted payment) isn't charged again: the client may have been refunded on purpose. An
+ * invoice moved to another client or paid in full meanwhile isn't charged; it is declined, and the
+ * owner can use Retry payment.
  */
-import { and, asc, eq, lte } from "drizzle-orm";
+import { and, asc, eq, inArray, lte } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
 import { autobillRetries, clientPaymentMethods, clients, invoices } from "../../db/schema";
 import { fromStripeAmount } from "../../shared/gateway-amounts";
@@ -63,7 +65,10 @@ const BATCH = 10;
 const UNREACHABLE_WAIT_MS = 60 * 60 * 1000;
 /** for this long after it was due. Then the owner is told, and can use Retry payment. */
 const UNREACHABLE_FOR_MS = 48 * 60 * 60 * 1000;
-/** An attempt still "running" after this long was cut off (the alarm died): it isn't run again. */
+/**
+ * An attempt still "running" after this long was cut off (the server stopped). One that never sent
+ * its charge runs again.
+ */
 const STUCK_RUNNING_MS = 10 * 60 * 1000;
 
 export type RetryOutcome =
@@ -79,8 +84,19 @@ export function autoBillRetriesPendingAt(db: DatabaseClient, now = Date.now()): 
     .orderBy(asc(autobillRetries.dueAt))
     .limit(1)
     .get();
-  if (!row) return null;
-  const at = Date.parse(row.dueAt);
+  const running = db
+    .select({ since: autobillRetries.updatedAt })
+    .from(autobillRetries)
+    .where(eq(autobillRetries.status, "running"))
+    .orderBy(asc(autobillRetries.updatedAt))
+    .limit(1)
+    .get();
+  const times = [
+    ...(row ? [Date.parse(row.dueAt)] : []),
+    ...(running ? [Date.parse(running.since) + STUCK_RUNNING_MS] : []),
+  ];
+  if (!times.length) return null;
+  const at = Math.min(...times);
   return Number.isFinite(at) ? Math.max(at, now) : now;
 }
 
@@ -132,21 +148,17 @@ export async function runAutoBillRetriesStep(
   const now = opts.now ?? new Date();
   const nowIso = now.toISOString();
   try {
-    // Cut off mid-charge: the charge may have gone through, so it isn't made again.
-    deps.db
-      .update(autobillRetries)
-      .set({
-        status: "skipped",
-        detail: "Interrupted while charging; not retried in case the charge went through.",
-        updatedAt: nowIso,
-      })
+    const cutOff = deps.db
+      .select()
+      .from(autobillRetries)
       .where(
         and(
           eq(autobillRetries.status, "running"),
           lte(autobillRetries.updatedAt, new Date(now.getTime() - STUCK_RUNNING_MS).toISOString()),
         ),
       )
-      .run();
+      .all();
+    for (const row of cutOff) resumeCutOff(deps, row, now);
     const due = deps.db
       .select()
       .from(autobillRetries)
@@ -182,6 +194,31 @@ export async function runAutoBillRetriesStep(
 }
 
 /**
+ * An attempt the server stopped in the middle of. The invoice is marked pending before the charge is
+ * sent, so one that still waits for its retry was never charged: it's scheduled again, or given up
+ * and the owner told. Otherwise the charge may have gone through, and isn't made again.
+ */
+function resumeCutOff(deps: RetryDeps, row: typeof autobillRetries.$inferSelect, now: Date): void {
+  const inv = deps.db
+    .select()
+    .from(invoices)
+    .where(eq(invoices.sourceId, row.invoiceSourceId))
+    .get();
+  const state = inv ? autoBillStateOf(inv) : null;
+  if (inv && row.trigger === "schedule" && state?.status === "retrying") {
+    scheduleAgain(deps, inv, row, now, now.getTime(), "Interrupted before it charged.");
+    return;
+  }
+  finish(
+    deps.db,
+    row.invoiceSourceId,
+    row.attempt,
+    "skipped",
+    "Interrupted while charging; not retried in case the charge went through.",
+  );
+}
+
+/**
  * A scheduled retry stopped before its charge was sent (Stripe couldn't be reached to check the earlier
  * one): scheduled again, or given up and the owner told. False when the charge may have been sent.
  */
@@ -204,7 +241,26 @@ function waitForStripe(
     giveUp(deps, inv, row.attempt, String(err.message));
     return true;
   }
-  const next = now.getTime() + UNREACHABLE_WAIT_MS;
+  scheduleAgain(
+    deps,
+    inv,
+    row,
+    now,
+    now.getTime() + UNREACHABLE_WAIT_MS,
+    "Stripe couldn't be reached.",
+  );
+  return true;
+}
+
+/** Runs an attempt that hasn't charged again at `next`; given up two days after it was due. */
+function scheduleAgain(
+  deps: RetryDeps,
+  inv: typeof invoices.$inferSelect,
+  row: typeof autobillRetries.$inferSelect,
+  now: Date,
+  next: number,
+  detail: string,
+): void {
   const firstDue = Date.parse(row.createdAt) + AUTOBILL_RETRY_DELAY_MS;
   if (next <= firstDue + UNREACHABLE_FOR_MS) {
     deps.db
@@ -212,7 +268,7 @@ function waitForStripe(
       .set({
         status: "scheduled",
         dueAt: new Date(next).toISOString(),
-        detail: "Stripe couldn't be reached.",
+        detail,
         updatedAt: now.toISOString(),
       })
       .where(
@@ -222,7 +278,7 @@ function waitForStripe(
         ),
       )
       .run();
-    return true;
+    return;
   }
   giveUp(
     deps,
@@ -230,7 +286,6 @@ function waitForStripe(
     row.attempt,
     "BosBooks couldn't reach Stripe for two days to retry the declined payment, so nothing was charged. Use Retry payment on the invoice to charge it.",
   );
-  return true;
 }
 
 /** Stops a scheduled retry without charging. The owner is told; the client isn't emailed. */
@@ -273,14 +328,14 @@ export async function retryAutoBillNow(
     throw new RetryError(409, "This invoice has no failed automatic payment to retry.");
   const attempt = Math.max(1, state.attempt ?? 1) + 1;
   const nowIso = new Date().toISOString();
-  // The scheduled retry, if there is one, is replaced by this one.
+  // The scheduled retry (or a leftover pending row), if there is one, is replaced by this one.
   deps.db
     .update(autobillRetries)
     .set({ status: "canceled", detail: "Replaced by Retry payment", updatedAt: nowIso })
     .where(
       and(
         eq(autobillRetries.invoiceSourceId, invoiceSourceId),
-        eq(autobillRetries.status, "scheduled"),
+        inArray(autobillRetries.status, ["pending", "scheduled"]),
       ),
     )
     .run();
@@ -417,19 +472,24 @@ async function runHeldAttempt(
     .get();
   if (row?.trigger === "schedule") {
     const currency = (inv.currencyCode || loadReportBusinessInfo(db).baseCurrency).toUpperCase();
-    const declined = await declinedCharge(deps, row, inv.clientSourceId, state);
     const stop = (message: string) => giveUp(deps, inv, attempt, message);
+    // What's due now was paid once since, and that money went back (recomputeInvoiceBalances).
+    if (row.amountMinor === 0)
+      return stop(
+        "The invoice was paid after its automatic charge started, and that payment was refunded or removed since, so it wasn't charged again automatically. Check the invoice, then use Retry payment to charge what's due.",
+      );
+    const declined = await declinedCharge(deps, row, inv.clientSourceId, state);
     if (!declined)
       return stop(
         "BosBooks couldn't confirm which client and amount the declined charge was for, so it wasn't charged again automatically. Check the invoice, then use Retry payment to charge it.",
       );
     if (declined.clientSourceId !== inv.clientSourceId)
       return stop(
-        "The invoice was moved to another client after its automatic charge was declined, so no card was charged again automatically. Check the invoice, then use Retry payment to charge the client's saved card or bank account.",
+        "The invoice was moved to another client after its automatic charge started, so it wasn't charged again automatically. Check the invoice, then use Retry payment to charge the client's saved card or bank account.",
       );
     if (declined.currency !== currency)
       return stop(
-        "The invoice's currency changed after its automatic charge was declined, so it wasn't charged again automatically. Check the invoice, then use Retry payment to charge it.",
+        "The invoice's currency changed after its automatic charge started, so it wasn't charged again automatically. Check the invoice, then use Retry payment to charge it.",
       );
     maxMinor = declined.amountMinor;
   }
@@ -547,7 +607,11 @@ async function declinedCharge(
   return {
     // Another client's charge: never this invoice's client.
     clientSourceId: owned ? clientSourceId : `stripe:${pi.customer}`,
-    amountMinor: currencyMinor(fromStripeAmount(pi.amount, currency), currency),
+    // Less, when a payment since left less to pay.
+    amountMinor: Math.min(
+      currencyMinor(fromStripeAmount(pi.amount, currency), currency),
+      row.amountMinor ?? Infinity,
+    ),
     currency,
   };
 }

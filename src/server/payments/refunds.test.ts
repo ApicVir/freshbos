@@ -110,6 +110,8 @@ function fakeStripe(
           data: refunds.filter((r) => r.payment_intent === pi).reverse(),
         });
       }
+      if (u.pathname.startsWith("/v1/payment_intents/"))
+        return Response.json({ error: { message: "No such payment_intent" } }, { status: 404 });
       return Response.json({ error: { message: "Unexpected request" } }, { status: 400 });
     }),
   );
@@ -973,6 +975,41 @@ describe("refunding a bank debit (Canadian pre-authorized debit) through Stripe 
     // A webhook for it later changes nothing.
     expect((await s.chargeRefunded("evt_pyr_late")).status).toBe(200);
     expect(s.payment().amount).toBe("0.00");
+  });
+
+  it("keeps the two original deposits matched when a refund posts separately", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const pay = s.payment();
+    const bank = (
+      await s.t.request("POST", "/api/resources/bankConnections", {
+        institutionName: "Example Bank",
+        accountName: "Checking",
+      })
+    ).json.data;
+    s.t.db
+      .insert(schema.bankTransactions)
+      .values(
+        ["-99.99", "-0.01"].map((amount, i) => ({
+          sourceId: `part-${i}`,
+          bankConnectionSourceId: bank.sourceId,
+          date: pay.date,
+          amount,
+          currencyCode: "USD",
+          rawJson: {},
+        })),
+      )
+      .run();
+    const record = { type: "payment" as const, sourceId: pay.sourceId };
+    matchBankTransactionToSeveral(s.t.db, "part-0", [record], ["part-1"]);
+    stripe.dashboardRefund(4000);
+    expect((await s.chargeRefunded("evt_split_payout")).status).toBe(200);
+    expect(s.payment().amount).toBe("60.00");
+    for (const id of ["part-0", "part-1"])
+      expect(findMatchCandidates(s.t.db, id)).toMatchObject({
+        groupSize: 2,
+        transaction: { match: record },
+      });
   });
 
   it("matches a partially or fully refunded payment (and refunded tip) to its original bank deposit", async () => {

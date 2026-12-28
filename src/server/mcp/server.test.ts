@@ -300,6 +300,55 @@ describe("MCP server (/api/mcp)", () => {
     expect((await mcpPost(app, ping(1), second)).status).toBe(429);
   });
 
+  it("finds, matches and releases a split deposit using banking permissions", async () => {
+    const app = await setupOwner();
+    const add = async (kind: string, body: unknown) =>
+      (await app.request("POST", "/api/resources/" + kind, body)).json.data.sourceId;
+    const bankConnectionSourceId = await add("bankConnections", {
+      institutionName: "Example Bank",
+      accountName: "Checking",
+    });
+    const date = "2026-03-01";
+    const line = (amount: number) =>
+      add("bankTransactions", { bankConnectionSourceId, date, amount });
+    const transactionId = await line(-99.99);
+    const other = await line(-0.01);
+    const sourceId = await add("otherIncome", {
+      source: "Example",
+      category: "Other",
+      date,
+      amount: "100",
+    });
+    const token = async (readOnly: boolean) =>
+      (await app.request("POST", "/api/auth/tokens", { name: "Banking", readOnly })).json.token;
+    const write = await token(false);
+    const read = await token(true);
+    const call = async (name: string, args: unknown, auth = write) =>
+      (
+        await mcpPost(
+          app,
+          { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
+          auth,
+        )
+      ).json.result.content[0].text;
+    const choices = JSON.parse(await call("bank_match_candidates", { transactionId }, read));
+    expect(choices.bankTransactions[0].sourceId).toBe(other);
+    const args = {
+      transactionId,
+      additionalTransactionIds: [other],
+      records: [{ type: "other_income", sourceId }],
+    };
+    expect(await call("match_bank_transactions", args, read)).toContain("read-only");
+    expect(JSON.parse(await call("match_bank_transactions", args)).groupSize).toBe(2);
+    expect(
+      JSON.parse(await call("unmatch_bank_transaction", { transactionId: other })).transaction
+        .match,
+    ).toBeNull();
+    expect(
+      JSON.parse(await call("bank_match_candidates", { transactionId })).transaction.match,
+    ).toBeNull();
+  });
+
   it("executes business, client, invoice, expense, and report tools end-to-end", async () => {
     const app = await setupOwner();
     const { token } = (await app.request("POST", "/api/auth/tokens", { name: "Full Access" })).json;

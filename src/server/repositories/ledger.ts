@@ -211,6 +211,8 @@ export type DerivedLedgerOptions = {
 export type LedgerScope = {
   currency: string;
   end: string;
+  /** Cash P&L needs the bills paid in its period, even those issued later. */
+  paidBillEntries?: ReadonlySet<string>;
   /** Lines dated before this are summed into opening lines (the day before it). */
   foldBefore: string;
   /**
@@ -351,7 +353,10 @@ function scopedLedger(scope: LedgerScope | undefined) {
         return;
       }
       const date = line.userEnteredDate;
-      if (line.currencyCode !== scope.currency || !date || date > scope.end) return;
+      if (line.currencyCode !== scope.currency || !date) return;
+      if (line.detailType === "bill" && scope.paidBillEntries) {
+        if (!scope.paidBillEntries.has(line.entryId)) return;
+      } else if (date > scope.end) return;
       if (scope.keep && !scope.keep(line)) return;
       if (scope.statsFrom !== undefined && date >= scope.statsFrom) {
         stats.count += 1;
@@ -946,6 +951,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
       date: cn.date.slice(0, 10),
       currencyCode: cur(cn.currencyCode),
       clientSourceId: cn.clientSourceId,
+      creditNoteSourceId: cn.sourceId,
     };
 
     // ---- Credit refunds (any credit type): Dr Client Credits / Cr Cash ----
