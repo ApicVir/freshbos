@@ -995,6 +995,30 @@ function templateOptionsRaw(body: Record<string, unknown>): Record<string, unkno
   return out;
 }
 
+/**
+ * A recurring template's own email options after it moved to another client: the To and Cc
+ * addresses it had for the previous client are dropped, also when the form sends them again, so
+ * its invoices and their reminders go to the new client (its email, or addresses picked for it).
+ * The subject and message are kept.
+ */
+function templateEmailForNewClient(email: unknown, previous: unknown): unknown {
+  if (!isRecord(email)) return email;
+  const list = (v: unknown) =>
+    (typeof v === "string" ? v : "")
+      .split(/[,;]/)
+      .map((a) => a.trim())
+      .filter(Boolean);
+  const old = isRecord(previous)
+    ? new Set([...list(previous.to), ...list(previous.cc)].map((a) => a.toLowerCase()))
+    : new Set<string>();
+  const keep = (v: unknown) =>
+    list(v)
+      .filter((a) => !old.has(a.toLowerCase()))
+      .join(", ");
+  const next = { ...email, to: keep(email.to), cc: keep(email.cc) };
+  return Object.values(next).some(Boolean) ? next : null;
+}
+
 /** This invoice's own "accept online payments" (FreshBooks: per-invoice online payment options). Raw JSON fields
  *  for it when the body sets it, else {} so an update keeps the saved choice. */
 function onlinePaymentsRaw(body: Record<string, unknown>): Record<string, unknown> {
@@ -14898,6 +14922,10 @@ function updateTypedResourceImpl(
         issue_error: undefined,
         updated: nowFb,
       };
+      // Moved to another client: its own To and Cc were the previous client's, so they're dropped,
+      // sent again or not (like its saved card above).
+      if (clientSourceId !== existing.clientSourceId)
+        nextRaw.email = templateEmailForNewClient(nextRaw.email, prevRaw.email);
       db.update(recurringProfiles)
         .set({
           clientSourceId,
