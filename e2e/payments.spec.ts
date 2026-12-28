@@ -142,7 +142,7 @@ test("a new credit on the client's page counts as money received only as a prepa
   const open = async () => {
     await page.goto(`/clients/${client.sourceId}`);
     await page.getByText("Credits", { exact: true }).first().click();
-    await page.getByRole("button", { name: "+ New Credit" }).click();
+    await page.getByTitle("New Credit").click();
   };
 
   await open();
