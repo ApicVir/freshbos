@@ -674,6 +674,14 @@ function createBankTransaction(
   const matchedExpenseSourceId = stringOrNull(
     body.matchedExpenseSourceId ?? body.matched_expense_source_id,
   );
+  // The same line sent again is the saved one; a different line needs its own ID.
+  const saved = getResource(ctx.db, "bankTransactions", sourceId);
+  if (saved) {
+    const same = { bankConnectionSourceId, date, amount, currencyCode };
+    if (Object.entries(same).some(([key, value]) => saved[key as keyof typeof saved] !== value))
+      throw new OpError(409, `A different bank transaction already has the ID ${sourceId}`);
+    return saved;
+  }
   if (matchedExpenseSourceId) assertExpenseUnmatched(ctx.db, matchedExpenseSourceId, sourceId);
   // In an account with its own ledger account a match posts on the transaction's date.
   if (matchedExpenseSourceId) assertBankMatchUnlocked(ctx.db, { bankConnectionSourceId, date });
@@ -1556,7 +1564,9 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     );
     if (settingNewExpenseMatch) assertExpenseUnmatched(db, newExpenseMatch!, sourceId);
     const currencyCode =
-      stringOrNull(body.currencyCode ?? existingRecord.currencyCode)?.toUpperCase() ?? null;
+      stringOrNull(
+        body.currencyCode ?? body.currency_code ?? existingRecord.currencyCode,
+      )?.toUpperCase() ?? null;
     // Reconciliation treats an imported line without a code as the business currency.
     const baseCurrency = getBusinessProfile(db).currency.toUpperCase();
     const effectiveCurrency = currencyCode || baseCurrency;

@@ -735,7 +735,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       hosts: freshbooksHosts(this.config.runtimeEnv),
       // Imported invoices already took their stock in FreshBooks: record it without changing counts.
       onCompleted: () => baselineAllInventory(this.db),
-      onRecordsDeleted: (endpointId, records) =>
+      refreshBalances: (endpointId, records) =>
         refreshAfterFreshBooksDeletions(this.db, endpointId, records),
       db: this.db,
     });
