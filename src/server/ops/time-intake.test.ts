@@ -101,6 +101,27 @@ describe("PUT /api/time-intake/:source/:day", () => {
     expect(notes.sort((a, b) => a.localeCompare(b))).toEqual(["By hand", "Homepage draft"]);
   });
 
+  it("leaves an entry alone after an owner moves it to a teammate", async () => {
+    const invite = await t.request("POST", "/api/team-members", {
+      firstName: "Fern",
+      lastName: "Tester",
+      email: "fern@example.com",
+      role: "employee",
+    });
+    expect(invite.status).toBe(201);
+    const [a] = (await send([draft()])).json.data;
+    const moved = await t.request("PUT", `/api/resources/timeEntries/${a.timeEntrySourceId}`, {
+      identitySourceId: invite.json.data.userSourceId,
+    });
+    expect(moved.status, JSON.stringify(moved.json)).toBe(200);
+    expect(moved.json.data.identitySourceId).toBe(invite.json.data.userSourceId);
+    const changed = await send([{ ...draft(), duration: 3600 }]);
+    const removed = await send([]);
+    expect(await time()).toMatchObject([{ duration: draft().duration }]);
+    expect(statuses(changed)).toEqual({ a1: "refused" });
+    expect(statuses(removed)).toEqual({ a1: "refused" });
+  });
+
   it("keeps what was edited or deleted in BosBooks until the app changes it", async () => {
     const [a, b] = (await send([draft(), call()])).json.data;
     await t.request("PUT", `/api/resources/timeEntries/${a.timeEntrySourceId}`, { note: "Mine" });

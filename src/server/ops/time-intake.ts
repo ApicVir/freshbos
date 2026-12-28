@@ -11,8 +11,9 @@ import { z } from "zod";
 import { timeEntries } from "../../db/schema";
 import { isRealIsoDay } from "../../shared/iso-date";
 import { oneAtATime } from "../payments/charge-lock";
+import { isOwnTimeEntry } from "../services/record-scope";
 import { createResource, remove, update } from "./domain-resources";
-import { assertVisible } from "./record-scope";
+import { assertVisible, scopeOf } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -91,6 +92,8 @@ export const putDay = defineOp({
       if (!entry) return false;
       if (writing) {
         assertVisible(ctx, "timeEntries", entry);
+        if (!isOwnTimeEntry(scopeOf(ctx), entry))
+          throw new OpError(409, "This time now belongs to another team member.");
         // Manual edits allow notes on invoices and changes to retainer time. Sync leaves both alone.
         if (entry.billed)
           throw new OpError(
