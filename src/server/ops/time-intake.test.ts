@@ -196,6 +196,7 @@ describe("PUT /api/time-intake/:source/:day", () => {
       [[draft(), draft()]],
       [[{ ...draft(), billabel: false }]],
       [[{ ...draft(), duration: 0 }]],
+      [[{ ...draft(), startedAt: "   " }]],
       [undefined],
       [[], "2026-02-30"],
       [[], DAY, "no spaces"],

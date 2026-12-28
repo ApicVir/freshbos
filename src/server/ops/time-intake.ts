@@ -30,7 +30,7 @@ export const TimeIntakeInput = z.object({
       // Strict: a misspelled `billable` must not bill time that isn't.
       z.strictObject({
         externalId: Id,
-        startedAt: z.string().min(1).max(40),
+        startedAt: z.string().trim().min(1).max(40),
         duration: z.number().int().positive(),
         note: z.string().max(10_000).optional(),
         billable: z.boolean().optional(),
