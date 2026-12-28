@@ -6,6 +6,20 @@ import { notify } from "../lib/notify";
 let lastError = { msg: "", at: 0 };
 
 /**
+ * A save also drops the answer of a first load that is still on its way: it was read before the
+ * save. React Query only does that for a query that has data already, so the old answer would stay
+ * on the page. An open page asks again at once, one the user left asks on their return.
+ */
+class AppQueryClient extends QueryClient {
+  override invalidateQueries(...args: Parameters<QueryClient["invalidateQueries"]>): Promise<void> {
+    for (const query of this.getQueryCache().findAll(args[0]))
+      if (query.state.data === undefined && query.state.fetchStatus !== "idle")
+        void query.cancel(query.isActive() ? { silent: true } : { revert: true });
+    return super.invalidateQueries(...args);
+  }
+}
+
+/**
  * Surface failed queries instead of leaving pages silently empty.
  * - 401s are handled by the session hook (it shows the login screen), so they're not toasted.
  * - A query can opt out with `meta: { silentError: true }` when the page shows its own error UI.
@@ -13,7 +27,7 @@ let lastError = { msg: "", at: 0 };
  *   the page shows what the role can see. Requests the role should be able to make still toast.
  * - Identical messages within a few seconds are collapsed so one outage doesn't stack ten toasts.
  */
-export const queryClient: QueryClient = new QueryClient({
+export const queryClient: QueryClient = new AppQueryClient({
   queryCache: new QueryCache({
     onError: (error, query) => {
       if (query.meta?.silentError) return;
