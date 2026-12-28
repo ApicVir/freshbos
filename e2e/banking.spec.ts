@@ -28,7 +28,7 @@ test("a bank account added by hand: opening balance in the Balance Sheet and Gen
 
   // Banking → Add Bank Account → Manual account.
   await page.goto("/banking");
-  await page.getByRole("button", { name: "Add Bank Account" }).click();
+  await page.getByRole("button", { name: "Add Bank Account", exact: true }).click();
   const add = page.getByRole("dialog", { name: "Add a Bank Account" });
   await expect(add.getByRole("tab", { name: "Manual account" })).toHaveAttribute(
     "aria-selected",
