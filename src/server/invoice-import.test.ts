@@ -3,13 +3,16 @@
  * invoice-csv.ts) gives the invoices the file holds, and nobody hears about it.
  */
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { parseCsvRecords } from "../client/lib/csv";
 import {
   guessInvoiceColumns,
   importedInvoiceBody,
+  INVOICE_CSV_FIELDS,
   newClientBody,
   planInvoiceImport,
 } from "../client/lib/invoice-csv";
+import type { InvoiceRow } from "../client/lib/api";
+import { csvColumn } from "../shared/csv-import";
+import { readImport } from "../shared/csv-import-test-utils";
 import { addIsoDays } from "../shared/late-payments";
 import { runRemindersStep } from "./reminders/reminders";
 import { configureEmailBinding } from "./services/email-service";
@@ -33,23 +36,23 @@ async function setup() {
 
   /** Imports a file the way the window does, and answers with each response. */
   const importCsv = async (csv: string, status: "sent" | "draft" = "sent") => {
-    const { rows, lines } = parseCsvRecords(csv);
-    const mapping = guessInvoiceColumns(rows);
-    const numbers = rows.map((r) => r[mapping.number]);
-    const names = rows.map((r) => r[mapping.client]);
+    const { rows, table, columns, amountFormat } = readImport(csv, INVOICE_CSV_FIELDS, undefined, {
+      guess: guessInvoiceColumns,
+      groupBy: "number",
+    });
+    const numbers = csvColumn(table, columns.number);
+    const names = csvColumn(table, columns.client);
     const used = await get(
       `/api/invoices/list?anyStatus=1&numbers=${encodeURIComponent(JSON.stringify(numbers))}`,
     );
     const plan = planInvoiceImport(rows, {
-      lines,
-      mapping,
-      dateOrder: null,
-      defaultCurrency: "USD",
-      locale: "en-US",
+      table,
+      columns,
+      amountFormat,
       clients: await get(
         `/api/clients/pick?includeArchived=1&names=${encodeURIComponent(JSON.stringify(names))}`,
       ),
-      usedNumbers: new Set(used.rows.map((i: { invoiceNumber: string }) => i.invoiceNumber)),
+      usedNumbers: new Map(used.rows.map((i: InvoiceRow) => [i.invoiceNumber, i])),
     });
     const made = [];
     for (const inv of plan.filter((i) => !i.exists && !i.problem)) {
