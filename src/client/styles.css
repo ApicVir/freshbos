@@ -2582,6 +2582,10 @@ table.ui-table tbody tr:focus-within .ui-row-hover-pill,
 .ui-row-hover-pill:has([aria-expanded="true"]) {
   opacity: 1;
 }
+/* An open menu hangs over the rows below: keep it above their pills, which take clicks while hidden. */
+.ui-row-hover-pill:has([aria-expanded="true"]) {
+  z-index: 16;
+}
 /* A row's "Open" button for keyboard users: out of sight until it has focus. */
 .ui-row-open-cell {
   position: relative;
