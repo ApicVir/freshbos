@@ -13,6 +13,7 @@ type App = ReturnType<typeof createTestApp>;
 let t: App;
 let owner = "";
 let paymentId = "";
+let hiddenClientId = "";
 const cookies: Record<string, string> = {};
 const today = new Date().toISOString().slice(0, 10);
 
@@ -81,6 +82,7 @@ beforeAll(async () => {
     ).json.data.sourceId as string;
   const visible = await client("Globex Ltd.");
   const hidden = await client("Initech Corp.");
+  hiddenClientId = hidden;
   const inv = await as("owner", "POST", "/api/resources/invoices", {
     clientSourceId: hidden,
     status: "sent",
@@ -200,5 +202,123 @@ describe("bank match window and changes follow Client Access", () => {
     });
     expect(transfer.status).toBe(200);
     expect(currentMatch("tx-pay")).toMatchObject({ matchType: "transfer" });
+  });
+});
+
+describe("editing or deleting a bank line follows Client Access for its match", () => {
+  function restoreLine() {
+    t.db
+      .delete(schema.bankTransactions)
+      .where(eq(schema.bankTransactions.sourceId, "tx-pay"))
+      .run();
+    t.db
+      .insert(schema.bankTransactions)
+      .values({
+        sourceId: "tx-pay",
+        bankConnectionSourceId: "acct-1",
+        date: today,
+        merchant: "Deposit",
+        description: "",
+        amount: "-777.00",
+        currencyCode: "USD",
+        status: "matched",
+        rawJson: {},
+      })
+      .run();
+    resetMatches();
+  }
+
+  beforeEach(() => restoreLine());
+
+  it("a limited member can't edit a line in a way that undoes a hidden match", async () => {
+    const refused = [
+      await as("ada", "PUT", "/api/resources/bankTransactions/tx-pay", { date: "2001-06-03" }),
+      await as("ada", "PUT", "/api/resources/bankTransactions/tx-pay", { amount: "-778.00" }),
+      await as("ada", "PUT", "/api/resources/bankTransactions/tx-pay", { currencyCode: "EUR" }),
+      await as("ada", "PUT", "/api/resources/bankTransactions/tx-pay", { status: "unmatched" }),
+    ];
+    for (const res of refused) expect(res.status).toBe(404);
+    expect(currentMatch("tx-pay")).toMatchObject({
+      matchType: "payment",
+      matchSourceId: paymentId,
+    });
+    const row = t.db
+      .select()
+      .from(schema.bankTransactions)
+      .where(eq(schema.bankTransactions.sourceId, "tx-pay"))
+      .get();
+    expect(row).toMatchObject({ date: today, amount: "-777.00", status: "matched" });
+  });
+
+  it("a limited member can't delete a line matched to a hidden record", async () => {
+    const res = await as("ada", "DELETE", "/api/resources/bankTransactions/tx-pay");
+    expect(res.status).toBe(404);
+    expect(currentMatch("tx-pay")).toMatchObject({ matchSourceId: paymentId });
+    expect(
+      t.db
+        .select()
+        .from(schema.bankTransactions)
+        .where(eq(schema.bankTransactions.sourceId, "tx-pay"))
+        .get(),
+    ).toBeTruthy();
+  });
+
+  it("a limited member can't match a line to a hidden expense by editing it", async () => {
+    const expense = await as("owner", "POST", "/api/resources/expenses", {
+      clientSourceId: hiddenClientId,
+      vendor: "Example Supplies",
+      amount: "12.00",
+      date: today,
+    });
+    expect(expense.status).toBe(201);
+    const res = await as("ada", "PUT", "/api/resources/bankTransactions/tx-other", {
+      matchedExpenseSourceId: expense.json.data.sourceId,
+    });
+    expect(res.status).toBe(404);
+    expect(currentMatch("tx-other")).toBeUndefined();
+  });
+
+  it("a limited member can still edit a note on a line with a hidden match", async () => {
+    const res = await as("ada", "PUT", "/api/resources/bankTransactions/tx-pay", {
+      description: "Deposit, checked",
+    });
+    expect(res.status).toBe(200);
+    expect(currentMatch("tx-pay")).toMatchObject({ matchSourceId: paymentId });
+  });
+
+  it("a limited member can still edit and delete a line with no hidden match", async () => {
+    const edit = await as("ada", "PUT", "/api/resources/bankTransactions/tx-other", {
+      date: "2001-06-03",
+    });
+    expect(edit.status).toBe(200);
+    expect((await as("ada", "DELETE", "/api/resources/bankTransactions/tx-other")).status).toBe(
+      200,
+    );
+    t.db
+      .insert(schema.bankTransactions)
+      .values({
+        sourceId: "tx-other",
+        bankConnectionSourceId: "acct-2",
+        date: today,
+        merchant: "Deposit",
+        description: "",
+        amount: "777.00",
+        currencyCode: "USD",
+        status: "unmatched",
+        rawJson: {},
+      })
+      .run();
+  });
+
+  it("a member with every client still edits and deletes the line", async () => {
+    const edit = await as("fay", "PUT", "/api/resources/bankTransactions/tx-pay", {
+      date: "2001-06-03",
+    });
+    expect(edit.status).toBe(200);
+    expect(currentMatch("tx-pay")).toBeUndefined();
+    restoreLine();
+    const del = await as("fay", "DELETE", "/api/resources/bankTransactions/tx-pay");
+    expect(del.status).toBe(200);
+    expect(currentMatch("tx-pay")).toBeUndefined();
   });
 });

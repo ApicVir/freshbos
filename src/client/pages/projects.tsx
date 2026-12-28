@@ -298,7 +298,7 @@ export function ProjectsPage() {
     const id = projectManagerId(p);
     if (id && userNames.has(id)) return userNames.get(id) as string;
     if (r.project_manager_name) return String(r.project_manager_name);
-    return memberDisplayName(userNames, currentUser, id, p.projectManagerName);
+    return id ? memberDisplayName(userNames, currentUser, id, p.projectManagerName) : "—";
   };
 
   const dateFilteredRows = useMemo(() => {
@@ -1056,7 +1056,7 @@ export function ProjectDetailPage() {
   const managerName =
     (pmId && userNames.get(pmId)) ||
     (r.project_manager_name ? String(r.project_manager_name) : "") ||
-    memberDisplayName(userNames, currentUser, pmId, project.projectManagerName);
+    (pmId && memberDisplayName(userNames, currentUser, pmId, project.projectManagerName));
 
   const effectiveProjectId = String(project.sourceId || projectId);
   const projTimes = (timeEntries.data ?? []).filter(
@@ -1121,18 +1121,9 @@ export function ProjectDetailPage() {
     changesSettings &&
     can("PUT", `/api/resources/projects/${String(project.sourceId || projectId)}`);
 
-  // Only invoices billed from this project's time (or explicitly linked to the project).
-  const projInvoiceIds = new Set(
-    projTimes
-      .map((t) => String(t.invoiceSourceId ?? (t.rawJson as Raw)?.invoice_id ?? ""))
-      .filter(Boolean),
-  );
+  // The server lists the invoices that bill this project (projectInvoicesSql).
   const projInvoices = (invoices.data ?? []).filter(
-    (inv) =>
-      Number(inv.visibilityState ?? 0) !== 1 &&
-      (inv.status ?? "") !== "deleted" &&
-      (projInvoiceIds.has(String(inv.sourceId)) ||
-        String((inv.rawJson as Raw)?.project_id ?? "") === effectiveProjectId),
+    (inv) => Number(inv.visibilityState ?? 0) !== 1 && (inv.status ?? "") !== "deleted",
   );
 
   // Estimates converted to (or assigned to) this project.

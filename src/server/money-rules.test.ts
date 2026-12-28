@@ -24,7 +24,8 @@ import {
 import { copyLines } from "../client/pages/documents/line-taxes";
 import { apiLineFromPaper, badDebtLines } from "../client/pages/documents/invoice-list";
 import { documentLines } from "../client/pages/documents/portal-data";
-import { computeDocumentTotals, storedDocumentTotals } from "../client/pages/documents/totals";
+import { computeDocumentTotals } from "../client/pages/documents/totals";
+import { storedDocumentTotals } from "../shared/stored-totals";
 import type { TotalsLine } from "../client/pages/documents/totals";
 import { amt, mapRawLinesToPaperLines, paperDocToApiBody } from "../client/pages/forms";
 import { otherIncomeSuggestedTaxes, taxSlotsForNewAmount } from "../client/pages/other-income";

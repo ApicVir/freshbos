@@ -8,7 +8,8 @@
  * - A template can stop after a number of invoices (totalOccurrences; 0 = no end). It is then
  *   marked completed.
  * - FreshBooks date placeholders in lines and notes (::day::, ::month::, ::year::, with offsets such
- *   as ::year+1:: or ::month-1::) are filled in from the issue date.
+ *   as ::year+1:: or ::month-1::) are filled in from the issue date. ::month-1 year:: names a month
+ *   with the year it falls in.
  *
  * Runs in the Durable Object's alarm (src/server/runtime/database-do.ts). Each issue date is recorded
  * in recurring_runs before anything is sent, so a retried alarm never issues or emails twice.
@@ -37,6 +38,9 @@ import type { AutoBillResult } from "../payments/saved-cards";
 import { loadReportBusinessInfo, businessToday } from "../repositories/business-info";
 import { isDateLocked } from "../repositories/lock-date";
 import { addLockedSkip } from "./locked-skips";
+import { deletedClientIds, stoppedBillingClientIds } from "../repositories/client-standing";
+
+export { deletedClientIds, stoppedBillingClientIds };
 import { recordRecurringHistory } from "./mrr-history";
 import type { LockedSkip } from "./locked-skips";
 import {
@@ -158,28 +162,44 @@ export function nextIssueDate(
 // FreshBooks placeholders: ::day::, ::month::, ::quarter::, ::year::, with +/- offsets
 // ---------------------------------------------------------------------------
 
+/**
+ * Fills date placeholders from the issue date. Each one is worked out on its own, as in FreshBooks,
+ * so "::month-1:: ::year::" on a January invoice is last December with this year. "::month-1 year::"
+ * and "::quarter-1 year::" name the year that month or quarter falls in, and "::month-1 year+1::" the
+ * year after it. Spaces are fine inside, but not next to the colons: in "::day:: month ::year::" the
+ * word between is the user's own.
+ */
 export function fillDatePlaceholders(text: string, issueDate: string, locale = "en-US"): string {
   if (!text.includes("::")) return text;
   const p = parseISO(issueDate);
   if (!p) return text;
+  const offsetOf = (typed = "") => Number(typed.replaceAll(/\s/g, ""));
   return text.replaceAll(
-    /::(day|month|quarter|year)([+-]\d{1,3})?::/gi,
-    (_m, unit: string, offsetRaw?: string) => {
-      const offset = offsetRaw ? Number(offsetRaw) : 0;
+    /::(day|month|quarter|year)(\s*[+-]\s*\d{1,3})?(\s+year(\s*[+-]\s*\d{1,3})?)?::/gi,
+    (match, unit: string, typed?: string, withYear?: string, typedYears?: string) => {
+      const offset = offsetOf(typed);
+      const years = offsetOf(typedYears);
       const u = unit.toLowerCase();
+      if (withYear && u !== "month" && u !== "quarter") return match;
       if (u === "year") return String(p.y + offset);
       // FreshBooks writes the quarter as Q1-Q4; an offset counts whole quarters (Q1 - 1 is Q4).
-      if (u === "quarter") return `Q${((((Math.floor((p.m - 1) / 3) + offset) % 4) + 4) % 4) + 1}`;
+      if (u === "quarter") {
+        const quarters = (p.y + years) * 4 + Math.floor((p.m - 1) / 3) + offset;
+        const name = `Q${(quarters % 4) + 1}`;
+        return withYear ? `${name} ${Math.floor(quarters / 4)}` : name;
+      }
       if (u === "month") {
-        const shifted = parseISO(addMonths(iso(p.y, p.m, 1), offset))!;
+        const shifted = parseISO(addMonths(iso(p.y + years, p.m, 1), offset))!;
+        const date = new Date(Date.UTC(shifted.y, shifted.m - 1, 1));
+        const options = {
+          month: "long",
+          year: withYear ? "numeric" : undefined,
+          timeZone: "UTC",
+        } as const;
         try {
-          return new Intl.DateTimeFormat(locale, { month: "long", timeZone: "UTC" }).format(
-            new Date(Date.UTC(shifted.y, shifted.m - 1, 1)),
-          );
+          return new Intl.DateTimeFormat(locale, options).format(date);
         } catch {
-          return new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" }).format(
-            new Date(Date.UTC(shifted.y, shifted.m - 1, 1)),
-          );
+          return new Intl.DateTimeFormat("en-US", options).format(date);
         }
       }
       return String(parseISO(addDays(issueDate, offset))!.d);
@@ -285,26 +305,16 @@ export function claimRun(
   return (res.changes ?? 0) > 0;
 }
 
-/**
- * Source ids of deleted clients (visibility_state 1). A deleted client's templates and retainers are
- * stopped (#342): nothing is issued, emailed or charged to them. Archived clients still bill, as their
- * archived templates do in FreshBooks.
- */
-export function deletedClientIds(db: DatabaseClient): Set<string> {
-  return new Set(
-    db
-      .all<{ id: string }>(sql`SELECT source_id AS id FROM clients WHERE visibility_state = 1`)
-      .map((r) => r.id),
-  );
-}
-
 /** Why a client can't be billed by a template or retainer, or null when it can. */
 export function clientBillingBlock(db: DatabaseClient, clientSourceId: string): string | null {
-  const row = db.get<{ v: number | null }>(
-    sql`SELECT visibility_state AS v FROM clients WHERE source_id = ${clientSourceId}`,
+  const row = db.get<{ v: number | null; deletedInFb: unknown }>(
+    sql`SELECT visibility_state AS v,
+               CASE WHEN json_valid(raw_json) THEN json_extract(raw_json, '$.deleted_in_freshbooks') END AS deletedInFb
+        FROM clients WHERE source_id = ${clientSourceId}`,
   );
   if (!row) return "no longer exists";
-  if (Number(row.v ?? 0) === 1) return "was deleted. Restore the client to invoice them again";
+  if (Number(row.v ?? 0) === 1 || (Number(row.v ?? 0) === 2 && Boolean(row.deletedInFb)))
+    return "was deleted. Restore the client to invoice them again";
   return null;
 }
 
@@ -324,7 +334,7 @@ export function dueProfiles(
   today = businessToday(loadReportBusinessInfo(db)),
   sourceId?: string,
 ): Profile[] {
-  const deletedClients = deletedClientIds(db);
+  const deletedClients = stoppedBillingClientIds(db);
   return db
     .select()
     .from(recurringProfiles)
@@ -343,7 +353,7 @@ export function dueProfiles(
 export function recurringPendingAt(db: DatabaseClient, now = Date.now()): number | null {
   let earliest: string | null = null;
   const today = businessToday(loadReportBusinessInfo(db));
-  const deletedClients = deletedClientIds(db);
+  const deletedClients = stoppedBillingClientIds(db);
   for (const p of db.select().from(recurringProfiles).all()) {
     if (!isActive(p, deletedClients)) continue;
     // A date that failed today is tried again tomorrow.

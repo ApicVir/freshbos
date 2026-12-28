@@ -1,6 +1,6 @@
 {
   "name": "bosbooks",
-  "version": "0.8.36",
+  "version": "0.8.54",
   "private": true,
   "description": "Open-source, self-hosted invoicing and accounting for small businesses. Import from FreshBooks.",
   "keywords": [],
@@ -34,6 +34,7 @@
     "freshbooks:files": "vpx src/scripts/download-freshbooks-files.ts",
     "freshbooks:import": "vpx src/scripts/import-snapshot.ts",
     "freshbooks:validate": "vpx src/scripts/validate-migration.ts",
+    "freshbooks:compare": "vpx src/scripts/compare-freshbooks-reports.ts",
     "files:manifest": "vpx src/scripts/export-file-manifest.ts",
     "files:verify": "vpx src/scripts/verify-files.ts",
     "backup": "vpx src/scripts/backup.ts",
@@ -64,6 +65,7 @@
     "better-auth": "1.7.30",
     "better-call": "1.4.6",
     "bidi-js": "1.1.0",
+    "csv-parse": "^7.0.3",
     "drizzle-orm": "^0.45.2",
     "harfbuzzjs": "1.6.4",
     "jpeg-js": "0.4.4",

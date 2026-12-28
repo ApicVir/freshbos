@@ -16,7 +16,12 @@ import {
 } from "../../db/schema";
 import { parseMinor } from "../../shared/money";
 import { getBusinessProfile } from "../settings-store";
-import { assertTransactionUnlocked, pairedBankMatch, validBankMatch } from "./lock-date";
+import {
+  assertTransactionUnlocked,
+  bankTransactionMatch,
+  pairedBankMatch,
+  validBankMatch,
+} from "./lock-date";
 import { transactionsMatchedTo } from "./bank-match-records";
 
 export const RECONCILED_LOCK_MESSAGE =
@@ -58,7 +63,7 @@ export function nonExpenseMatchedTransactionIds(db: DatabaseClient): Set<string>
 }
 
 /** Match types for records that live in their own table, by resource name. */
-const MATCH_TYPE_BY_RESOURCE: Record<string, string> = {
+export const MATCH_TYPE_BY_RESOURCE: Record<string, string> = {
   payments: "payment",
   otherIncome: "other_income",
   otherIncomes: "other_income",
@@ -149,9 +154,24 @@ export function assertRecordUpdatable(
   if (changes && isRecordReconciled(db, resource, sourceId)) throw lockError(RECORD_LOCK_MESSAGE);
 }
 
+/** Several lines sharing one record form a single match. Categories and transfers aren't records. */
+export function bankMatchGroup(db: DatabaseClient, txSourceId: string): string[] {
+  const row = bankTransactionMatch(db, txSourceId);
+  const ids = row?.expense
+    ? transactionsMatchedTo(db, "expense", row.expense)
+    : row?.type && row.id && Object.values(MATCH_TYPE_BY_RESOURCE).includes(row.type)
+      ? transactionsMatchedTo(db, row.type, row.id)
+      : [];
+  return ids.length > 1 ? ids : [];
+}
+
 /** Refuses to change or delete a bank transaction in a completed reconciliation. */
 export function assertBankTransactionUnlocked(db: DatabaseClient, txSourceId: string) {
-  if (isBankTransactionReconciled(db, txSourceId)) throw lockError(RECONCILED_LOCK_MESSAGE);
+  if (
+    isBankTransactionReconciled(db, txSourceId) ||
+    bankMatchGroup(db, txSourceId).some((id) => isBankTransactionReconciled(db, id))
+  )
+    throw lockError(RECONCILED_LOCK_MESSAGE);
 }
 
 /**
@@ -162,8 +182,12 @@ export function assertBankTransactionUnlocked(db: DatabaseClient, txSourceId: st
 export function unmatchEditedRecord(db: DatabaseClient, resource: string, sourceId: string): void {
   const txIds = matchedTransactionIds(db, resource, sourceId);
   if (txIds.length === 0) return;
+  releaseRecordMatch(db, txIds);
+}
+
+function releaseRecordMatch(db: DatabaseClient, txIds: string[]) {
   for (const txId of txIds) {
-    assertBankTransactionUnlocked(db, txId);
+    if (isBankTransactionReconciled(db, txId)) throw lockError(RECONCILED_LOCK_MESSAGE);
     assertTransactionUnlocked(db, "bankTransactions", txId);
   }
   for (const txId of txIds) {
@@ -175,7 +199,7 @@ export function unmatchEditedRecord(db: DatabaseClient, resource: string, source
         status: "unmatched",
         // The edited record is still in the books. Sync must not create another expense.
         rawJson: sql`json_set(coalesce(${bankTransactions.rawJson}, '{}'), '$.reviewReason', 'changed match')`,
-        ...(resource === "expenses" ? { matchedExpenseSourceId: null } : {}),
+        matchedExpenseSourceId: null,
       })
       .where(eq(bankTransactions.sourceId, txId))
       .run();
@@ -204,6 +228,11 @@ export function transferCounterpart(db: DatabaseClient, txSourceId: string) {
 
 /** Call inside the transaction that removes or replaces the original match. */
 export function removeBankMatch(db: DatabaseClient, txSourceId: string) {
+  const group = bankMatchGroup(db, txSourceId);
+  if (group.length) {
+    releaseRecordMatch(db, group);
+    return null;
+  }
   const other = transferCounterpart(db, txSourceId);
   if (other) {
     assertBankTransactionUnlocked(db, other);
