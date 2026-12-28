@@ -25,6 +25,7 @@ export function RecurringTemplateSettings({
   onToggle,
   showStatus = false,
   clientSourceId,
+  clientChanged = false,
   templateSourceId,
   onlinePaymentsEnabled = true,
 }: {
@@ -35,6 +36,8 @@ export function RecurringTemplateSettings({
   showStatus?: boolean;
   /** The client picked in the editor: its contacts are offered as recipients. */
   clientSourceId?: string;
+  /** The client was changed in the editor: its own To and Cc were cleared. */
+  clientChanged?: boolean;
   /** A saved template: links to the invoices it made. */
   templateSourceId?: string;
   /** The editor's "Online Payments" setting: AutoPay charges online, so it needs it on. */
@@ -157,6 +160,12 @@ export function RecurringTemplateSettings({
           {value.sendEmail ? (
             <fieldset style={{ border: "none", padding: 0, margin: 0, display: "grid", gap: 8 }}>
               <legend style={{ fontWeight: 600, marginBottom: 6 }}>Email to the client</legend>
+              {clientChanged ? (
+                <div role="status" className="muted" style={{ fontSize: 12 }}>
+                  The client changed, so To and Cc were cleared. Check that the subject and message
+                  suit the new client.
+                </div>
+              ) : null}
               {contacts.length > 1 ? (
                 <div style={{ display: "grid", gap: 4 }}>
                   {contacts.map((c) => (

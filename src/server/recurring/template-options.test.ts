@@ -404,6 +404,79 @@ describe("the template's own recipients and email", () => {
     });
   });
 
+  describe("when the template moves to another client", () => {
+    const own = {
+      to: "billing@example.com",
+      cc: "accounts@example.com",
+      subject: "Hosting for ::month::",
+      message: "Hi, here is your ::month:: invoice.",
+    };
+    const withSecondClient = () => {
+      const s = setup();
+      s.t.db
+        .insert(schema.clients)
+        .values({
+          sourceId: "c-initech",
+          organization: "Initech",
+          email: "jane@example.com",
+          currencyCode: "USD",
+          rawJson: {},
+        })
+        .run();
+      const tpl = s.template({
+        sendEmail: true,
+        lines: [{ name: "Hosting", qty: 1, unitCost: 100 }],
+        email: own,
+      });
+      const update = (body: Rec) =>
+        updateTypedResource(s.t.db, "recurringProfiles", tpl.sourceId, body);
+      const email = () => any(s.profile(tpl.sourceId).rawJson).email;
+      return { ...s, tpl, update, email };
+    };
+
+    it("drops its own To and Cc and keeps the subject and message", async () => {
+      const { deps, tpl, update, email, profile, sends } = withSecondClient();
+      update({ clientSourceId: "c-initech" });
+      expect(email()).toEqual({ ...own, to: "", cc: "" });
+      await runProfile(deps, profile(tpl.sourceId), { today: "2027-01-31" });
+      expect(sends).toHaveLength(1);
+      expect(sends[0].to).toEqual(["jane@example.com"]);
+      expect(sends[0].cc ?? []).toEqual([]);
+      expect(sends[0].subject).toBe("Hosting for January");
+      expect(sends[0].text).toContain("Hi, here is your January invoice.");
+    });
+
+    it("drops them when the form sends them again with the new client", () => {
+      const { update, email } = withSecondClient();
+      update({ clientSourceId: "c-initech", email: own });
+      expect(email()).toEqual({ ...own, to: "", cc: "" });
+    });
+
+    it("keeps addresses chosen for the new client", async () => {
+      const { deps, tpl, update, email, profile, sends } = withSecondClient();
+      update({
+        clientSourceId: "c-initech",
+        email: {
+          ...own,
+          to: "billing@example.com, jane@example.com",
+          cc: "accounts@example.com; payables@example.com",
+        },
+      });
+      expect(email()).toEqual({ ...own, to: "jane@example.com", cc: "payables@example.com" });
+      await runProfile(deps, profile(tpl.sourceId), { today: "2027-01-31" });
+      expect(sends[0].to).toEqual(["jane@example.com"]);
+      expect(sends[0].cc).toEqual(["payables@example.com"]);
+    });
+
+    it("keeps its own To and Cc while the client stays the same", () => {
+      const { update, email } = withSecondClient();
+      update({ clientSourceId: "c-acme", description: "Hosting" });
+      expect(email()).toEqual(own);
+      update({ clientSourceId: "c-acme", email: own });
+      expect(email()).toEqual(own);
+    });
+  });
+
   it("refuses an address that isn't an email", () => {
     const { template } = setup();
     expect(() => template({ email: { to: "not-an-email" } })).toThrow(/isn't an email address/);
