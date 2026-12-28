@@ -148,6 +148,7 @@ import {
   FIRST_CHECK_MS,
   isCheckoutRecorded,
   rememberedCheckout,
+  rememberLinkCheckout,
   healStripeCheckoutOnView,
   settlePriorCheckout,
 } from "../payments/checkout-reconcile";
@@ -1613,6 +1614,10 @@ export const checkoutLinkCheckout = defineOp({
           ...(pricing.taxName ? { tax_name: pricing.taxName } : {}),
         },
       });
+      // If its webhook never comes, the alarm reads the session from Stripe (checkout-reconcile.ts).
+      const checkAt = Date.now() + FIRST_CHECK_MS;
+      rememberLinkCheckout(ctx.db, link.sourceId, session.id, checkAt);
+      await ctx.services.scheduleAlarm?.(checkAt);
       return { ok: true as const, url: session.url, checkoutUrl: session.url };
     } catch (err) {
       throw checkoutFailure(ctx, err, {

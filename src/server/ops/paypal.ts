@@ -384,8 +384,9 @@ async function captureForInvoice(
     // (an approved order costs nothing).
     await closeStripeCheckout(ctx, inv);
   }
-  // Held from here until PayPal says what the capture did (#659): its answer may be lost.
-  updateOrderNote(ctx, invoiceSourceId, orderId, { capturing: true });
+  // Held from here until PayPal says what the capture did (#659): its answer may be lost. One that is
+  // recorded already (a late webhook for it) holds nothing: the alarm no longer looks at it.
+  if (!already) updateOrderNote(ctx, invoiceSourceId, orderId, { capturing: true });
   let order: PayPalOrder;
   try {
     order = await captureKnowingly(paypal, orderId);

@@ -6076,7 +6076,8 @@ export function recomputeInvoiceBalances(
       .where(
         and(
           eq(autobillRetries.invoiceSourceId, invoiceSourceId),
-          inArray(autobillRetries.status, ["pending", "scheduled"]),
+          // One that is running may have been cut off, and runs again (autobill-retries.ts).
+          inArray(autobillRetries.status, ["pending", "scheduled", "running"]),
         ),
       )
       .run();
