@@ -877,6 +877,19 @@ a {
 .update-steps p {
   margin: 6px 0 0;
 }
+.update-todo {
+  display: grid;
+  gap: 14px;
+  margin: 10px 0 0;
+  padding-left: 18px;
+}
+.update-todo p {
+  margin: 4px 0 0;
+}
+.update-todo a {
+  color: var(--accent);
+  font-weight: 600;
+}
 .update-panel-help {
   margin-right: auto;
   align-self: center;

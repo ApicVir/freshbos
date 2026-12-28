@@ -30,6 +30,7 @@ import { configureDocumentAssets } from "./services/document-assets";
 import { createIdentity } from "./directory/identity";
 import type { Identity } from "./directory/identity";
 import type { RunPlugin } from "./plugins/sandbox";
+import { settleUpdateSteps } from "./update-steps";
 import type { DirectoryClient } from "./directory/service";
 
 /** Prune `app_events` and expired auth rows every this many event inserts (and once at startup). */
@@ -166,6 +167,7 @@ export function prepareDatabase(deps: Pick<AppDeps, "db" | "sqlite" | "env">): v
       err instanceof Error ? err.message : err,
     );
   }
+  settleUpdateSteps(deps);
   setMeta(deps.sqlite, CLEANED_UP_KEY, today);
 }
 

@@ -47,7 +47,7 @@ describe("update check", () => {
     t.close();
   });
 
-  it("tells owners about a newer release, asking GitHub once", async () => {
+  it("tells owners about a newer release, asking GitHub once for it and for its steps", async () => {
     const fetchMock = vi.fn(async () =>
       Response.json({
         tag_name: "v999.0.0",
@@ -59,10 +59,14 @@ describe("update check", () => {
     const first = await t.request("GET", "/api/system/update");
     expect(first.json).toMatchObject({ updateAvailable: true, latest: { version: "999.0.0" } });
     await t.request("GET", "/api/system/update");
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe(`https://api.github.com/repos${new URL(REPO_URL).pathname}/releases/latest`);
-    expect(JSON.stringify(init.headers)).not.toMatch(/example\.com|Acme/);
+    const calls = fetchMock.mock.calls as unknown as Array<[string, RequestInit]>;
+    const repo = new URL(REPO_URL).pathname;
+    expect(calls.map(([url]) => url)).toEqual([
+      `https://api.github.com/repos${repo}/releases/latest`,
+      `https://raw.githubusercontent.com${repo}/main/update-steps.json`,
+    ]);
+    for (const [, init] of calls)
+      expect(JSON.stringify(init.headers)).not.toMatch(/example\.com|Acme/);
     t.close();
   });
 
@@ -100,7 +104,7 @@ describe("update check", () => {
     expect(await update()).toMatchObject({ security: false });
     advisory("GHSA-gggg-hhhh-jjjj", "998.0.0");
     expect(await update()).toMatchObject({ security: true });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2); // the release and its steps
     const plan = (
       t.sqlite
         .prepare(

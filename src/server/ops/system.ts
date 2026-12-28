@@ -5,6 +5,13 @@ import { SECURITY_ADVISORY_WHERE_SQL } from "../../db/security-advisory-index";
 import { APP_NAME, REPO_URL } from "../../shared/app-info";
 import { APP_COMMIT, APP_REPOSITORY, APP_VERSION, compareVersions } from "../../shared/version";
 import { sendTestError } from "../observability/sentry";
+import {
+  markUpdateStepsDone,
+  parseUpdateSteps,
+  pendingUpdateSteps,
+  ReleaseVersion,
+} from "../update-steps";
+import type { UpdateStep } from "../update-steps";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -25,22 +32,27 @@ type LatestRelease = {
   publishedAt: string | null;
   name: string | null;
 };
-let releaseCache: { at: number; release: LatestRelease | null } | null = null;
+/** `steps`: what its releases ask people to do by hand (update-steps.json), read when it is newer. */
+type ReleaseCheck = { release: LatestRelease | null; steps: UpdateStep[] };
+let releaseCache: ({ at: number } & ReleaseCheck) | null = null;
 const RELEASE_TTL_MS = 12 * 60 * 60 * 1000;
 
 /** The newest published BosBooks release on GitHub (cached 12h; null when unreachable). */
 async function latestRelease(
   fetchImpl: (input: string, init?: RequestInit) => Promise<Response>,
-): Promise<LatestRelease | null> {
-  if (releaseCache && Date.now() - releaseCache.at < RELEASE_TTL_MS) return releaseCache.release;
+): Promise<ReleaseCheck> {
+  if (releaseCache && Date.now() - releaseCache.at < RELEASE_TTL_MS) return releaseCache;
   let release: LatestRelease | null = null;
-  try {
-    const repo = new URL(REPO_URL).pathname.replaceAll(/^\/|\/$/g, "");
-    const res = await fetchImpl(`https://api.github.com/repos/${repo}/releases/latest`, {
+  let steps: UpdateStep[] = [];
+  const repo = new URL(REPO_URL).pathname.replaceAll(/^\/|\/$/g, "");
+  const get = (url: string) =>
+    fetchImpl(url, {
       // Only the app name: no install, business or user details leave the Worker.
       headers: { Accept: "application/vnd.github+json", "User-Agent": APP_NAME },
       signal: AbortSignal.timeout(5000),
     });
+  try {
+    const res = await get(`https://api.github.com/repos/${repo}/releases/latest`);
     if (res.ok) {
       const json = (await res.json()) as {
         tag_name?: string;
@@ -60,8 +72,16 @@ async function latestRelease(
   } catch {
     release = null;
   }
-  releaseCache = { at: Date.now(), release };
-  return release;
+  if (release && compareVersions(release.version, APP_VERSION) > 0) {
+    try {
+      const res = await get(`https://raw.githubusercontent.com/${repo}/main/update-steps.json`);
+      if (res.ok) steps = parseUpdateSteps(await res.json());
+    } catch {
+      // The new version ships with them, and lists them once it is installed.
+    }
+  }
+  releaseCache = { at: Date.now(), release, steps };
+  return releaseCache;
 }
 
 /** Test hook: forget the cached release. */
@@ -136,16 +156,19 @@ export function updateChecksOff(vars: Record<string, unknown> | undefined): bool
  * GET /api/system/update: is a newer release out? Owners and admins only (they're the ones who can
  * update). The Worker asks GitHub, not the browser, at most every 12 hours. UPDATE_CHECK=off turns it off.
  * `security`: the newer release fixes a security advisory for this version (the banner warns).
+ * `steps`: what this business still has to do by hand (../update-steps.ts), for the running version
+ * and, when a newer release is out, up to that one.
  */
 export const updateCheck = defineOp({
   access: "session",
   run: async (ctx) => {
     const current = { version: APP_VERSION, commit: APP_COMMIT };
     const role = ctx.session?.member.role;
-    const off = updateChecksOff(ctx.env.vars);
-    if (off || (role !== "owner" && role !== "admin"))
-      return { current, latest: null, updateAvailable: false };
-    const latest = await latestRelease(ctx.services.fetch ?? fetch);
+    if (role !== "owner" && role !== "admin")
+      return { current, latest: null, updateAvailable: false, steps: [] };
+    if (updateChecksOff(ctx.env.vars))
+      return { current, latest: null, updateAvailable: false, steps: pendingUpdateSteps(ctx) };
+    const { release: latest, steps } = await latestRelease(ctx.services.fetch ?? fetch);
     const updateAvailable = Boolean(latest && compareVersions(latest.version, APP_VERSION) > 0);
     return {
       current,
@@ -154,7 +177,20 @@ export const updateCheck = defineOp({
       security: Boolean(latest && updateAvailable && fixesSecurityAdvisory(ctx, latest.version)),
       howToUpdateUrl: `${REPO_URL}/blob/main/docs/updating.md`,
       updateLinks: updateLinks(ctx.env.vars),
+      steps: pendingUpdateSteps(ctx, steps, latest?.version),
     };
+  },
+});
+
+export const UpdateStepsDoneInput = z.object({ stepsDone: ReleaseVersion }).strict();
+
+/** POST /api/system/update: this business did the steps of the releases up to `stepsDone`. */
+export const updateStepsDone = defineOp({
+  access: "session",
+  input: UpdateStepsDoneInput,
+  run: (ctx, input) => {
+    markUpdateStepsDone(ctx.sqlite, input.stepsDone);
+    return { ok: true as const };
   },
 });
 

@@ -8,33 +8,16 @@
  * update is finishing, and never offers the version that's already installed.
  */
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { ArrowUpCircle, ExternalLink, RefreshCw, ShieldAlert, X } from "lucide-react";
 import { APP_NAME } from "../../shared/app-info";
-import { APP_VERSION, versionSkew } from "../../shared/version";
-import { apiGet } from "../lib/api";
-import { useCanRead } from "../lib/can";
+import { APP_VERSION, compareVersions, versionSkew } from "../../shared/version";
+import { useUpdateInfo } from "../lib/update-info";
 import { Modal } from "./form-bits";
-
-type UpdateInfo = {
-  current: { version: string; commit: string };
-  latest: { version: string; url: string; publishedAt: string | null; name: string | null } | null;
-  updateAvailable: boolean;
-  /** The newer release fixes a security advisory for this version. */
-  security?: boolean;
-  howToUpdateUrl?: string;
-  /** This copy's Update Freshbos pull request and workflow, when the repository is known. */
-  updateLinks?: { pullRequest: string; runWorkflow: string; compare?: string } | null;
-};
+import { UpdateStepList } from "./UpdateSteps";
 
 const DISMISS_KEY = "bosbooks:update-dismissed";
-/** How often to ask again while the server finishes an update. */
-const UPDATING_REFETCH_MS = 30_000;
 
 export function UpdateBanner({ role }: { role: string | undefined }) {
-  // Owners, and admins whose Settings module is on (src/shared/api-permissions.ts).
-  const canRead = useCanRead();
-  const canUpdate = (role === "owner" || role === "admin") && canRead("/api/system/update");
   const [panelOpen, setPanelOpen] = useState(false);
   const [dismissed, setDismissed] = useState(() => {
     try {
@@ -43,18 +26,8 @@ export function UpdateBanner({ role }: { role: string | undefined }) {
       return "";
     }
   });
-  const { data } = useQuery({
-    queryKey: ["system-update"],
-    queryFn: () => apiGet<UpdateInfo>("/api/system/update"),
-    enabled: canUpdate,
-    staleTime: 12 * 60 * 60 * 1000,
-    retry: false,
-    refetchInterval: (query) =>
-      versionSkew(APP_VERSION, query.state.data?.current.version) === "server-updating"
-        ? UPDATING_REFETCH_MS
-        : false,
-  });
-  const skew = canUpdate ? versionSkew(APP_VERSION, data?.current.version) : null;
+  const data = useUpdateInfo(role);
+  const skew = versionSkew(APP_VERSION, data?.current.version);
   if (skew)
     return (
       <div className="update-banner" role="status">
@@ -86,10 +59,11 @@ export function UpdateBanner({ role }: { role: string | undefined }) {
         )}
       </div>
     );
-  if (!canUpdate || !data?.updateAvailable || !data.latest || dismissed === data.latest.version)
-    return null;
+  if (!data?.updateAvailable || !data.latest || dismissed === data.latest.version) return null;
   const latest = data.latest;
   const links = data.updateLinks;
+  // The installed ones are in the banner of ./UpdateSteps.tsx.
+  const coming = (data.steps ?? []).filter((s) => compareVersions(s.version, APP_VERSION) > 0);
   const dismiss = () => {
     try {
       localStorage.setItem(DISMISS_KEY, latest.version);
@@ -208,6 +182,13 @@ export function UpdateBanner({ role }: { role: string | undefined }) {
                 </p>
               ) : null}
             </li>
+            {coming.length > 0 ? (
+              <li>
+                <strong>Do {coming.length === 1 ? "this" : "these"} by hand</strong>
+                <p>{APP_NAME} can&apos;t do this part. It reminds you after the update.</p>
+                <UpdateStepList steps={coming} />
+              </li>
+            ) : null}
           </ol>
           <p className="muted update-panel-note">
             Before your data updates, {APP_NAME} saves a restore point. If you need to undo the

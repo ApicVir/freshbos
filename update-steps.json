@@ -1,0 +1,32 @@
+{
+  "steps": [
+    {
+      "version": "0.8.54",
+      "for": "stripe",
+      "title": "Add three events to your Stripe webhook",
+      "text": "In Stripe, open your webhook endpoint and add `charge.dispute.created`, `charge.dispute.funds_withdrawn` and `charge.dispute.funds_reinstated`. Without them, BosBooks isn't told when a client disputes a payment, and the invoice stays marked as paid. If you've skipped other updates too, check that your webhook has the rest of the list.",
+      "doc": "docs/configuration.md#stripe"
+    },
+    {
+      "version": "0.8.51",
+      "for": "recurring-recipients",
+      "title": "Check who your recurring invoices go to",
+      "text": "At least one recurring template emails an address that isn't its client's. If you changed a template's client before 0.8.51, its invoices can still go to the previous client. Open Invoices → Recurring Templates, find the ones marked \"Emails an address that isn't…\", and correct To and Cc. Leave any address you put there on purpose.",
+      "doc": "docs/recurring-invoices.md"
+    },
+    {
+      "version": "0.8.39",
+      "for": "freshbooks",
+      "title": "Import from FreshBooks again",
+      "text": "An import made before 0.8.39 can have sales tax that's slightly off, unused credits that are too low, and invoices whose client is missing. If you still have your FreshBooks account, import again and tick \"Overwrite records imported earlier\". That also replaces changes you made in BosBooks to imported records, so skip this if you'd rather keep them.",
+      "doc": "docs/importing-from-freshbooks.md#re-running-the-import"
+    },
+    {
+      "version": "0.8.7",
+      "for": "paypal",
+      "title": "Check the events on your PayPal webhook",
+      "text": "In the PayPal Developer Dashboard, open your app's webhook and add `PAYMENT.REFUND.FAILED`, and `CHECKOUT.ORDER.APPROVED` if it's missing. Without the first, a PayPal refund that fails doesn't put the money back on the client's credit. Without the second, a client who approves a payment and then closes the page may never be charged.",
+      "doc": "docs/configuration.md#paypal"
+    }
+  ]
+}
