@@ -126,7 +126,8 @@ describe.each([
       if (want.row) {
         expect(shown).toContain("Tax A (10%)");
         expect(shown).toContain(want.row);
-      } else expect(shown).not.toContain("Tax A");
+        // The tax is named under its line, not as a row in the totals.
+      } else expect(shown.replaceAll("Taxes: Tax A (10%)", "")).not.toContain("Tax A");
     }
   });
 });
