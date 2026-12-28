@@ -293,7 +293,11 @@ export function ClientCreditsPanel({
         getVisibilityState={() => 0}
         showArchivedToggle={false}
         resourceLabel="Credits"
-        emptyMessage={`${clientName} has no credit. Overpayments on their invoices are added here automatically.`}
+        emptyMessage={
+          mine.length === 0
+            ? `${clientName} has no credit. Overpayments on their invoices are added here automatically.`
+            : undefined
+        }
       />
 
       {applying ? (

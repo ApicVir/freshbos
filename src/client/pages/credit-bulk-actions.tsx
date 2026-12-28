@@ -94,6 +94,7 @@ export function useCreditBulkActions() {
     {
       label: "Print",
       icon: <Printer size={13} />,
+      isVisible: (selected) => !selected.some(isDeleted),
       onClick: (selected) => {
         if (selected.length > MAX_PRINT) {
           toast(`Print up to ${MAX_PRINT} credits at once`, "default");
