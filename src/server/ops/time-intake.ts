@@ -8,12 +8,13 @@
  */
 import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { timeEntries } from "../../db/schema";
+import { invoices, timeEntries } from "../../db/schema";
 import { isRealIsoDay } from "../../shared/iso-date";
 import { oneAtATime } from "../payments/charge-lock";
+import { isRetainerTime, lockedRetainerExcessInvoice } from "../repositories/retainer-usage";
 import { isOwnTimeEntry } from "../services/record-scope";
 import { createResource, remove, update } from "./domain-resources";
-import { assertVisible, scopeOf } from "./record-scope";
+import { scopeOf } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -83,27 +84,31 @@ export const putDay = defineOp({
     const forget = sqlite.prepare(
       "DELETE FROM time_intake_links WHERE user_source_id = ? AND source = ? AND external_id = ?",
     );
-    const entryExists = (sourceId: string, writing: boolean) => {
-      const entry = ctx.db
-        .select()
-        .from(timeEntries)
-        .where(eq(timeEntries.sourceId, sourceId))
-        .get();
-      if (!entry) return false;
-      if (writing) {
-        assertVisible(ctx, "timeEntries", entry);
-        if (!isOwnTimeEntry(scopeOf(ctx), entry))
-          throw new OpError(409, "This time now belongs to another team member.");
-        // Manual edits allow notes on invoices and changes to retainer time. Sync leaves both alone.
-        if (entry.billed)
-          throw new OpError(
-            409,
-            entry.invoiceSourceId
-              ? "Time billed on invoices can't be changed or removed. Remove it from the invoice first."
-              : "This time is billed. Mark it unbilled first.",
-          );
-      }
-      return true;
+    const entryOf = (sourceId: string) =>
+      ctx.db.select().from(timeEntries).where(eq(timeEntries.sourceId, sourceId)).get();
+    type Entry = NonNullable<ReturnType<typeof entryOf>>;
+    const assertOwn = (entry: Entry) => {
+      if (!isOwnTimeEntry(scopeOf(ctx), entry))
+        throw new OpError(409, "This time now belongs to another team member.");
+    };
+    /** Stricter than an edit by hand, which may still change the note of billed time. */
+    const assertUnbilled = (entry: Entry) => {
+      const invoiceId = entry.invoiceSourceId ?? lockedRetainerExcessInvoice(ctx.db, entry);
+      // Time on a retainer is marked billed as it's logged, and stays editable until then.
+      if (!entry.billed || (!invoiceId && isRetainerTime(entry))) return;
+      const invoice =
+        invoiceId &&
+        ctx.db
+          .select({ number: invoices.invoiceNumber })
+          .from(invoices)
+          .where(eq(invoices.sourceId, invoiceId))
+          .get();
+      throw new OpError(
+        409,
+        invoice
+          ? `This time is billed on invoice ${invoice.number || invoiceId}, so it can't change. Remove it from the invoice (or delete the invoice) first.`
+          : "This time is marked billed, so it can't change. Mark it unbilled first.",
+      );
     };
 
     const put = async (
@@ -122,17 +127,27 @@ export const putDay = defineOp({
         return { status: "added", timeEntrySourceId: sourceId };
       }
       const sourceId = link.time_entry_source_id;
-      const changed = link.sent_json !== sent;
+      const entry = entryOf(sourceId);
       // Deleted in BosBooks by someone: the app doesn't bring it back.
-      if (!entryExists(sourceId, changed || link.day !== day)) return { status: "deleted_here" };
-      if (changed) await update.run(ctx, { resource: "timeEntries", sourceId, body });
+      if (!entry) return { status: "deleted_here" };
+      const changed = link.sent_json !== sent;
+      if (changed) {
+        assertOwn(entry);
+        assertUnbilled(entry);
+        await update.run(ctx, { resource: "timeEntries", sourceId, body });
+      }
+      // After the entry: if this fails, the next send makes the same change again.
       if (changed || link.day !== day) saveLink.run(user, source, externalId, day, sourceId, sent);
       return { status: changed ? "changed" : "unchanged", timeEntrySourceId: sourceId };
     };
 
     const takeOut = async (link: Link): Promise<Outcome> => {
       const sourceId = link.time_entry_source_id;
-      if (entryExists(sourceId, true)) await remove.run(ctx, { resource: "timeEntries", sourceId });
+      const entry = entryOf(sourceId);
+      if (entry) {
+        assertOwn(entry);
+        await remove.run(ctx, { resource: "timeEntries", sourceId });
+      }
       forget.run(user, source, link.external_id);
       return { status: "removed", timeEntrySourceId: sourceId };
     };

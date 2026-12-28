@@ -138,16 +138,17 @@ describe("PUT /api/time-intake/:source/:day", () => {
     // The same day again is no news.
     expect(statuses(await send([draft()]))).toEqual({ a1: "unchanged" });
 
-    expect(statuses(await send([{ ...draft(), note: "New description" }]))).toEqual({
-      a1: "refused",
-    });
+    const renamed = await send([{ ...draft(), note: "New description" }]);
+    expect(renamed.json.data).toMatchObject([
+      { status: "refused", error: expect.stringMatching(/billed on invoice \d+/) },
+    ]);
     expect(await time()).toMatchObject([{ note: draft().note }]);
 
     const changed = await send([{ ...draft(), duration: 9000 }, call()]);
     expect(changed.status).toBe(200);
     expect(changed.json.data[0]).toMatchObject({
       status: "refused",
-      error: expect.stringMatching(/billed on invoice/),
+      error: expect.stringMatching(/billed on invoice \d+/),
     });
     expect(statuses(changed)).toEqual({ a1: "refused", a2: "added" });
 
@@ -159,15 +160,48 @@ describe("PUT /api/time-intake/:source/:day", () => {
     });
   });
 
-  it("keeps time billed to a retainer even when the sender clears the day", async () => {
+  it("carries corrections over to retainer time, which is marked billed as it's logged", async () => {
     const clientSourceId = await add("clients", { organization: "Paper Mill" });
     await add("retainers", { clientSourceId, amount: "100.00", startDate: "2099-01-01" });
     const day = "2099-01-02";
     const entry = { externalId: "a1", clientSourceId, startedAt: day, duration: 600 };
     await send([entry], day);
     expect(await time()).toMatchObject([{ billed: true }]);
-    expect(statuses(await send([], day))).toEqual({ a1: "refused" });
-    expect(await time()).toHaveLength(1);
+    expect(statuses(await send([{ ...entry, duration: 1200 }], day))).toEqual({ a1: "changed" });
+    expect(await time()).toMatchObject([{ billed: true, duration: 1200 }]);
+    expect(statuses(await send([], day))).toEqual({ a1: "removed" });
+    expect(await time()).toEqual([]);
+  });
+
+  it("leaves retainer time alone once the period's excess hours are invoiced", async () => {
+    const clientSourceId = await add("clients", { organization: "Paper Mill" });
+    const retainer = await add("retainers", {
+      clientSourceId,
+      amount: "500",
+      period: "month",
+      startDate: "2026-11-01",
+      hoursBudget: "10",
+      rateAmount: "100",
+    });
+    const long = {
+      ...call(),
+      projectSourceId: null,
+      clientSourceId,
+      billable: true,
+      duration: 12 * 3600,
+    };
+    await send([long]);
+    const invoiced = await t.request(
+      "POST",
+      `/api/resources/retainers/${retainer}/actions/invoice_excess`,
+      { periodStart: "2026-11-01" },
+    );
+    expect(invoiced.status, JSON.stringify(invoiced.json)).toBeLessThan(300);
+    for (const day of [[{ ...long, note: "Renamed" }], [{ ...long, duration: 3600 }], []])
+      expect((await send(day)).json.data).toMatchObject([
+        { status: "refused", error: expect.stringMatching(/billed on invoice \d+/) },
+      ]);
+    expect(await time()).toMatchObject([{ note: call().note, duration: 12 * 3600 }]);
   });
 
   it("reports an entry it can't take, and takes it once that is fixed", async () => {
@@ -188,6 +222,26 @@ describe("PUT /api/time-intake/:source/:day", () => {
     expect(await time()).toEqual([]);
     t.sqlite.exec("DROP TRIGGER no_link");
     expect(statuses(await send([draft()]))).toEqual({ a1: "added" });
+  });
+
+  it("puts itself right on the next send when a link couldn't be saved", async () => {
+    const failing = async (write: "INSERT" | "DELETE", entries: unknown[]) => {
+      t.sqlite
+        .prepare(
+          `CREATE TRIGGER no_link BEFORE ${write} ON time_intake_links BEGIN SELECT RAISE(ABORT, 'x'); END`,
+        )
+        .run();
+      expect((await send(entries)).status).toBe(500);
+      t.sqlite.exec("DROP TRIGGER no_link");
+    };
+    const longer = { ...draft(), duration: 7200 };
+    await send([draft()]);
+    await failing("INSERT", [longer]);
+    expect(statuses(await send([longer]))).toEqual({ a1: "changed" });
+    expect(await time()).toMatchObject([{ duration: 7200 }]);
+    await failing("DELETE", []);
+    expect(statuses(await send([]))).toEqual({ a1: "removed" });
+    expect(await time()).toEqual([]);
   });
 
   it("refuses a day it can't read, and changes nothing", async () => {
