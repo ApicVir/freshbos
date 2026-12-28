@@ -4,12 +4,29 @@ import { canRequest, sessionPermissions } from "../lib/can";
 import { notify } from "../lib/notify";
 
 let lastError = { msg: "", at: 0 };
+const abandonedLoads = new WeakSet<Promise<unknown>>();
 
 /**
  * A refresh after a save starts a first load over too. React Query only does that for a query that
  * has data already: the answer on its way, read before the save, would stay on the page.
  */
 class AppQueryClient extends QueryClient {
+  override invalidateQueries(...args: Parameters<QueryClient["invalidateQueries"]>): Promise<void> {
+    const [filters, options] = args;
+    // Inactive lists aren't refetched. Discard their stale answer and let the next visit load them.
+    if (options?.cancelRefetch !== false && filters?.refetchType !== "none")
+      for (const query of this.getQueryCache().findAll(filters)) {
+        if (
+          query.state.data === undefined &&
+          query.promise &&
+          abandonedLoads.has(query.promise) &&
+          !query.isActive()
+        )
+          void query.cancel({ revert: true });
+      }
+    return super.invalidateQueries(...args);
+  }
+
   override refetchQueries(...args: Parameters<QueryClient["refetchQueries"]>): Promise<void> {
     const [filters, options] = args;
     if (options?.cancelRefetch !== false)
@@ -57,6 +74,17 @@ export const queryClient: QueryClient = new AppQueryClient({
       },
     },
   },
+});
+
+// Track the request a page left behind so a standalone fetchQuery or prefetchQuery can finish.
+queryClient.getQueryCache().subscribe(({ type, query }) => {
+  if (
+    (type === "observerRemoved" || type === "observerOptionsUpdated") &&
+    query.state.fetchStatus !== "idle" &&
+    query.promise &&
+    !query.isActive()
+  )
+    abandonedLoads.add(query.promise);
 });
 
 // The app shows its own "Can't reach the server" screen without a business profile, and keeps the

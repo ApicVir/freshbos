@@ -40,3 +40,30 @@ it("leaves a first load alone that the save doesn't touch", async () => {
   expect(queryFn).toHaveBeenCalledTimes(1);
   stop();
 });
+
+it.each(["unmounted", "disabled"])("reloads a list %s before a save on return", async (mode) => {
+  const queryKey = ["resources", "invoices", { search: "paper" }];
+  let balance = "100.00";
+  const queryFn = vi.fn(async () => balance);
+  const options = { queryKey, queryFn };
+  const search = new QueryObserver(queryClient, options);
+  let stop = search.subscribe(() => {});
+  if (mode === "unmounted") stop();
+  else search.setOptions({ ...options, enabled: false });
+  balance = "0.00";
+  await queryClient.invalidateQueries({ queryKey: ["resources", "invoices"] });
+  expect(queryFn).toHaveBeenCalledTimes(1);
+
+  if (mode === "unmounted") stop = search.subscribe(() => {});
+  else search.setOptions(options);
+  await vi.waitFor(() => expect(search.getCurrentResult().fetchStatus).toBe("idle"));
+  expect(search.getCurrentResult().data).toBe("0.00");
+  stop();
+});
+
+it("lets a standalone fetchQuery finish during a save", async () => {
+  const queryKey = ["resources", "invoices"];
+  const waiting = queryClient.fetchQuery({ queryKey, queryFn: async () => "invoices" });
+  await queryClient.invalidateQueries({ queryKey });
+  await expect(waiting).resolves.toBe("invoices");
+});
