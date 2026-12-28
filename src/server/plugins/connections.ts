@@ -29,8 +29,8 @@ import { findPlugin } from "./catalog";
 import type { Plugin } from "./manifest";
 
 const EVERY_MS = 60 * 60 * 1000;
-/** How far back a change in the other app is noticed. */
-const DAYS_BACK = 30;
+/** Business calendar days to sync, including today. */
+const SYNC_DAYS = 30;
 const MAX_NOTES_BYTES = 256 * 1024;
 
 type Row = {
@@ -187,7 +187,7 @@ async function run(
 
   const { timezone } = loadReportBusinessInfo(services.db);
   const today = businessToday({ timezone });
-  const first = addDays(today, -DAYS_BACK);
+  const first = addDays(today, 1 - SYNC_DAYS);
   const projects = manifest.permissions.includes("projects:read")
     ? ((await list.run(ctx, { resource: "projects" })) as { data: Array<Record<string, any>> }).data
         .filter((p) => p.active && !p.complete)

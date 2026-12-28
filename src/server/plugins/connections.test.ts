@@ -82,7 +82,7 @@ describe("a connected plugin", () => {
           client: { id: expect.any(String), name: "Harbor Light Cafe" },
         },
       ],
-      from: "2026-10-05T00:00:00Z",
+      from: "2026-10-06T00:00:00Z",
       to: "2026-11-07T00:00:00Z",
       state: null,
       settings: { workspace: "Main" },
@@ -142,11 +142,12 @@ describe("a connected plugin", () => {
       entries: [
         entry(),
         entry(),
-        entry({ externalId: "old", startedAt: "2026-10-05T12:00:00Z" }),
+        entry({ externalId: "old", startedAt: "2026-10-07T03:59:59Z" }),
+        entry({ externalId: "first", startedAt: "2026-10-07T04:00:00Z" }),
         entry({ externalId: "tomorrow", startedAt: "2026-11-06T12:00:00Z" }),
       ],
     });
-    expect((await sync()).lastReport).toMatchObject({ added: 1 });
+    expect((await sync()).lastReport).toMatchObject({ added: 2 });
   });
 
   it("says why time wasn't accepted, once per reason", async () => {
