@@ -17,6 +17,8 @@ import {
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
 import { overlappingTextBoxes, pdfTextBoxes } from "./pdf-test-text";
 import type { PdfTextBox } from "./pdf-test-text";
+import { encodePngRgb } from "./services/document-logo";
+import { parsePng } from "./services/pdf-image";
 import { DOCUMENT_LANGUAGES, documentTranslator } from "../shared/document-i18n";
 
 let t: ReturnType<typeof createTestApp> | undefined;
@@ -122,6 +124,29 @@ function check(bytes: Uint8Array | Buffer | null, what: string): PdfTextBox[] {
 }
 
 describe("PDF text fitting", () => {
+  it("keeps payment terms on the page with a Modern banner and a full billing address", async () => {
+    const t = await setup("en");
+    const brand = await t.request("PUT", "/api/settings/brand", { template: "band", font: "mono" });
+    expect(brand.status).toBe(200);
+    t.db
+      .update(clients)
+      .set({
+        pStreet2: "Accounts Payable Department, Building West",
+        pProvince: "Hessen",
+        pCode: "60311",
+        phone: "+49 69 555 0100",
+        vatNumber: "DE123456789",
+        email: "accounts.payable.department@example.com",
+      })
+      .run();
+    const banner = await parsePng(
+      await encodePngRgb({ width: 4, height: 1, rgb: new Uint8Array(12) }),
+    );
+    expect(banner).toBeTruthy();
+    const boxes = check(generateInvoicePdfBuffer(t.db, "i1", { banner }), "Modern with banner");
+    expect(boxes.find((b) => b.text === "Net 92")?.y).toBeGreaterThanOrEqual(64);
+  });
+
   it("shows a time line's quantity to four decimals, without repricing it", async () => {
     const t = await setup("en");
     const lines = [
@@ -143,73 +168,91 @@ describe("PDF text fitting", () => {
   });
 
   for (const language of DOCUMENT_LANGUAGES) {
-    it(`keeps every text run apart and on the page (${language})`, async () => {
-      const t = await setup(language);
-      const invoice = check(generateInvoicePdfBuffer(t.db, "i1"), `${language} invoice`);
-      check(generateEstimatePdfBuffer(t.db, "e1"), `${language} estimate`);
-      const proposal = check(generateEstimatePdfBuffer(t.db, "e2"), `${language} proposal`);
-      const statement = check(
-        generateClientStatementPdfBuffer(t.db, "c1"),
-        `${language} statement`,
-      );
-      check(
-        generateAgreementPdfBuffer(t.db, {
-          sourceId: "a1",
-          number: "AGR-0001",
-          title: "Rahmenvertrag über die Erbringung von Beratungs- und Entwicklungsleistungen",
-          contentHtml: "<p>Die Parteien vereinbaren Folgendes.</p>",
-          contentHash: "a".repeat(64),
-          language,
-          clientName: LONG_ORG,
-          effectiveDate: "2026-10-01",
-          signers: [
-            {
-              name: "Jane Example-Doppelname-Mustermann von und zu Beispielhausen",
-              email: "jane.example-doppelname-mustermann@example.com",
-              signedAt: "2026-10-02T10:11:12Z",
-              type: "typed",
-              text: "Jane Example-Doppelname-Mustermann von und zu Beispielhausen",
-              image: null,
-            },
-          ],
-          countersign: null,
-          events: [
-            {
-              at: "2026-10-02T10:11:12Z",
-              text: "Signed by Jane Example-Doppelname-Mustermann",
-              details: "203.0.113.7 · Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
-            },
-          ],
-        }),
-        `${language} agreement`,
-      );
-      // Header labels keep their size: they wrap rather than shrink.
-      for (const [what, boxes] of [
-        ["invoice", invoice],
-        ["proposal", proposal],
-        ["statement", statement],
-      ] as const) {
-        // The labels at the top of the first page, up to the lines: every word of each at full size.
-        const T = documentTranslator(language);
-        const keys = {
-          invoice: ["billedTo", "dateOfIssue", "dueDate", "paymentTermsLabel", "invoiceNumber"],
-          proposal: ["preparedFor", "dateOfIssue", "validUntil", "proposalNumber", "proposalTotal"],
-          statement: ["statementFor", "statementDate", "totalInvoiced", "totalPaid", "balanceDue"],
-        } as const;
-        const labels = boxes.filter((b) => b.page === 1 && !b.bold && b.fontSize === 8.6);
-        const text = labels.map((l) => l.text).join(" ");
-        for (const key of keys[what])
-          for (const word of T(key).split(/[\s-]+/))
-            expect(text, `${what}: ${key}`).toContain(word);
-      }
-    });
+    it.each(["simple", "band", "classic"])(
+      `keeps every text run apart and on the page (${language}, %s)`,
+      async (template) => {
+        const t = await setup(language);
+        expect((await t.request("PUT", "/api/settings/brand", { template })).status).toBe(200);
+        const invoice = check(generateInvoicePdfBuffer(t.db, "i1"), `${language} invoice`);
+        check(generateEstimatePdfBuffer(t.db, "e1"), `${language} estimate`);
+        const proposal = check(generateEstimatePdfBuffer(t.db, "e2"), `${language} proposal`);
+        const statement = check(
+          generateClientStatementPdfBuffer(t.db, "c1"),
+          `${language} statement`,
+        );
+        check(
+          generateAgreementPdfBuffer(t.db, {
+            sourceId: "a1",
+            number: "AGR-0001",
+            title: "Rahmenvertrag über die Erbringung von Beratungs- und Entwicklungsleistungen",
+            contentHtml: "<p>Die Parteien vereinbaren Folgendes.</p>",
+            contentHash: "a".repeat(64),
+            language,
+            clientName: LONG_ORG,
+            effectiveDate: "2026-10-01",
+            signers: [
+              {
+                name: "Jane Example-Doppelname-Mustermann von und zu Beispielhausen",
+                email: "jane.example-doppelname-mustermann@example.com",
+                signedAt: "2026-10-02T10:11:12Z",
+                type: "typed",
+                text: "Jane Example-Doppelname-Mustermann von und zu Beispielhausen",
+                image: null,
+              },
+            ],
+            countersign: null,
+            events: [
+              {
+                at: "2026-10-02T10:11:12Z",
+                text: "Signed by Jane Example-Doppelname-Mustermann",
+                details: "203.0.113.7 · Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+              },
+            ],
+          }),
+          `${language} agreement`,
+        );
+        // Header labels keep their size: they wrap rather than shrink.
+        for (const [what, boxes] of [
+          ["invoice", invoice],
+          ["proposal", proposal],
+          ["statement", statement],
+        ] as const) {
+          // The labels at the top of the first page, up to the lines: every word of each at full size.
+          const T = documentTranslator(language);
+          const keys = {
+            invoice: ["billedTo", "dateOfIssue", "dueDate", "paymentTermsLabel", "invoiceNumber"],
+            proposal: [
+              "preparedFor",
+              "dateOfIssue",
+              "validUntil",
+              "proposalNumber",
+              "proposalTotal",
+            ],
+            statement: [
+              "statementFor",
+              "statementDate",
+              "totalInvoiced",
+              "totalPaid",
+              "balanceDue",
+            ],
+          } as const;
+          const labels = boxes.filter((b) => b.page === 1 && b.fontSize === 8.6);
+          const text = labels.map((l) => l.text).join(" ");
+          // Classic shows the client's address without a label, as on the page.
+          for (const key of keys[what].slice(template === "classic" ? 1 : 0))
+            for (const word of T(key).split(/[\s-]+/))
+              expect(text, `${what}: ${key}`).toContain(word);
+        }
+      },
+    );
   }
 
   it.each([
-    ["modern", "Fälligkeitsdatum"],
-    ["classic", "FÄLLIGKEITSDATUM"],
-    ["simple", "Fälligkeitsdatum"],
-  ])("draws the labels as the %s page does: %s, regular weight", async (templateStyle, label) => {
+    ["modern", false],
+    ["simple", false],
+    ["classic", false],
+    ["band", true],
+  ])("draws the labels as the %s page does (bold: %s)", async (templateStyle, bold) => {
     const t = await setup("de");
     const raw = t.db.select().from(invoices).get()!.rawJson as object;
     const style = { templateStyle, styleOverride: true };
@@ -218,17 +261,17 @@ describe("PDF text fitting", () => {
       .set({ rawJson: { ...raw, ...style }, notes: "Danke!", terms: "30 Tage" })
       .run();
     const boxes = check(generateInvoicePdfBuffer(t.db, "i1"), templateStyle);
-    const labels = boxes.filter((b) => b.text === label);
+    const labels = boxes.filter((b) => b.text === "Fälligkeitsdatum");
     expect(labels).toHaveLength(1);
-    expect(labels[0].bold).toBe(false);
-    // The amount at the top is larger and regular; the one at the bottom is bold.
+    expect(labels[0].bold).toBe(bold);
+    // The amount at the top is larger, and regular except in Classic; the one at the bottom is bold.
     const amounts = boxes.filter((b) => b.text.includes("999.999.999,99"));
-    expect(amounts.find((b) => b.fontSize > 10)?.bold).toBe(false);
+    expect(amounts.find((b) => b.fontSize > 10)?.bold).toBe(templateStyle === "classic");
     expect(amounts.at(-1)?.bold).toBe(true);
     // Notes and terms stand side by side, as on the page.
     const [notes, terms] = ["Danke!", "30 Tage"].map((s) => boxes.find((b) => b.text === s)!);
     expect(terms.y).toBe(notes.y);
-    expect(terms.x).toBeGreaterThan(notes.x + 200);
+    expect(terms.x).toBeGreaterThan(notes.x + (templateStyle === "band" ? 140 : 200));
   });
 
   it("breaks a long unbroken line description (a pasted link) inside its column, losing none of it", async () => {
