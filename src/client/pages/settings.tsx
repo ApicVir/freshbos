@@ -2854,7 +2854,10 @@ export function SettingsDetailPage() {
               <code>mandate.updated</code>; clients adding a card or bank account without paying
               also need <code>setup_intent.succeeded</code> and{" "}
               <code>setup_intent.setup_failed</code>. Refunds need <code>charge.refunded</code>,{" "}
-              <code>refund.updated</code> and <code>refund.failed</code>.
+              <code>refund.updated</code> and <code>refund.failed</code>; payments a client disputes
+              with their bank need <code>charge.dispute.created</code>,{" "}
+              <code>charge.dispute.funds_withdrawn</code> and{" "}
+              <code>charge.dispute.funds_reinstated</code>.
             </div>
 
             <fieldset disabled={!canEditGatewayKeys} style={{ display: "contents" }}>
