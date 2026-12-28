@@ -282,7 +282,8 @@ export function apiLineFromPaper(
     taxName2: l.taxName2 ?? null,
     taxPercent2: l.taxPercent2 ?? 0,
     taxRate2: l.taxPercent2 ?? 0,
-    ...(l.compoundedTax ? { compoundedTax: true } : {}),
+    // A write-off reverses the saved taxes even if a tax has since become compound.
+    compoundedTax: Boolean(l.compoundedTax),
     modernTimeEntries: l.modernTimeEntries ?? [],
     expenseSourceId: l.expenseSourceId ?? null,
     ...(l.projectSourceId ? { projectSourceId: l.projectSourceId } : {}),

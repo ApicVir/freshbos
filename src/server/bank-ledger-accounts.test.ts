@@ -98,6 +98,67 @@ const CARD = "Cards Payable (2100) — Card (2222) (2100-1)";
 const COST = "Operating Expenses (6000) — Uncategorized Expenses";
 
 describe("balances per bank account and card", () => {
+  it("posts each part of a payment on its bank date, once, and respects the first line's lock", async () => {
+    const checking = await bankAccount("Checking");
+    await ownAccount(checking);
+    const client = await add("clients", { organization: "Tamarack Press" });
+    const invoice = await add("invoices", {
+      clientSourceId: client.sourceId,
+      createDate: "2026-03-01",
+      status: "sent",
+      lines: [{ name: "Print", qty: 1, unitCost: 120 }],
+    });
+    const pay = await add("payments", {
+      invoiceSourceId: invoice.sourceId,
+      amount: "100.00",
+      date: "2026-03-10",
+    });
+    const a = await line(checking, "2026-03-31", -99.99);
+    const b = await line(checking, "2026-04-01", -0.01);
+    const group = () =>
+      api("POST", `banking/transactions/${b}/match-several`, {
+        additionalTransactionIds: [a],
+        records: [{ type: "payment", sourceId: pay.sourceId }],
+      });
+    await lock("2026-03-31");
+    expect(await statusOf(group())).toBe(409);
+    expect(balances()[CHECKING]).toBeUndefined();
+    await lock(null);
+    await group();
+    expect(balances("2026-03-31")[CHECKING]).toBe(99.99);
+    expect(balances()[CHECKING]).toBe(100);
+    expect(balances()["Cash (1000)"]).toBeUndefined();
+    expect(report("balance-sheet").rows.find((r) => r.label.includes("Checking"))?.cells[0]).toBe(
+      100,
+    );
+    const gl = report("general-ledger").rows;
+    const end = gl.findIndex((r) => r.kind === "subtotal" && r.label.includes("Checking"));
+    expect(gl.slice(end - 2, end + 1).map((r) => r.cells.slice(1))).toEqual([
+      [99.99, "", 99.99],
+      [0.01, "", 100],
+      [100, 0, 100],
+    ]);
+    await lock("2026-03-31");
+    expect(await statusOf(api("POST", `banking/transactions/${b}/unmatch`))).toBe(409);
+    await lock(null);
+    const next = await add("clients", { organization: "Spruce Studio" });
+    await api("PUT", `resources/invoices/${invoice.sourceId}`, { clientSourceId: next.sourceId });
+    await api("POST", `clients/${client.sourceId}/merge`, { duplicateSourceId: next.sourceId });
+    expect(await statusOf(api("DELETE", `resources/invoices/${invoice.sourceId}`))).toBe(409);
+    expect(balances()[CHECKING]).toBe(100);
+    const path = `resources/payments/${pay.sourceId}`;
+    await api("PUT", path, { amount: "90.00" });
+    expect(balances()[CHECKING]).toBeUndefined();
+    await api("PUT", path, { amount: "100.00" });
+    await group();
+    await api("DELETE", path);
+    expect(balances()[CHECKING]).toBeUndefined();
+    await match(b, "transfer");
+    await api("POST", path + "/actions/undelete", {});
+    expect((await api("GET", `resources/bankTransactions/${a}`)).status).toBe("unmatched");
+    expect(balances()[CHECKING]).toBe(0.01);
+  });
+
   it("checks both balances when a bank account changes currency", async () => {
     const id = await bankAccount("Checking");
     const edit = (body: unknown) => api("PUT", `resources/bankConnections/${id}`, body);
@@ -128,6 +189,31 @@ describe("balances per bank account and card", () => {
     expect(app.db.select().from(expenses).all()).toHaveLength(2);
     for (const id of [tx, second])
       expect((await api("GET", `resources/bankTransactions/${id}`)).status).toBe("unmatched");
+  });
+
+  it("doesn't book retained expenses again after Unmatch", async () => {
+    const bank = await bankAccount("Checking");
+    await api("POST", "banking/import-statement", {
+      bankConnectionSourceId: bank,
+      filename: "statement.csv",
+      content: "Date,Description,Amount\n2026-02-01,Juniper Paper,-50.00",
+    });
+    const [charge] = app.db.select().from(bankTransactions).all();
+    expect(charge!.matchedExpenseSourceId).toBeTruthy();
+    const split = await line(bank, "2026-02-02", 70);
+    await matchSeveral(split, [
+      { type: "expense", sourceId: await expense("2026-02-02", 30) },
+      { type: "expense", sourceId: await expense("2026-02-02", 40) },
+    ]);
+    for (const id of [charge!.sourceId, split])
+      await api("POST", `banking/transactions/${id}/unmatch`);
+    const preview = await api("POST", "apps/expense-categorizer/run", { dryRun: true });
+    expect.soft(preview.createdExpensesCount).toBe(0);
+    await api("POST", `banking/connections/${bank}/sync`);
+    expect(app.db.select().from(expenses).all()).toHaveLength(3);
+    for (const tx of app.db.select().from(bankTransactions).all())
+      expect(tx).toMatchObject({ status: "unmatched", matchedExpenseSourceId: null });
+    await match(charge!.sourceId, "expense", charge!.matchedExpenseSourceId!);
   });
 
   it("keeps the match of an imported expense when its currency is only filled in", async () => {
@@ -571,6 +657,34 @@ describe("a new bank account or card (#832)", () => {
 });
 
 describe("choosing the account", () => {
+  it("refuses to move a bank line without editing it or breaking its match", async () => {
+    const checking = await bankAccount("Checking");
+    const savings = await bankAccount("Savings", "savings", "2222");
+    const tx = await line(checking, "2026-04-05", 40);
+    const id = await expense("2026-04-05", 40);
+    await match(tx, "expense", id);
+    const path = `resources/bankTransactions/${tx}`;
+    for (const change of [
+      { bankConnectionSourceId: savings },
+      { bankConnectionSourceId: "missing" },
+      { bank_connection_source_id: savings },
+    ]) {
+      const res = await app.request("PUT", "/api/" + path, {
+        ...change,
+        merchant: "Other",
+        amount: 50,
+      });
+      expect(res.status).toBe(400);
+      expect(res.json.error).toContain("correct account");
+    }
+    expect(await api("GET", path)).toMatchObject({ merchant: "Line", matchedExpenseSourceId: id });
+    const saved = await api("PUT", path, { bankConnectionSourceId: checking, merchant: "Paper" });
+    expect(saved).toMatchObject({
+      merchant: "Paper",
+      matchedExpenseSourceId: id,
+    });
+  });
+
   it("adds one account per bank account, and one parent for cards", async () => {
     const card = await bankAccount("Card", "credit card", "2222");
     const second = await bankAccount("Other card", "credit card", "3333");

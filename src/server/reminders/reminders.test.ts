@@ -480,6 +480,22 @@ describe("issue #252 (reported by tommyent)", () => {
     expect(normalizeLateFee(s.invoice().lateFeeJson)).toMatchObject({ enabled: true, value: "15" });
   });
 
+  it("a paused template doesn't cancel an existing invoice's late fee when the client is missing", async () => {
+    const s = setup();
+    const i = s.invoice({
+      dueDate: addIsoDays(s.today, -3),
+      lateFee: { enabled: true, type: "flat", value: "25", days: 3 },
+    });
+    s.t.sqlite.prepare("UPDATE invoices SET client_source_id = '999999'").run();
+    expect(remindersPendingAt(s.t.db, s.t.sqlite)).not.toBeNull();
+    s.t.db
+      .insert(schema.recurringProfiles)
+      .values({ sourceId: "imported", clientSourceId: "999999", status: "Paused", rawJson: {} })
+      .run();
+    await s.step(s.today);
+    expect(s.inv(i.sourceId).lines).toHaveLength(2);
+  });
+
   it("sends no reminders and adds no late fees on a deleted client's invoices (#342)", async () => {
     const s = setup();
     const i = s.invoice({

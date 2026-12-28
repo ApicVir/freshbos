@@ -40,7 +40,6 @@ import type {
   PaperTaxBreakdown,
   SaveOutcome,
   SendEmailPayload,
-  TaxOption,
 } from "../components/kit";
 import { useIncomeAccountOptions } from "./reporting/chart-of-accounts";
 import {
@@ -80,15 +79,18 @@ import {
   moneyWithCode,
 } from "../lib/format";
 import { computeDocumentTotals } from "./documents/totals";
+import { useEditorTaxes } from "./documents/editor-taxes";
 import { useDuplicateExpenseCheck } from "../components/duplicate-expense-check";
 import {
   formatUnitCost,
+  lineAmountIn,
   moneyText,
   normalizeUnitCost,
   UNIT_COST_DECIMALS,
 } from "../../shared/money";
 import { expenseBilledAmount } from "../../shared/project-expenses";
 import { compoundTaxLookup } from "../../shared/document-math";
+import { booleanFlag } from "../../shared/freshbooks-flags";
 import { isTaxRoundedOnce } from "../../shared/tax-rounding";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { currencyOptions, languageOptions } from "./documents/locale";
@@ -213,6 +215,12 @@ class FieldProblem extends FormProblem {}
 
 /** Every ISO 4217 currency the runtime knows ("EUR — Euro"). */
 export const CURRENCIES: Option[] = currencyOptions();
+
+/** An item's stored rate. Its raw copy comes second: an earlier version rounded that on every edit. */
+function itemRate(item: GenericRow): number {
+  const raw = (item.rawJson ?? {}) as Raw;
+  return amt((item as { unitCostAmount?: unknown }).unitCostAmount ?? raw.unit_cost ?? item.amount);
+}
 
 /** The currency an item's rate is stored in (its unit_cost code), when it has one (#688). */
 function itemCurrency(raw: Raw, item: GenericRow): string | undefined {
@@ -389,7 +397,9 @@ export function mapRawLinesToPaperLines(raw?: Raw): PaperLineItem[] {
     // At most UNIT_COST_DECIMALS, as stored: a 33.335 rate never shows as 33.334999084472656.
     const rate = normalizeUnitCost(amt(l.rate ?? l.unitCost ?? l.unit_cost ?? 0));
     const qty = lineQty(l);
-    const lineTotal = amt(l.lineTotal ?? l.amount) || rate * qty;
+    const lineTotal =
+      amt(l.lineTotal ?? l.amount) ||
+      lineAmountIn(qty, rate, String(raw?.currencyCode ?? raw?.currency_code ?? ""));
     const taxName1 = l.taxName1 ? String(l.taxName1) : undefined;
     const taxPercent1 = lineTaxPercent(l, 1) || undefined;
     const taxName2 = l.taxName2 ? String(l.taxName2) : undefined;
@@ -404,7 +414,7 @@ export function mapRawLinesToPaperLines(raw?: Raw): PaperLineItem[] {
       taxPercent1,
       taxName2,
       taxPercent2,
-      ...((l.compoundedTax ?? l.compounded_tax) ? { compoundedTax: true } : {}),
+      ...(booleanFlag(l.compoundedTax ?? l.compounded_tax) ? { compoundedTax: true } : {}),
       lineTotal,
       modernTimeEntries: Array.isArray(l.modern_time_entries)
         ? (l.modern_time_entries as unknown[]).map(String)
@@ -420,20 +430,6 @@ export function mapRawLinesToPaperLines(raw?: Raw): PaperLineItem[] {
         : {}),
     };
   });
-}
-
-export function computeTaxesFromPaperLines(
-  lines: PaperLineItem[],
-  explicitTaxes?: PaperTaxBreakdown[],
-  includeZeroTaxFallback = false,
-  discountPercent?: number,
-): PaperTaxBreakdown[] {
-  if (explicitTaxes && explicitTaxes.length > 0) return explicitTaxes;
-  const list = computeDocumentTotals(lines, { discountPercent }).taxes;
-  if (list.length === 0 && includeZeroTaxFallback) {
-    return [{ name: "Tax", amount: 0 }];
-  }
-  return list;
 }
 
 /** The editor's client picker: clients matching `q`, searched on the server (#492). */
@@ -455,9 +451,8 @@ function usePaperEditorResources(clientIds: Array<string | null | undefined> = [
   const clientsQuery = useClientsByIds(clientIds);
   const itemsQuery = useResourceList<GenericRow>("items");
   const servicesQuery = useResourceList<GenericRow>("services");
-  const taxesQuery = useResourceList<GenericRow>("taxes");
-
-  const taxRowsForCatalog = taxesQuery.data;
+  const { taxesQuery, taxes } = useEditorTaxes();
+  const taxRowsForCatalog = taxes?.active;
 
   const paperClients = useMemo<PaperClientInfo[]>(() => {
     return (clientsQuery.data ?? [])
@@ -486,7 +481,7 @@ function usePaperEditorResources(clientIds: Array<string | null | undefined> = [
             : null,
         name,
         description: raw.description ? String(raw.description) : undefined,
-        rate: amt(raw.unit_cost ?? item.amount ?? 0),
+        rate: itemRate(item),
         currencyCode: itemCurrency(raw, item),
         ...catalogItemTax(raw, taxRowsForCatalog, item as unknown as Raw),
       });
@@ -506,30 +501,6 @@ function usePaperEditorResources(clientIds: Array<string | null | undefined> = [
     }
     return list;
   }, [itemsQuery.data, servicesQuery.data, taxRowsForCatalog, awaitingTaxes]);
-
-  const availableTaxes = useMemo<TaxOption[] | undefined>(() => {
-    const rows = taxesQuery.data;
-    if (!rows) return undefined;
-    // No built-in defaults: taxes come only from the user's configured tax records.
-    const seen = new Set<string>();
-    const out: TaxOption[] = [];
-    for (const t of rows) {
-      const raw = (t.rawJson ?? {}) as Raw;
-      const name = String(raw.name ?? t.title ?? "Tax").trim();
-      const percent = amt(raw.amount ?? t.amount ?? 0);
-      const key = `${name}:${percent}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push({
-        id: t.sourceId,
-        name,
-        percent,
-        number: raw.number ? String(raw.number) : undefined,
-        compound: Boolean((t as { compound?: unknown }).compound ?? raw.compound),
-      });
-    }
-    return out;
-  }, [taxesQuery.data]);
 
   const loading =
     clientsQuery.isLoading ||
@@ -577,8 +548,9 @@ function usePaperEditorResources(clientIds: Array<string | null | undefined> = [
   const { canCreateTax, createTax } = useInlineCreateTax();
   const editorActions: Pick<
     PaperDocumentEditorProps,
-    "linesNotice" | "onUpdateClient" | "onCreateTax"
+    "linesNotice" | "onUpdateClient" | "onCreateTax" | "isCompound"
   > = {
+    isCompound: taxes?.isCompound,
     linesNotice,
     onUpdateClient: async (c, changed) => {
       if (!c.id) throw new Error("This client hasn't been saved yet.");
@@ -607,7 +579,7 @@ function usePaperEditorResources(clientIds: Array<string | null | undefined> = [
     editorActions,
     paperClients,
     catalogItems,
-    availableTaxes,
+    availableTaxes: taxes?.options,
     clientsList: (clientsQuery.data ?? []) as ClientRow[],
     /** The document's client is still loading (wait before opening the editor on it). */
     clientLoading: clientsQuery.isLoading,
@@ -882,7 +854,10 @@ export function InvoiceFormPage() {
   // FreshBooks' "Make Recurring": saving makes a recurring template from this invoice instead.
   const [makeRecurring, setMakeRecurring] = useState(false);
   const [client, setClient] = useState<PaperClientInfo | undefined>();
-  const [recurring, setRecurring] = useTemplateSettings(null, client ?? preselectedClient);
+  const [recurring, setRecurring, recurringClientChanged] = useTemplateSettings(
+    null,
+    client ?? preselectedClient,
+  );
   const saveRecurring = useSaveRecurringTemplate();
   const [recurringOnlinePayments, setRecurringOnlinePayments] = useState(true);
 
@@ -984,6 +959,7 @@ export function InvoiceFormPage() {
             onToggle={setMakeRecurring}
             onlinePaymentsEnabled={recurringOnlinePayments}
             clientSourceId={client?.id}
+            clientChanged={recurringClientChanged}
           />
         }
         settingsValue={[makeRecurring, recurring]}
@@ -1404,6 +1380,8 @@ export type RecurringTemplateRow = {
   discountTotal?: string | null;
   linesJson?: unknown;
   rawJson?: Raw | null;
+  /** Its own To and Cc addresses that aren't its client's (#1499). */
+  recipientsNotOnClient?: string[];
 };
 
 /** What the template editor starts from for a stored template (tested in template-save.test.ts). */
@@ -1439,7 +1417,7 @@ export function templateEditorData(
 function useTemplateSettings(
   tpl: RecurringTemplateRow | null | undefined,
   client: PaperClientInfo | undefined,
-): [TemplateSettingsValues, (next: TemplateSettingsValues) => void] {
+): [TemplateSettingsValues, (next: TemplateSettingsValues) => void, boolean] {
   const today = useToday();
   const businessTermsDays = useBusinessProfile().paymentTermsDays;
   const termsDays = client?.paymentTermsDays ?? businessTermsDays;
@@ -1451,7 +1429,23 @@ function useTemplateSettings(
     if (next.dueOffsetDays !== value.dueOffsetDays) setDueTyped(true);
     setEdited(next);
   };
-  return [value, onChange];
+  // Another client (removed, or a different one picked): the template's own To and Cc were the
+  // previous client's, so they're cleared (the server drops them too), and the editor asks to
+  // check the subject and message.
+  const clientId = client?.id;
+  const previousClientId = useRef(clientId);
+  const [clientChanged, setClientChanged] = useState(false);
+  useEffect(() => {
+    const previous = previousClientId.current;
+    previousClientId.current = clientId;
+    if (!previous || previous === clientId) return;
+    const e = settings.email;
+    if (e.to || e.cc) setEdited({ ...settings, email: { ...e, to: "", cc: "" } });
+    if (e.to || e.cc || e.subject || e.message) setClientChanged(true);
+    // Only when the client changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clientId]);
+  return [value, onChange, clientChanged];
 }
 
 /**
@@ -1490,7 +1484,7 @@ function RecurringTemplateEditor({ templateId }: { templateId?: string }) {
   // `paperClients`), else the one the template starts with.
   const [client, setClient] = useState<PaperClientInfo | undefined>();
   const startClientId = fromInvoice.data?.data?.clientSourceId ?? preselectedClientId;
-  const [effectiveSettings, setSettings] = useTemplateSettings(
+  const [effectiveSettings, setSettings, clientChanged] = useTemplateSettings(
     tpl,
     client ?? paperClients.find((c) => c.id === startClientId),
   );
@@ -1595,7 +1589,9 @@ function RecurringTemplateEditor({ templateId }: { templateId?: string }) {
           onlinePaymentsEnabled={onlinePayments}
           showStatus={Boolean(tpl)}
           clientSourceId={client?.id}
+          clientChanged={clientChanged}
           templateSourceId={tpl?.sourceId}
+          recipientsNotOnClient={tpl?.recipientsNotOnClient}
         />
       }
       settingsValue={effectiveSettings}
@@ -5405,7 +5401,7 @@ function itemFormValues(row: GenericRow): { f: typeof EMPTY_ITEM; stock: StockVa
       name: String(r.name ?? row.title ?? ""),
       description: String(r.description ?? ""),
       sku: String(r.sku ?? ""),
-      unit_cost: String(amt(r.unit_cost ?? row.amount)),
+      unit_cost: String(itemRate(row)),
       taxSourceId: tax1 && tax1 !== "0" ? tax1 : "",
       tax2SourceId: tax2 && tax2 !== "0" ? tax2 : "",
       accountSourceId: (row as { accountSourceId?: string | null }).accountSourceId ?? "",

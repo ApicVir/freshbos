@@ -36,6 +36,26 @@ async function setup() {
 }
 
 describe("a payment with no invoice (#1407)", () => {
+  it("refuses to detach a payment without changing what is owed or creating credit", async () => {
+    const { app, invoice, statement } = await setup();
+    const payment = await app.request("POST", "/api/resources/payments", {
+      invoiceSourceId: invoice,
+      amount: 40,
+      date: "2026-02-10",
+    });
+    expect(payment.status).toBe(201);
+    const path = `/api/resources/payments/${payment.json.data.sourceId}`;
+    for (const body of [{ invoiceSourceId: null }, { invoiceSourceId: "" }, { invoiceid: null }]) {
+      const res = await app.request("PUT", path, body);
+      expect(res.status).toBe(400);
+      expect(res.json.error).toMatch(/record it again.*without an invoice/i);
+    }
+    expect((await app.request("GET", path)).json.data.invoiceSourceId).toBe(invoice);
+    const inv = await app.request("GET", `/api/resources/invoices/${invoice}`);
+    expect(Number(inv.json.data.outstanding)).toBe(60);
+    expect((await statement()).creditBalanceMinor).toBe(0);
+  });
+
   it("becomes credit the client can apply, and the statement stays consistent", async () => {
     const { app, client, invoice, statement } = await setup();
     const res = await app.request("POST", "/api/resources/payments", {

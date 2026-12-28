@@ -112,6 +112,11 @@ for (const entry of manifest.entries.filter((item) => item.status === "ok")) {
       `${entry.endpointId}: ${result.locked.length} record(s) not imported because they would change the books on or before the lock date (${result.locked.slice(0, 10).join(", ")}${result.locked.length > 10 ? ", …" : ""}).`,
     );
   }
+  if (result.matchedHere?.length) {
+    console.warn(
+      `${entry.endpointId}: ${result.matchedHere.length} record(s) kept to preserve bank matches in BosBooks (${result.matchedHere.slice(0, 10).join(", ")}).`,
+    );
+  }
   if (result.issuedHere?.length) {
     console.warn(
       `${entry.endpointId}: ${result.issuedHere.length} template(s) left as they are because they already made invoices in BosBooks (${result.issuedHere.slice(0, 10).join(", ")}${result.issuedHere.length > 10 ? ", …" : ""}).`,

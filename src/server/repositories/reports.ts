@@ -172,7 +172,7 @@ import {
   statesAt,
 } from "../recurring/mrr-history";
 import {
-  deletedClientIds,
+  stoppedBillingClientIds,
   nextIssueDate,
   parseFrequency,
   scheduleAnchorDay,
@@ -245,6 +245,13 @@ export type ReportRow = {
   rowKey?: string;
   /** The `rowKey` of the parent row that folds this row when collapsed (#1003). */
   parentKey?: string;
+  /** Source identifiers for matching report lines across systems (e.g. FreshBooks comparison). */
+  sourceIds?: {
+    clientId?: string | null;
+    invoiceId?: string | null;
+    creditId?: string | null;
+    creditNumber?: string | null;
+  };
 };
 
 export type Report = {
@@ -2899,12 +2906,26 @@ function buildReport(
         amount: number;
       };
       const extraLines: ExtraLine[] = [];
-      // Only what the P&L reads from the ledger: income and expense lines not on an invoice, payment
-      // or expense in the period, and the lines of every bill (a cash-basis payment shares over them).
+      const periodBillPayments = isCash
+        ? db
+            .select()
+            .from(billPayments)
+            .all()
+            .filter(
+              (bp) =>
+                bp.visibilityState !== 1 &&
+                (bp.currencyCode || baseCurrency).toUpperCase() === currency &&
+                inRange(bp.date, period.start, period.end),
+            )
+        : [];
+      // A payment shares over its bill's lines even when the issue date is outside the period.
       const ledgerLines = getLedger({
-        key: "profit-loss",
+        key: `profit-loss|${isCash}|${period.start}`,
+        paidBillEntries: isCash
+          ? new Set(periodBillPayments.map((bp) => `bill-${bp.billSourceId}`))
+          : undefined,
         keep: (d) =>
-          (d.detailType === "bill" && d.accountType === "expense") ||
+          (isCash && d.detailType === "bill" && d.accountType === "expense") ||
           ((d.accountType === "income" || d.accountType === "expense") &&
             !docLine(d) &&
             inPeriod(d)),
@@ -2982,13 +3003,7 @@ function buildReport(
           list.push(d);
           billCostLinesById.set(d.entryId, list);
         }
-        for (const bp of db.select().from(billPayments).all()) {
-          if (
-            bp.visibilityState === 1 ||
-            (bp.currencyCode || baseCurrency).toUpperCase() !== currency
-          )
-            continue;
-          if (!inRange(bp.date, period.start, period.end)) continue;
+        for (const bp of periodBillPayments) {
           const step = billCash.byPayment.get(bp.sourceId);
           const date = (bp.date ?? "").slice(0, 10);
           // A payment that pays no bill (#257) is a Supplier Credit, not a cost: its step is all excess.
@@ -5714,11 +5729,14 @@ function buildReport(
 
       // Group invoices by client
       // By client, not by name: two clients can share one.
-      const byClient = new Map<string, { cname: string; invs: EnrichedInvoice[] }>();
+      const byClient = new Map<
+        string,
+        { clientId: string | null; cname: string; invs: EnrichedInvoice[] }
+      >();
       for (const i of invs) {
         const cname = clientName(i.clientSourceId, i.clientFallbackName);
         const key = i.clientSourceId ?? `name:${cname}`;
-        const group = byClient.get(key) ?? { cname, invs: [] };
+        const group = byClient.get(key) ?? { clientId: i.clientSourceId, cname, invs: [] };
         group.invs.push(i);
         byClient.set(key, group);
       }
@@ -5733,11 +5751,12 @@ function buildReport(
         invoiceListStatus(i, today, i.deposit).toUpperCase();
       const dateText = (i: EnrichedInvoice) => (dateOf(i) ?? "").slice(0, 10);
 
-      for (const { cname, invs: clientInvs } of byClient.values()) {
+      for (const { clientId, cname, invs: clientInvs } of byClient.values()) {
         rows.push({
           label: cname,
           cells: details ? ["", "", "", "", "", "", ""] : ["", "", "", "", "", "", ""],
           kind: "section",
+          ...(clientId ? { key: clientId } : {}),
         });
         let cAmt = 0;
         let cPaid = 0;
@@ -5812,6 +5831,7 @@ function buildReport(
               cells: ["", "", "", "", "", "", -discount],
               kind: "line",
               indentLevel: 2,
+              key: "discount",
             });
           }
         }
@@ -5827,6 +5847,7 @@ function buildReport(
             ? ["", count, "", "", cTax1, cTax2, cAmt]
             : ["", "", "", count, cAmt, cPaid, cOut],
           kind: "subtotal",
+          ...(clientId ? { key: clientId } : {}),
         });
       }
 
@@ -5943,6 +5964,9 @@ function buildReport(
       const incomeNote = (o: (typeof allIncomeRows)[number]) =>
         o.note || [o.sourceName, o.categoryName].filter(Boolean).join(" — ") || "—";
       const clientHref = (id: string | null | undefined) => (id ? `/clients/${id}` : null);
+      const creditNumberById = new Map(
+        getCreditRows().map((cn) => [cn.sourceId, cn.creditNumber ?? null]),
+      );
 
       type Line = {
         date: string;
@@ -5993,6 +6017,14 @@ function buildReport(
             null,
             p.invoiceSourceId && p.invoiceNumber ? `/invoices/${p.invoiceSourceId}` : null,
           ],
+          sourceIds: {
+            clientId: p.clientSourceId,
+            invoiceId: p.invoiceSourceId,
+            creditId: p.creditNoteSourceId,
+            creditNumber: p.creditNoteSourceId
+              ? (creditNumberById.get(p.creditNoteSourceId) ?? null)
+              : null,
+          },
           ...(allCurrencies ? { currency: cur } : {}),
         });
         const incomeRow = (
@@ -6013,6 +6045,7 @@ function buildReport(
           ],
           kind: "line",
           cellHrefs: [clientHref(o.clientSourceId)],
+          ...(o.clientSourceId ? { sourceIds: { clientId: o.clientSourceId } } : {}),
           ...(allCurrencies ? { currency: cur } : {}),
         });
         const out: Line[] = [];
@@ -6110,6 +6143,13 @@ function buildReport(
                 ],
                 kind: "line",
                 cellHrefs: [clientHref(d.clientSourceId)],
+                sourceIds: {
+                  clientId: d.clientSourceId,
+                  creditId: d.creditNoteSourceId,
+                  creditNumber: d.creditNoteSourceId
+                    ? (creditNumberById.get(d.creditNoteSourceId) ?? null)
+                    : null,
+                },
                 ...(allCurrencies ? { currency: cur } : {}),
               },
             });
@@ -6242,6 +6282,12 @@ function buildReport(
                 ],
                 kind: "line",
                 cellHrefs: [clientHref(cn.clientSourceId), null, invoiceHref],
+                sourceIds: {
+                  clientId: cn.clientSourceId,
+                  invoiceId: originPay?.invoiceSourceId ?? null,
+                  creditId: cn.sourceId,
+                  creditNumber: cn.creditNumber ?? null,
+                },
                 ...(allCurrencies ? { currency: cur } : {}),
               },
             });
@@ -8718,7 +8764,7 @@ function buildReport(
       // lists the retainers, as before (MCP callers read those columns).
       const today = businessToday(business);
       // A deleted client's retainers are stopped (#342), as Recurring Revenue counts them.
-      const deletedClients = deletedClientIds(db);
+      const deletedClients = stoppedBillingClientIds(db);
       const liveRetainers = visible(db.select().from(retainers).all()).filter(
         (r) => r.visibilityState !== 1,
       );
@@ -8768,10 +8814,8 @@ function buildReport(
         for (const r of list) {
           const perYear = occurrencesPerYear(r.frequency);
           const amt = n(r.amount);
-          const active =
-            isRecurringActive(r) &&
-            !/archiv/i.test(r.status ?? "") &&
-            !deletedClients.has(r.clientSourceId ?? "");
+          const stopped = deletedClients.has(r.clientSourceId ?? "");
+          const active = isRecurringActive(r) && !/archiv/i.test(r.status ?? "") && !stopped;
           if (active) annualMinor += Math.round(toMinor(amt) * perYear);
           const current = currentRetainerPeriod(periodsOf.get(r.sourceId));
           rows.push({
@@ -8779,9 +8823,9 @@ function buildReport(
             cells: [
               clientName(r.clientSourceId),
               frequencyLabel(r.frequency),
-              r.status || "—",
+              stopped ? "Stopped" : r.status || "—",
               // Not the start date: a retainer with no next invoice has none (#973).
-              r.nextIssueDate?.slice(0, 10) || "—",
+              stopped ? "—" : r.nextIssueDate?.slice(0, 10) || "—",
               amt,
               active ? roundAmount(amt * perYear) : 0,
               current ? current.usage.usedHours : "—",
@@ -9072,11 +9116,12 @@ function buildReport(
       const inCurrency = (code: string | null) => (code || baseCurrency).toUpperCase() === currency;
       // A deleted client's templates are stopped (#342): they leave MRR from the day the client was
       // deleted until it's restored (#691).
+      const deletedClients = stoppedBillingClientIds(db);
       const deletedClientSince = new Map(
         db
           .select({ sourceId: clients.sourceId, updatedAt: clients.updatedAt })
           .from(clients)
-          .where(inJsonArray(clients.sourceId, [...deletedClientIds(db)]))
+          .where(inJsonArray(clients.sourceId, [...deletedClients]))
           .all()
           .map((c) => [c.sourceId, c.updatedAt ?? null] as const),
       );
@@ -9110,7 +9155,6 @@ function buildReport(
       /** A template's amount before tax over its total: shared with Recurring Templates (#1084). */
       const netShareOf = (p: typeof recurringProfiles.$inferSelect): number =>
         recurringNetShare(p, baseCurrency);
-      const deletedClients = new Set(deletedClientSince.keys());
       // Every template the member may see, deleted ones too: they count in the months they billed.
       const sources: Source[] = [
         ...visible(db.select().from(recurringProfiles).all()).map((p): Source => ({
