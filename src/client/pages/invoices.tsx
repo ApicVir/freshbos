@@ -2686,7 +2686,7 @@ export function InvoiceDetailPage() {
           text:
             h.kind === "payment"
               ? `Payment of ${moneyCode(h.amount, p.currencyCode ?? currency)} recorded (${h.detail ?? "Payment"})`
-              : `Refund of ${moneyCode(h.amount, p.currencyCode ?? currency)}${h.detail ? ` (${h.detail})` : ""}`,
+              : `${h.kind === "refund" ? "Refund of" : "Bank took back"} ${moneyCode(h.amount, p.currencyCode ?? currency)}${h.detail ? ` (${h.detail})` : ""}`,
         })),
       ),
       ...recordChangeEvents(recordChanges),
