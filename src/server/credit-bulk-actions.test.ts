@@ -181,6 +181,9 @@ describe("printing credits", () => {
     expect((await print([])).status).toBe(400);
     expect((await print(Array.from({ length: 51 }, (_, i) => String(i + 1)))).status).toBe(400);
     expect((await print(["999999"])).status).toBe(404);
+    await t.request("DELETE", "/api/resources/creditNotes/" + id);
+    expect((await print([id])).status).toBe(404);
+    await t.request("PUT", "/api/resources/creditNotes/" + id, { visibilityState: 0 });
     expect((await print([id], "")).status).toBe(401);
   });
 });
