@@ -1002,8 +1002,12 @@ function autoBillEvent(
   if (!inv) return { ok: true as const, ignored: true };
 
   const attempt = Math.max(1, Number(meta.autobill_attempt) || 1);
-  const methodType = stringOrNull(meta.payment_method_type) ?? "card";
-  const method = isBankMethodType(methodType) ? ("bank" as const) : ("card" as const);
+  const methodType = stringOrNull(meta.payment_method_type);
+  const method = methodType
+    ? isBankMethodType(methodType)
+      ? ("bank" as const)
+      : ("card" as const)
+    : (autoBillStateOf(inv)?.method ?? ("card" as const));
 
   if (type === "payment_intent.payment_failed") {
     const eventKey = `pi_failed:${paymentIntentId}`;

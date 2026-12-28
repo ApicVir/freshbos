@@ -1,5 +1,6 @@
 /** Whether a stored document's taxes were rounded per line, as here, or once on the document. */
 import { documentLineBasesMinor, lineTaxMinor, taxesRoundedOnce } from "./document-math";
+import { booleanFlag } from "./freshbooks-flags";
 import { isDiscountableLine } from "./late-payments";
 import { currencyMinor, minorStep } from "./money";
 import type { MoneyInput } from "./money";
@@ -43,12 +44,13 @@ export function isTaxRoundedOnce(
   const rates = lines.map((l) => {
     // Imported credit rows keep the rates in FreshBooks' raw taxAmount fields.
     const raw = (l.rawJson ?? {}) as Record<string, unknown>;
+    const compound = l.compoundedTax ?? raw.compoundedTax ?? raw.compounded_tax;
     return {
       taxName1: l.taxName1 as string | null,
       taxRate1: Number(l.taxRate1 ?? raw.taxRate1 ?? raw.taxAmount1) || 0,
       taxName2: l.taxName2 as string | null,
       taxRate2: Number(l.taxRate2 ?? raw.taxRate2 ?? raw.taxAmount2) || 0,
-      compoundedTax: Boolean(l.compoundedTax ?? raw.compoundedTax ?? raw.compounded_tax),
+      compoundedTax: booleanFlag(compound) === true,
     };
   });
   const same = (list: typeof taxes) =>

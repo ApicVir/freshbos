@@ -169,6 +169,15 @@ export function parseScaled(value: MoneyInput, decimals = 2): bigint | null {
   return sign === "-" ? -scaled : scaled;
 }
 
+/**
+ * "1,234.50" without its thousands commas. Null when a comma isn't one ("12,50", "0,500", "1,2,3"):
+ * dropping a decimal comma would read 100 times the amount (#1404).
+ */
+export function withoutThousandsCommas(text: string): string | null {
+  if (!text.includes(",")) return text;
+  return /^[+-]?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d*)?$/.test(text) ? text.replaceAll(",", "") : null;
+}
+
 /** Parse a decimal amount into integer minor units. Invalid/empty input → 0. */
 export function parseMinor(value: MoneyInput, decimals = 2): number {
   return Number(parseScaled(value, decimals) ?? 0n);
@@ -281,8 +290,8 @@ export function shownQty(qty: number): number {
 }
 
 /**
- * Hourly billable rates (team members, projects, services and the Generate Invoice override) are
- * whole cents, as in FreshBooks, so "1.5 h × $75.56" always multiplies out to the line amount.
+ * Team member rates and the hourly rate input in the web app use whole cents. The server checks
+ * project rates and Generate Invoice overrides in the invoice currency.
  * Invoice and bill line unit prices are separate and keep up to UNIT_COST_DECIMALS.
  */
 export const HOURLY_RATE_DECIMALS = 2;
@@ -452,7 +461,9 @@ export function parseLocalizedAmount(
     ? String.raw`[\s\u00a0\u202f]`
     : group.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
   const decimalChar = decimal.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
-  const grouped = new RegExp(`^(\\d{1,3}(?:${groupChars}\\d{3})+|\\d+)(?:${decimalChar}(\\d+))?$`);
+  const grouped = new RegExp(
+    `^([1-9]\\d{0,2}(?:${groupChars}\\d{3})+|\\d+)(?:${decimalChar}(\\d+))?$`,
+  );
   const m = grouped.exec(text);
   if (!m) return null;
   const intPart = m[1].replaceAll(new RegExp(groupChars, "g"), "");

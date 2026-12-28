@@ -17,10 +17,12 @@
  * - The invoice must still have something due when the attempt runs.
  *
  * Charging only what was declined: a scheduled retry charges the client whose charge was declined,
- * for at most the amount declined (less when part was paid since). An invoice moved to another
- * client meanwhile isn't charged; it is declined, and the owner can use Retry payment.
+ * for at most the amount declined, less what was paid since. Money paid since that went back out (a
+ * refund, a deleted payment) isn't charged again: the client may have been refunded on purpose. An
+ * invoice moved to another client or paid in full meanwhile isn't charged; it is declined, and the
+ * owner can use Retry payment.
  */
-import { and, asc, eq, lte } from "drizzle-orm";
+import { and, asc, eq, inArray, lte } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
 import { autobillRetries, clientPaymentMethods, clients, invoices } from "../../db/schema";
 import { fromStripeAmount } from "../../shared/gateway-amounts";
@@ -273,14 +275,14 @@ export async function retryAutoBillNow(
     throw new RetryError(409, "This invoice has no failed automatic payment to retry.");
   const attempt = Math.max(1, state.attempt ?? 1) + 1;
   const nowIso = new Date().toISOString();
-  // The scheduled retry, if there is one, is replaced by this one.
+  // The scheduled retry (or a leftover pending row), if there is one, is replaced by this one.
   deps.db
     .update(autobillRetries)
     .set({ status: "canceled", detail: "Replaced by Retry payment", updatedAt: nowIso })
     .where(
       and(
         eq(autobillRetries.invoiceSourceId, invoiceSourceId),
-        eq(autobillRetries.status, "scheduled"),
+        inArray(autobillRetries.status, ["pending", "scheduled"]),
       ),
     )
     .run();
@@ -417,19 +419,24 @@ async function runHeldAttempt(
     .get();
   if (row?.trigger === "schedule") {
     const currency = (inv.currencyCode || loadReportBusinessInfo(db).baseCurrency).toUpperCase();
-    const declined = await declinedCharge(deps, row, inv.clientSourceId, state);
     const stop = (message: string) => giveUp(deps, inv, attempt, message);
+    // What's due now was paid once since, and that money went back (recomputeInvoiceBalances).
+    if (row.amountMinor === 0)
+      return stop(
+        "The invoice was paid after its automatic charge started, and that payment was refunded or removed since, so it wasn't charged again automatically. Check the invoice, then use Retry payment to charge what's due.",
+      );
+    const declined = await declinedCharge(deps, row, inv.clientSourceId, state);
     if (!declined)
       return stop(
         "BosBooks couldn't confirm which client and amount the declined charge was for, so it wasn't charged again automatically. Check the invoice, then use Retry payment to charge it.",
       );
     if (declined.clientSourceId !== inv.clientSourceId)
       return stop(
-        "The invoice was moved to another client after its automatic charge was declined, so no card was charged again automatically. Check the invoice, then use Retry payment to charge the client's saved card or bank account.",
+        "The invoice was moved to another client after its automatic charge started, so it wasn't charged again automatically. Check the invoice, then use Retry payment to charge the client's saved card or bank account.",
       );
     if (declined.currency !== currency)
       return stop(
-        "The invoice's currency changed after its automatic charge was declined, so it wasn't charged again automatically. Check the invoice, then use Retry payment to charge it.",
+        "The invoice's currency changed after its automatic charge started, so it wasn't charged again automatically. Check the invoice, then use Retry payment to charge it.",
       );
     maxMinor = declined.amountMinor;
   }
@@ -547,7 +554,11 @@ async function declinedCharge(
   return {
     // Another client's charge: never this invoice's client.
     clientSourceId: owned ? clientSourceId : `stripe:${pi.customer}`,
-    amountMinor: currencyMinor(fromStripeAmount(pi.amount, currency), currency),
+    // Less, when a payment since left less to pay.
+    amountMinor: Math.min(
+      currencyMinor(fromStripeAmount(pi.amount, currency), currency),
+      row.amountMinor ?? Infinity,
+    ),
     currency,
   };
 }

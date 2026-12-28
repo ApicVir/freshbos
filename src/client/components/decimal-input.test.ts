@@ -94,6 +94,22 @@ describe("acceptDecimalText", () => {
     expect(decimalChange("abc", "0.00", MONEY, null, true).text).toBe("abc");
   });
 
+  it("keeps a pasted number's size where the comma is the decimal", () => {
+    const de = { ...RATE, decimalSeparator: "," as const };
+    // What the field shows after the paste is read again: "1.250" there would be 1,250.
+    for (const [pasted, value] of [
+      ["1,250", 1.25],
+      ["9,975", 9.975],
+      ["8,875 €", 8.875],
+      ["1.234,567", 1234.567],
+      ["1.250", 1250],
+    ] as const) {
+      const { text, refused } = decimalChange(pasted, "", de, null, true);
+      expect(refused, pasted).toBeUndefined();
+      expect(parseDecimalText(text, ","), pasted).toBe(value);
+    }
+  });
+
   it("takes only a currency code off a pasted amount, not any three capitals", () => {
     expect(decimalChange("EUR100", "", MONEY, null, true)).toEqual({ text: "100" });
     expect(decimalChange("100 CAD", "", MONEY, null, true)).toEqual({ text: "100" });

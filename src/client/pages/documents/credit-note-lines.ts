@@ -2,10 +2,12 @@
 // invoices) and the lines a saved credit note's preview shows. Taxable credit notes reduce the
 // tax owed (Sales Tax Summary), so the taxes must be entered per line, like FreshBooks.
 import { fromMinor, toMinor } from "../../../shared/business";
+import { booleanFlag } from "../../../shared/freshbooks-flags";
 import { formatUnitCost, moneyScale } from "../../../shared/money";
 import type { PaperLineItem } from "../../components/kit";
-import { computeDocumentTotals, storedDocumentTotals } from "./totals";
+import { computeDocumentTotals } from "./totals";
 import type { DocumentTotals } from "./totals";
+import { storedDocumentTotals } from "../../../shared/stored-totals";
 import { linesAfterDiscount } from "../../../shared/credit-from-invoice";
 import { isLateFeeLine } from "../../../shared/late-payments";
 import { lineQty, lineTaxPercent } from "./line-taxes";
@@ -154,7 +156,7 @@ export function creditDraftsFromInvoice(
         net?.qty ?? lineQty({ qty: l.qty ?? l.quantity ?? lineRaw.qty ?? lineRaw.quantity });
       const taxName1 = l.taxName1 ? String(l.taxName1) : "";
       const taxName2 = l.taxName2 ? String(l.taxName2) : "";
-      const compounded = l.compoundedTax ?? l.compounded_tax ?? lineRaw.compounded_tax;
+      const compounded = booleanFlag(l.compoundedTax ?? l.compounded_tax ?? lineRaw.compounded_tax);
       const candidateProject = creditLineProjectId(l) || invoiceProject;
       const projectSourceId =
         candidateProject && (!validProjectIds || validProjectIds.has(candidateProject))
@@ -170,7 +172,7 @@ export function creditDraftsFromInvoice(
         taxPercent1: taxName1 ? lineTaxPercent(l, 1) || lineTaxPercent(lineRaw, 1) || 0 : null,
         taxName2,
         taxPercent2: taxName2 ? lineTaxPercent(l, 2) || lineTaxPercent(lineRaw, 2) || 0 : null,
-        ...(compounded != null ? { compoundedTax: Boolean(compounded) } : {}),
+        ...(compounded != null ? { compoundedTax: compounded } : {}),
         projectSourceId,
       };
     });
@@ -308,7 +310,7 @@ export function creditNotePreviewLines(
       taxPercent1: taxName1 ? lineTaxPercent(l, 1) || undefined : undefined,
       taxName2,
       taxPercent2: taxName2 ? lineTaxPercent(l, 2) || undefined : undefined,
-      compoundedTax: Boolean(l.compoundedTax ?? l.compounded_tax),
+      compoundedTax: booleanFlag(l.compoundedTax ?? l.compounded_tax) === true,
       ...(projectSourceId ? { projectSourceId } : {}),
     };
   });
@@ -331,7 +333,7 @@ export function creditNotePreviewLines(
           taxRate1: lines[i].taxPercent1,
           taxRate2: lines[i].taxPercent2,
         })),
-        {},
+        { currencyCode: creditNote.currencyCode },
       );
       if (toMinor(saved.total, scale) === toMinor(amount, scale)) {
         return {
