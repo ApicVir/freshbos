@@ -49,7 +49,7 @@ async function findWorkspace(name) {
 }
 
 /** Links each new project to the Toggl project of the same name and client, or makes one. */
-async function linkProjects(projects, links, clientsPath, projectsPath) {
+async function linkProjects(projects, links, clientLinks, clientsPath, projectsPath) {
   const fresh = projects.filter((p) => !links[p.id]);
   if (!fresh.length) return;
   const theirClients = await all(clientsPath);
@@ -57,17 +57,15 @@ async function linkProjects(projects, links, clientsPath, projectsPath) {
   for (const { id, name, client } of fresh) {
     let theirs = null;
     if (client) {
-      const reference = `bosbooks:${client.id}`;
+      // By name when it isn't linked yet: Toggl refuses a second client of the same name.
       theirs =
-        theirClients.find((c) => c.internal_reference === reference) ??
-        theirClients.find((c) => !c.internal_reference && same(c.name, client.name));
+        theirClients.find((c) => c.id === clientLinks[client.id]) ??
+        theirClients.find((c) => same(c.name, client.name));
       if (!theirs) {
-        theirs = await call("POST", clientsPath, {
-          name: client.name,
-          internal_reference: reference,
-        });
-        theirClients.push({ ...theirs, internal_reference: reference });
+        theirs = await call("POST", clientsPath, { name: client.name });
+        theirClients.push(theirs);
       }
+      clientLinks[client.id] = theirs.id;
     }
     const taken = new Set(Object.values(links));
     const project =
@@ -82,10 +80,12 @@ async function linkProjects(projects, links, clientsPath, projectsPath) {
 export async function sync({ projects, from, to, state, settings }) {
   const workspace = state?.workspace ?? (await findWorkspace(settings.workspace));
   const links = { ...state?.projects };
+  const clientLinks = { ...state?.clients };
   const inWorkspace = `/organizations/${workspace.organization}/workspaces/${workspace.id}`;
   await linkProjects(
     projects,
     links,
+    clientLinks,
     `/workspaces/${workspace.id}/clients`,
     `${inWorkspace}/projects`,
   );
@@ -113,7 +113,7 @@ export async function sync({ projects, from, to, state, settings }) {
   const without = finished.length - entries.length;
   return {
     entries,
-    state: { workspace, projects: links },
+    state: { workspace, projects: links, clients: clientLinks },
     notes: without
       ? [
           `Left in Toggl, because no BosBooks project is on it: ${without === 1 ? "1 entry" : `${without} entries`}.`,
