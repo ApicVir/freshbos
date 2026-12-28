@@ -49,6 +49,7 @@ export const DEMO_BLOCKED: Readonly<Record<string, string>> = {
   // Money, imports and everything that calls out.
   "import.*": "The FreshBooks import",
   "webhooks.*": "Webhooks",
+  "plugins.*": "Plugins",
   "backups.*": "Backups",
   "plaid.*": "Bank feeds",
   "banking.sync": "Bank feeds",

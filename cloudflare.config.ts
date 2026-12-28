@@ -148,6 +148,9 @@ export default defineConfig((ctx) => ({
       ...(demo
         ? {}
         : { AI: bindings.ai({ dev: { remote: process.env.BOSBOOKS_REMOTE_BINDINGS === "1" } }) }),
+      // Plugins (docs/plugins.md) run in Dynamic Workers, which need the Workers Paid plan, so this
+      // is off unless BOSBOOKS_PLUGINS=1 is set when deploying (and for pnpm run dev).
+      ...(process.env.BOSBOOKS_PLUGINS === "1" && !demo ? { LOADER: bindings.workerLoader() } : {}),
       ...(demo ? demoVars() : {}),
       ...localDevVars(ctx.mode),
       // End-to-end tests only (e2e/playwright.config.ts): the throwaway test server's address, so

@@ -28,7 +28,12 @@ import { defineOp, OpError } from "./types";
 const MAX_COLUMNS = 100;
 const STATE_TABLE = `${RESTORE_TABLE_PREFIX}state`;
 /** A restore signs everyone out (connected MCP apps too): these are cleared even though backups leave them out. */
-const ALWAYS_CLEARED = [...RESTORE_CLEARED_TABLES, "auth_sessions", "auth_tokens"];
+const ALWAYS_CLEARED = [
+  ...RESTORE_CLEARED_TABLES,
+  "auth_sessions",
+  "auth_tokens",
+  "plugin_connections",
+];
 
 const ident = (name: string) => `"${name.replaceAll('"', '""')}"`;
 const stagingTable = (name: string) => `${RESTORE_TABLE_PREFIX}t_${name}`;

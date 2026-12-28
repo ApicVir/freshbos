@@ -143,6 +143,8 @@ export const BACKUP_EXCLUDED_TABLES: ReadonlySet<string> = new Set([
   // Off-site backups (#911): where this install copies to, with its sealed secrets. A restore
   // mustn't point another install at the same bucket.
   ...OFFSITE_TABLES,
+  // Plugins (#1017): each person's sealed key for another app. A restore empties it too (admin-restore.ts).
+  "plugin_connections",
   // Web Push: the VAPID private key and the devices subscribed to it. Devices subscribe again after a restore.
   "web_push_keys",
   "push_subscriptions",
