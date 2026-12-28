@@ -329,6 +329,8 @@ type RecordInfo = {
   currencyCode: string;
   date: string;
   label: string;
+  /** How a payment or other income was paid (Check, Bank Transfer, Stripe…), as stored (#1519). */
+  method?: string;
 };
 
 /** A live (not deleted) record of a matchable type, or null. */
@@ -373,6 +375,7 @@ function loadRecord(
         creditNoteSourceId: payments.creditNoteSourceId,
         invoiceSourceId: payments.invoiceSourceId,
         clientSourceId: payments.clientSourceId,
+        type: payments.type,
       })
       .from(payments)
       .where(eq(payments.sourceId, sourceId))
@@ -396,6 +399,7 @@ function loadRecord(
       currencyCode: cur(p.currencyCode),
       date: (p.date ?? "").slice(0, 10),
       label: `Payment${detail ? ` — ${detail}` : ""}`,
+      ...methodOf(p.type),
     };
   }
   if (type === "other_income") {
@@ -408,6 +412,7 @@ function loadRecord(
       currencyCode: cur(o.currencyCode),
       date: (o.date ?? "").slice(0, 10),
       label: `Other income${o.sourceName ? ` — ${o.sourceName}` : ""}`,
+      ...methodOf(o.paymentType),
     };
   }
   if (type === "tax_payment") {
@@ -459,6 +464,12 @@ function loadRecord(
     date: (b.date ?? "").slice(0, 10),
     label: billPaymentLabel(db, sourceId),
   };
+}
+
+/** `{ method }` when a payment method is stored, so records without one leave the field out. */
+function methodOf(raw: string | null | undefined): { method?: string } {
+  const method = (raw ?? "").trim();
+  return method ? { method } : {};
 }
 
 function clientNameOf(db: DatabaseClient, clientSourceId: string | null | undefined) {
@@ -644,6 +655,8 @@ export function findMatchCandidates(
     label: string;
     amount: string;
     moneyIn: boolean;
+    /** The payment method of a payment or other income, when it has one (#1519). */
+    method?: string;
   }> = [];
   // The records it is matched to now are offered too, to change the match.
   const group = bankMatchGroup(db, txSourceId);
@@ -678,9 +691,18 @@ export function findMatchCandidates(
       const moneyIn = recordIsMoneyIn(type, rec);
       if (!opts.several && (rec.amountMinor !== wanted || moneyIn !== txMinor < 0)) continue;
       const amount = formatMinor(rec.amountMinor, decimals);
-      if (search && !`${rec.label} ${amount} ${rec.date}`.toLowerCase().includes(search)) continue;
+      const haystack = `${rec.label} ${amount} ${rec.date} ${rec.method ?? ""}`;
+      if (search && !haystack.toLowerCase().includes(search)) continue;
       found += 1;
-      out.push({ type, sourceId: id, date: rec.date, label: rec.label, amount, moneyIn });
+      out.push({
+        type,
+        sourceId: id,
+        date: rec.date,
+        label: rec.label,
+        amount,
+        moneyIn,
+        ...(rec.method ? { method: rec.method } : {}),
+      });
     }
   }
   const isOwn = new Set(ours.map((r) => `${r.type} ${r.sourceId}`));

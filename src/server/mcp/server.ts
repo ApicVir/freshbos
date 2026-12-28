@@ -1036,7 +1036,7 @@ const TOOLS: ToolDef[] = [
   {
     name: "bank_match_candidates",
     description:
-      "Find available records and other unmatched transactions in this bank account. Bank amounts are negative for deposits. Search records by name, amount or date.",
+      "Find available records and other unmatched transactions in this bank account. Bank amounts are negative for deposits. Payments and other income include their payment method. Search records by name, amount, date or payment method.",
     readOnly: true,
     inputSchema: {
       type: "object",
