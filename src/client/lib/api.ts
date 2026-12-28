@@ -181,6 +181,7 @@ export type PaymentRow = {
   currencyCode: string | null;
   amount: string | null;
   date: string | null;
+  note?: string | null;
   /** Stripe, PayPal…: the payment was taken online (only refunds give it back). */
   gateway?: string | null;
   fromCredit?: boolean | number | null;

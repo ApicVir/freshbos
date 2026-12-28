@@ -1,25 +1,20 @@
 import { Fragment, useMemo, useRef, useState } from "react";
 import { Check, X } from "lucide-react";
 import {
-  clientNameMap,
-  newRequestId,
   useCreateResource,
   useOpenedVersion,
   useResourceList,
   useUpdateResource,
 } from "../lib/api";
-import { CLIENT_REQUEST_ID_KEY } from "../../shared/record-version";
 import type { GenericRow } from "../lib/api";
-import { fetchClientsNamed } from "../lib/client-picker";
 import { ClientPicker } from "../components/client-picker";
 import { FreeTextCombobox } from "../components/inputs";
 import type { Option } from "../components/inputs";
 import { DecimalInput } from "../components/decimal-input";
-import { FileButton } from "../components/inputs";
 import { useToast } from "../components/toast";
 import { useToday } from "../lib/business";
 import { changedFields } from "../lib/changed-fields";
-import { fromMinor, toMinor } from "../../shared/business";
+import { toMinor } from "../../shared/business";
 import { moneyAmountProblem, storedMoney } from "../../shared/money";
 import { compoundTaxLookup } from "../../shared/document-math";
 import { currencyOptions, parseAmount, useBaseCurrency } from "./ops/shared";
@@ -28,16 +23,12 @@ import {
   categoryForSource,
   editIncomeTax,
   otherIncomeCategoryOptions,
-  OTHER_INCOME_CSV_COLUMNS,
   otherIncomeSuggestedTaxes,
+  isZeroRate,
   otherIncomeTaxesOf,
-  parseOtherIncomeCsv,
   pastOtherIncomeSources,
   taxSlotsForNewAmount,
 } from "./other-income";
-import type { OtherIncomeImportRow } from "./other-income";
-import { Modal } from "../components/form-bits";
-import { parseCsvRecords, readFileText } from "../lib/csv";
 import type { OtherIncomeTax, TaxSlot } from "./other-income";
 import { DatePicker } from "../components/date-input";
 import { paymentMethodOptions } from "./forms";
@@ -190,7 +181,7 @@ export function OtherIncomeForm({
         toast(`Please enter the amount of ${slot.name}`, "error");
         return;
       }
-      if (typed > 0)
+      if (typed > 0 || isZeroRate(slot.percent))
         taxes.push({
           name: slot.name,
           percent: slot.percent,
@@ -374,7 +365,10 @@ export function OtherIncomeForm({
               aria-label="Currency"
               style={{ width: 74, padding: "0 4px", flex: "none" }}
               value={currency}
-              onChange={(e) => setCurrency(e.target.value)}
+              onChange={(e) => {
+                setCurrency(e.target.value);
+                setSlots((list) => taxSlotsForNewAmount(list, suggested));
+              }}
             >
               {currencyOptions(currency, baseCurrency).map((c) => (
                 <option key={c} value={c}>
@@ -512,133 +506,7 @@ export function otherIncomeCsvRow(
     amount: String(row.amount ?? ""),
     taxName: taxes.map((t) => t.name).join("; "),
     taxPercent: taxes.map((t) => t.percent ?? "").join("; "),
-    taxAmount: taxes.length
-      ? storedMoney(
-          fromMinor(
-            taxes.reduce((n, t) => n + toMinor(Number(t.amount), 3), 0),
-            3,
-          ),
-          row.currencyCode,
-        )
-      : "",
+    taxAmount: taxes.map((t) => storedMoney(t.amount, row.currencyCode)).join("; "),
     currency: row.currencyCode || "",
   };
-}
-
-/** Payments → More Actions → Import Other Income (CSV). Checks every row before importing any. */
-export function ImportOtherIncomeCsvModal({ onClose }: { onClose: () => void }) {
-  const toast = useToast();
-  const baseCurrency = useBaseCurrency();
-  const create = useCreateResource("otherIncomes");
-  const [rows, setRows] = useState<OtherIncomeImportRow[]>([]);
-  const [batchId, setBatchId] = useState(newRequestId);
-  const [errors, setErrors] = useState<string[]>([]);
-  const [busy, setBusy] = useState(false);
-
-  const handleFile = async (file: File | undefined) => {
-    if (!file) return;
-    let parsed: Array<Record<string, string>>;
-    try {
-      parsed = parseCsvRecords(await readFileText(file), { rejectExtraColumns: true }).rows;
-    } catch (e) {
-      setRows([]);
-      setErrors([`Couldn't read "${file.name}": ${e instanceof Error ? e.message : String(e)}`]);
-      return;
-    }
-    // Only the clients the file names, matched on the server (#492).
-    const named = parsed.flatMap((r) =>
-      Object.entries(r)
-        .filter(([k]) => /^client[ _]?(name)?$/i.test(k.trim()))
-        .map(([, v]) => v.trim())
-        .filter(Boolean),
-    );
-    let clientList: Array<{ sourceId: string; name: string }> = [];
-    try {
-      clientList = [...clientNameMap(await fetchClientsNamed(named)).entries()].map(
-        ([sourceId, name]) => ({ sourceId, name }),
-      );
-    } catch (e) {
-      setRows([]);
-      setErrors([`Couldn't look up the clients: ${e instanceof Error ? e.message : String(e)}`]);
-      return;
-    }
-    const result = parseOtherIncomeCsv(parsed, { baseCurrency, clients: clientList });
-    setErrors(result.problems);
-    setRows(result.problems.length ? [] : result.rows);
-    setBatchId(newRequestId());
-  };
-
-  const runImport = async () => {
-    setBusy(true);
-    let ok = 0;
-    try {
-      for (const [i, item] of rows.entries()) {
-        try {
-          await create.mutateAsync({ ...item, [CLIENT_REQUEST_ID_KEY]: `${batchId}-${i}` });
-          ok++;
-        } catch (err) {
-          toast(
-            `Imported ${ok} of ${rows.length} entries, then stopped: ${(err as Error).message}. Press Import to try again: the ones already imported aren't added twice. If you change the file, remove them first.`,
-            "error",
-          );
-          return;
-        }
-      }
-      toast(`Imported ${ok} other income entr${ok === 1 ? "y" : "ies"}`, "success");
-      onClose();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Modal
-      title="Import Other Income (CSV)"
-      onClose={onClose}
-      footer={
-        <>
-          <button type="button" className="btn" onClick={onClose}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="btn primary"
-            disabled={busy || rows.length === 0}
-            onClick={() => void runImport()}
-          >
-            {busy ? "Importing…" : `Import ${rows.length} Entr${rows.length === 1 ? "y" : "ies"}`}
-          </button>
-        </>
-      }
-    >
-      <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-        Upload a CSV file with columns: <code>{OTHER_INCOME_CSV_COLUMNS.join(", ")}</code>. Date,
-        source and amount are required; dates use <code>YYYY-MM-DD</code>, the amount includes any
-        tax, and a client is matched by name. Export Other Income gives a file in this layout.
-      </p>
-      <FileButton
-        accept=".csv,text/csv"
-        text="Choose CSV file"
-        onFile={(f) => void handleFile(f)}
-      />
-      {errors.length > 0 && (
-        <ul
-          style={{
-            margin: "8px 0 0",
-            paddingLeft: 18,
-            color: "var(--danger)",
-            fontSize: 12.5,
-          }}
-        >
-          {errors.slice(0, 20).map((er) => (
-            <li key={er}>{er}</li>
-          ))}
-          {errors.length > 20 && <li>…and {errors.length - 20} more</li>}
-        </ul>
-      )}
-      {rows.length > 0 && (
-        <div className="notice">Ready to import {rows.length} other income entries.</div>
-      )}
-    </Modal>
-  );
 }
