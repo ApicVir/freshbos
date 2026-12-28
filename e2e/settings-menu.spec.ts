@@ -31,7 +31,7 @@ async function signInAs(
   if (await signIn.isVisible()) {
     await page.getByLabel("Email or username").fill(email);
     await page.getByLabel("Password").fill(password);
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
   }
   await expect(menu).toBeVisible();
   return { page, context };

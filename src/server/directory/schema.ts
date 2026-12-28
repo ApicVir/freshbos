@@ -10,6 +10,7 @@
  * the columns still match. `auth_api_tokens` gains `business_id`: a personal access token works in one
  * business only.
  */
+import { PASSKEY_TABLE_SQL } from "../auth/passkey-table";
 import type { SqlLike } from "../services/auth-store";
 
 export type DirectoryMigration = { id: number; name: string; sql: string[] };
@@ -466,6 +467,12 @@ export const DIRECTORY_MIGRATIONS: DirectoryMigration[] = [
       )`,
       `CREATE INDEX IF NOT EXISTS invitee_ids_user_idx ON invitee_ids (user_id)`,
     ],
+  },
+  {
+    id: 12,
+    name: "passkeys",
+    // Better Auth's passkey plugin (#1495): a member's WebAuthn credentials, for signing in.
+    sql: PASSKEY_TABLE_SQL,
   },
 ];
 

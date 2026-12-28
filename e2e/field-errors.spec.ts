@@ -49,7 +49,7 @@ test("sign-in: a failed sign-in marks both fields and focuses the first", async 
   await page.goto("/login");
   await page.getByLabel("Email or username").fill("nobody@example.com");
   await page.getByLabel("Password").fill("not-the-password");
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("alert")).toBeVisible();
   const identifier = page.getByLabel("Email or username");
   await expect(identifier).toHaveAttribute("aria-invalid", "true");
