@@ -31,6 +31,7 @@ import * as setup from "./setup";
 import { feeExpensesPreview } from "./fee-expenses-preview";
 import { stripeCardLinkOps } from "./stripe-card-link";
 import * as system from "./system";
+import * as lockedMonths from "./locked-months";
 import * as plugins from "./plugins";
 import * as timeIntake from "./time-intake";
 import { webhookOps } from "./webhooks";
@@ -96,6 +97,8 @@ export const ops = {
   ...projectTeamRateOps,
   ...stripeCardLinkOps,
   "settings.feeExpensesPreview": feeExpensesPreview,
+  "lockedMonths.changes": lockedMonths.changes,
+  "lockedMonths.keep": lockedMonths.keep,
   "timeIntake.putDay": timeIntake.putDay,
   "plugins.list": plugins.listPlugins,
   "plugins.save": plugins.save,

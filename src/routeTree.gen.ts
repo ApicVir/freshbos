@@ -193,6 +193,7 @@ import { Route as ApiPortalTeamRouteImport } from "./routes/api/portal/team"
 import { Route as ApiPortalVerifyRouteImport } from "./routes/api/portal/verify"
 import { Route as ApiPublicLogoRouteImport } from "./routes/api/public/logo"
 import { Route as ApiReportsTypeRouteImport } from "./routes/api/reports/$type"
+import { Route as ApiReportsLockedMonthsRouteImport } from "./routes/api/reports/locked-months"
 import { Route as ApiResourcesResourceRouteImport } from "./routes/api/resources/$resource"
 import { Route as ApiRetainersSetupRouteImport } from "./routes/api/retainers/setup"
 import { Route as ApiSettingsSectionRouteImport } from "./routes/api/settings/$section"
@@ -1330,6 +1331,11 @@ const ApiPublicLogoRoute = ApiPublicLogoRouteImport.update({
 const ApiReportsTypeRoute = ApiReportsTypeRouteImport.update({
   id: "/api/reports/$type",
   path: "/api/reports/$type",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiReportsLockedMonthsRoute = ApiReportsLockedMonthsRouteImport.update({
+  id: "/api/reports/locked-months",
+  path: "/api/reports/locked-months",
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiResourcesResourceRoute = ApiResourcesResourceRouteImport.update({
@@ -2696,6 +2702,7 @@ export interface FileRoutesByFullPath {
   "/api/portal/verify": typeof ApiPortalVerifyRoute
   "/api/public/logo": typeof ApiPublicLogoRoute
   "/api/reports/$type": typeof ApiReportsTypeRouteWithChildren
+  "/api/reports/locked-months": typeof ApiReportsLockedMonthsRoute
   "/api/resources/$resource": typeof ApiResourcesResourceRouteWithChildren
   "/api/retainers/setup": typeof ApiRetainersSetupRouteWithChildren
   "/api/settings/$section": typeof ApiSettingsSectionRoute
@@ -3086,6 +3093,7 @@ export interface FileRoutesByTo {
   "/api/portal/verify": typeof ApiPortalVerifyRoute
   "/api/public/logo": typeof ApiPublicLogoRoute
   "/api/reports/$type": typeof ApiReportsTypeRouteWithChildren
+  "/api/reports/locked-months": typeof ApiReportsLockedMonthsRoute
   "/api/resources/$resource": typeof ApiResourcesResourceRouteWithChildren
   "/api/retainers/setup": typeof ApiRetainersSetupRouteWithChildren
   "/api/settings/$section": typeof ApiSettingsSectionRoute
@@ -3477,6 +3485,7 @@ export interface FileRoutesById {
   "/api/portal/verify": typeof ApiPortalVerifyRoute
   "/api/public/logo": typeof ApiPublicLogoRoute
   "/api/reports/$type": typeof ApiReportsTypeRouteWithChildren
+  "/api/reports/locked-months": typeof ApiReportsLockedMonthsRoute
   "/api/resources/$resource": typeof ApiResourcesResourceRouteWithChildren
   "/api/retainers/setup": typeof ApiRetainersSetupRouteWithChildren
   "/api/settings/$section": typeof ApiSettingsSectionRoute
@@ -3869,6 +3878,7 @@ export interface FileRouteTypes {
     | "/api/portal/verify"
     | "/api/public/logo"
     | "/api/reports/$type"
+    | "/api/reports/locked-months"
     | "/api/resources/$resource"
     | "/api/retainers/setup"
     | "/api/settings/$section"
@@ -4259,6 +4269,7 @@ export interface FileRouteTypes {
     | "/api/portal/verify"
     | "/api/public/logo"
     | "/api/reports/$type"
+    | "/api/reports/locked-months"
     | "/api/resources/$resource"
     | "/api/retainers/setup"
     | "/api/settings/$section"
@@ -4649,6 +4660,7 @@ export interface FileRouteTypes {
     | "/api/portal/verify"
     | "/api/public/logo"
     | "/api/reports/$type"
+    | "/api/reports/locked-months"
     | "/api/resources/$resource"
     | "/api/retainers/setup"
     | "/api/settings/$section"
@@ -5008,6 +5020,7 @@ export interface RootRouteChildren {
   ApiPortalVerifyRoute: typeof ApiPortalVerifyRoute
   ApiPublicLogoRoute: typeof ApiPublicLogoRoute
   ApiReportsTypeRoute: typeof ApiReportsTypeRouteWithChildren
+  ApiReportsLockedMonthsRoute: typeof ApiReportsLockedMonthsRoute
   ApiResourcesResourceRoute: typeof ApiResourcesResourceRouteWithChildren
   ApiRetainersSetupRoute: typeof ApiRetainersSetupRouteWithChildren
   ApiSystemErrorTrackingTestRoute: typeof ApiSystemErrorTrackingTestRoute
@@ -6377,6 +6390,13 @@ declare module "@tanstack/react-router" {
       path: "/api/reports/$type"
       fullPath: "/api/reports/$type"
       preLoaderRoute: typeof ApiReportsTypeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/reports/locked-months": {
+      id: "/api/reports/locked-months"
+      path: "/api/reports/locked-months"
+      fullPath: "/api/reports/locked-months"
+      preLoaderRoute: typeof ApiReportsLockedMonthsRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/api/resources/$resource": {
@@ -8967,6 +8987,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPortalVerifyRoute: ApiPortalVerifyRoute,
   ApiPublicLogoRoute: ApiPublicLogoRoute,
   ApiReportsTypeRoute: ApiReportsTypeRouteWithChildren,
+  ApiReportsLockedMonthsRoute: ApiReportsLockedMonthsRoute,
   ApiResourcesResourceRoute: ApiResourcesResourceRouteWithChildren,
   ApiRetainersSetupRoute: ApiRetainersSetupRouteWithChildren,
   ApiSystemErrorTrackingTestRoute: ApiSystemErrorTrackingTestRoute,

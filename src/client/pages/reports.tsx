@@ -24,6 +24,7 @@ import { EmptyState, Loading } from "../components/ui";
 import { exportCsv } from "../lib/csv";
 import { reportRangeError } from "../lib/report-search";
 import type { ReportFilterParam, ReportSearch } from "../lib/report-search";
+import { LockedMonthsNotice } from "../components/LockedMonthsNotice";
 import { useToast } from "../components/toast";
 import { defaultLocale, formatDateText, money } from "../lib/format";
 import { useBusinessProfile, useToday } from "../lib/business";
@@ -654,6 +655,8 @@ export function ReportsPage() {
           Reports
         </h1>
       </div>
+
+      <LockedMonthsNotice />
 
       {/* Favorite Reports clipboard cards, once a report is starred. */}
       {favReports.length > 0 && (

@@ -30,6 +30,7 @@ import {
   ApiError,
   apiGet,
   ensureOk,
+  invalidateFinancialViews,
   useCreateResource,
   useDeleteResource,
   useResourceList,
@@ -37,6 +38,7 @@ import {
   useUpdateResource,
 } from "../lib/api";
 import { changedFields } from "../lib/changed-fields";
+import { LockedMonthsNotice } from "../components/LockedMonthsNotice";
 import { LoadError, Loading } from "../components/ui";
 import {
   DecimalField,
@@ -1625,6 +1627,8 @@ export function SettingsDetailPage() {
     }
     // Saving can add expenses for fees already paid: lists and reports are read again.
     if (feeExpensesOn) void qc.invalidateQueries();
+    // The lock date decides which settings a month is reported with.
+    else if (section === "accounting") void invalidateFinancialViews(qc);
     setFeeExpensesToggle(null);
     toast(`${meta?.title ?? "Settings"} saved`, "success");
   };
@@ -3253,6 +3257,9 @@ export function SettingsDetailPage() {
                 Unlock (clear the date)
               </button>
             ) : null}
+            <div style={{ marginTop: 20 }}>
+              <LockedMonthsNotice />
+            </div>
           </div>
         );
 

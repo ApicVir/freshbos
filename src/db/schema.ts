@@ -2315,6 +2315,17 @@ export const periodCloses = sqliteTable("period_closes", {
   createdAt: text("created_at").notNull(),
 });
 
+/**
+ * The figures of each locked month as they were when it was locked (migration 73). See
+ * src/server/repositories/locked-months.ts.
+ */
+export const lockedMonths = sqliteTable("locked_months", {
+  /** YYYY-MM */
+  month: text("month").primaryKey(),
+  figuresJson: text("figures_json", { mode: "json" }).notNull(),
+  keptAt: text("kept_at").notNull(),
+});
+
 /** Agreement templates (#361): reusable agreement text with merge fields ({{client.name}}). */
 export const agreementTemplates = sqliteTable("agreement_templates", {
   sourceId: text("source_id").primaryKey(),
