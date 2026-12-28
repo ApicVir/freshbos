@@ -24,7 +24,8 @@ import {
 import { copyLines } from "../client/pages/documents/line-taxes";
 import { apiLineFromPaper, badDebtLines } from "../client/pages/documents/invoice-list";
 import { documentLines } from "../client/pages/documents/portal-data";
-import { computeDocumentTotals, storedDocumentTotals } from "../client/pages/documents/totals";
+import { computeDocumentTotals } from "../client/pages/documents/totals";
+import { storedDocumentTotals } from "../shared/stored-totals";
 import type { TotalsLine } from "../client/pages/documents/totals";
 import { amt, mapRawLinesToPaperLines, paperDocToApiBody } from "../client/pages/forms";
 import { otherIncomeSuggestedTaxes, taxSlotsForNewAmount } from "../client/pages/other-income";
@@ -529,6 +530,8 @@ describe("every list and report", () => {
   };
 
   beforeAll(async () => {
+    // `today` is read once: past midnight in the business's timezone, the lists would be a day on.
+    vi.useFakeTimers({ toFake: ["Date"] });
     books = createTestApp();
     await books.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
     today = businessToday(loadReportBusinessInfo(books.db));
@@ -580,7 +583,10 @@ describe("every list and report", () => {
           .run();
     }
   }, 60_000);
-  afterAll(() => books.close());
+  afterAll(() => {
+    vi.useRealTimers();
+    books.close();
+  });
 
   it.each(CURRENCIES)("agrees on what clients owe in %s", async (currency) => {
     const { kpis } = await get(`clients/list?kpiCurrency=${currency}`);

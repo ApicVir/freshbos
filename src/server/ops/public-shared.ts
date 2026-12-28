@@ -30,12 +30,14 @@ import {
   formatMinor,
   moneyAmountProblem,
   parseMinor,
+  storedMoney,
 } from "../../shared/money";
 import type { AppServices } from "../app-context";
 import { isRecord, stringOrNull } from "../app-helpers";
 import { isSavedChargePending, paypalCaptureUnknown } from "../payments/saved-cards";
 import { rateLimit, resolvePublicToken } from "../services/auth-store";
 import { getBusinessProfile, readSettings } from "../settings-store";
+import { storedDocumentTotals } from "../../shared/stored-totals";
 import { uniqueTaxesByName } from "../repositories/account-mapping";
 import { documentBrandFrom, taxRegistrationNumbers } from "../../shared/document-style";
 import type { PayPalConfig } from "../paypal";
@@ -314,6 +316,13 @@ export function publicBase(ctx: Pick<OpContext, "env" | "request">): string {
   return appBaseUrl(ctx.env.appUrl, ctx.request.url);
 }
 
+/**
+ * Whether a gateway's event of `time` may be about a payment that isn't recorded yet: its first day.
+ * A payment whose own event got lost is recorded within hours (../payments/checkout-reconcile.ts), and
+ * a gateway stops sending events to an address that keeps refusing them.
+ */
+export const mayBeEarly = (time: number) => !(Date.now() - time > 24 * 60 * 60 * 1000);
+
 /** Per-IP rate limit for public endpoints. Throws 429. */
 export function publicRateLimit(
   ctx: Pick<OpContext, "request" | "sqlite">,
@@ -404,23 +413,16 @@ export function totalsFor(
   total: string | null,
   currency?: string | null,
 ) {
-  const subtotalMinor = sumMinor(
-    lines.map((l) => l.amount),
-    currency,
-  );
-  const taxMinor = sumMinor(
-    lines.flatMap((l) => [l.taxAmount1, l.taxAmount2]),
-    currency,
-  );
-  const discountMinor = currencyMinor(discountTotal, currency);
-  const totalMinor = Number(total)
-    ? currencyMinor(total, currency)
-    : subtotalMinor + taxMinor - discountMinor;
+  const totals = storedDocumentTotals(lines, {
+    discountTotal,
+    amount: total,
+    currencyCode: currency,
+  });
   return {
-    subtotal: formatCurrencyMinor(subtotalMinor, currency),
-    taxTotal: formatCurrencyMinor(taxMinor, currency),
-    discountTotal: formatCurrencyMinor(discountMinor, currency),
-    total: formatCurrencyMinor(totalMinor, currency),
+    subtotal: storedMoney(totals.subtotal, currency),
+    taxTotal: storedMoney(totals.taxTotal, currency),
+    discountTotal: storedMoney(discountTotal ?? 0, currency),
+    total: storedMoney(totals.total, currency),
   };
 }
 

@@ -1406,7 +1406,7 @@ export const autobillRetries = sqliteTable(
     /** The charge attempt this row makes: 2 for the first retry. */
     attempt: integer("attempt").notNull(),
     dueAt: text("due_at").notNull(),
-    /** "scheduled", "running", "done", "skipped" or "canceled". */
+    /** "pending" while the first debit clears, then "scheduled", "running", "done", "skipped" or "canceled". */
     status: text("status").notNull(),
     /** "schedule" (the automatic retry) or "manual" (Retry payment). */
     trigger: text("trigger").notNull(),
@@ -1417,7 +1417,8 @@ export const autobillRetries = sqliteTable(
     /**
      * The client whose saved method was declined, and the amount declined (in the currency's minor
      * units) with its currency (migration 67): a scheduled retry charges only that client, for at
-     * most that amount. Null on rows from before.
+     * most that amount. A payment received since lowers the amount to what it left to pay (0: nothing
+     * is charged), and a refund doesn't raise it. Null on rows from before.
      */
     clientSourceId: text("client_source_id"),
     amountMinor: integer("amount_minor"),
@@ -2414,5 +2415,30 @@ export const agreementEvents = sqliteTable(
   },
   (table) => ({
     agreementIdx: index("agreement_events_agreement_idx").on(table.agreementSourceId, table.id),
+  }),
+);
+
+/** Durable idempotency receipts for money saves (src/server/request-receipts.ts, migration 69). */
+export const requestReceipts = sqliteTable("request_receipts", {
+  key: text("key").primaryKey(),
+  fingerprint: text("fingerprint").notNull(),
+  resultJson: text("result_json").notNull(),
+  createdAt: text("created_at").notNull(),
+});
+
+/** Which time entry came from which entry of another app (src/server/ops/time-intake.ts). */
+export const timeIntakeLinks = sqliteTable(
+  "time_intake_links",
+  {
+    userSourceId: text("user_source_id").notNull(),
+    source: text("source").notNull(),
+    externalId: text("external_id").notNull(),
+    day: text("day").notNull(),
+    timeEntrySourceId: text("time_entry_source_id").notNull(),
+    sentJson: text("sent_json").notNull(),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.userSourceId, table.source, table.externalId] }),
+    dayIdx: index("time_intake_links_day_idx").on(table.userSourceId, table.source, table.day),
   }),
 );

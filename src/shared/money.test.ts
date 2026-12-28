@@ -6,6 +6,7 @@ import {
   settleAmountProblem,
   settleAmountText,
   settleDecimals,
+  holdsTwoNumbers,
   hourlyRateProblem,
   normalizeHourlyRate,
   withMarkupMinor,
@@ -20,7 +21,42 @@ import {
   shownQty,
   subtractMoney,
   sumMoney,
+  withoutThousandsCommas,
 } from "./money";
+
+it("tells two numbers from one with separators in it", () => {
+  for (const text of ["$12 $34", "12 34", "12/34", "12 (34)", "1234 567", "12  345", "12\t345"])
+    expect(holdsTwoNumbers(text), text).toBe(true);
+  for (const text of ["1.50 234", "12, 345", "1 234 56", "5 € 50 €", "1E3"])
+    expect(holdsTwoNumbers(text), text).toBe(true);
+  for (const text of [
+    "$ 1 234 567.50",
+    "1\u202f234,50 €",
+    "1'234.50",
+    "12,34,567.00",
+    "(45.00) DR",
+    "Rs. 500",
+  ])
+    expect(holdsTwoNumbers(text), text).toBe(false);
+});
+
+describe("withoutThousandsCommas", () => {
+  it("drops commas that group thousands and nothing else", () => {
+    const read = ["1,234.50", "-1,234", "12,345,678.9", "12.50", "abc"].map(withoutThousandsCommas);
+    expect(read).toEqual(["1234.50", "-1234", "12345678.9", "12.50", "abc"]);
+    for (const text of [
+      "12,50",
+      "0,500",
+      "1234,567",
+      "1,2,3",
+      ",500",
+      "1,,000",
+      "1.234,56",
+      "1,234.56,7",
+    ])
+      expect([text, withoutThousandsCommas(text)]).toEqual([text, null]);
+  });
+});
 
 describe("shownQty", () => {
   it("shows at most four decimals, and never 0 for a quantity that isn't", () => {
@@ -116,11 +152,31 @@ describe("parseLocalizedAmount", () => {
     expect(parseLocalizedAmount(" 42 ", "en-US")).toBe("42");
     expect(parseLocalizedAmount("1250.50", "de-DE")).toBe("1250.50");
     expect(parseLocalizedAmount("-5.25", "en-US")).toBe("-5.25");
+    // Spreadsheets write a negative in more ways than one.
+    for (const text of [
+      "(45.00)",
+      "$(45.00)",
+      "($45.00)",
+      "\u221245.00",
+      "$\u221245.00",
+      "45.00-",
+      "45.00- USD",
+      "45.00 USD-",
+      "45.00 $-",
+      "45.00 $ US-",
+      "45.00 US$-",
+      "45.00 R$-",
+    ])
+      expect(parseLocalizedAmount(text, "en-US"), text).toBe("-45.00");
+    expect(parseLocalizedAmount("45.00 (net)", "en-US")).toBe("45.00");
   });
 
   it("refuses ambiguous or malformed input instead of guessing", () => {
     expect(parseLocalizedAmount("1,25", "en-US")).toBeNull();
     expect(parseLocalizedAmount("12,50.00", "en-US")).toBeNull();
+    // Nobody groups thousands after a zero: this is half, written with a decimal comma.
+    expect(parseLocalizedAmount("0,500", "en-US")).toBeNull();
+    expect(parseLocalizedAmount("0,500", "de-DE")).toBe("0.500");
     expect(parseLocalizedAmount("abc", "en-US")).toBeNull();
     expect(parseLocalizedAmount("", "en-US")).toBeNull();
     expect(parseLocalizedAmount("1.2.3", "en-US")).toBeNull();

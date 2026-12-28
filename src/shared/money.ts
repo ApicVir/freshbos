@@ -169,6 +169,26 @@ export function parseScaled(value: MoneyInput, decimals = 2): bigint | null {
   return sign === "-" ? -scaled : scaled;
 }
 
+/**
+ * Whether text holds more than one number: "$12 $34", "12/34", two cells of a sheet. Inside one
+ * number stands only a comma, a dot, an apostrophe, or one space that groups thousands ("1 234.50").
+ */
+export function holdsTwoNumbers(text: string): boolean {
+  return (
+    /\d[^\d]*[^\d.,'’ \u00a0\u2009\u202f][^\d]*\d/u.test(text) ||
+    /\d[.,]\d*\s+\d|\d{4}\s+\d|\d\s{2,}\d|\d\s(?!\d{3}(?!\d))\d/.test(text)
+  );
+}
+
+/**
+ * "1,234.50" without its thousands commas. Null when a comma isn't one ("12,50", "0,500", "1,2,3"):
+ * dropping a decimal comma would read 100 times the amount (#1404).
+ */
+export function withoutThousandsCommas(text: string): string | null {
+  if (!text.includes(",")) return text;
+  return /^[+-]?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d*)?$/.test(text) ? text.replaceAll(",", "") : null;
+}
+
 /** Parse a decimal amount into integer minor units. Invalid/empty input → 0. */
 export function parseMinor(value: MoneyInput, decimals = 2): number {
   return Number(parseScaled(value, decimals) ?? 0n);
@@ -281,8 +301,8 @@ export function shownQty(qty: number): number {
 }
 
 /**
- * Hourly billable rates (team members, projects, services and the Generate Invoice override) are
- * whole cents, as in FreshBooks, so "1.5 h × $75.56" always multiplies out to the line amount.
+ * Team member rates and the hourly rate input in the web app use whole cents. The server checks
+ * project rates and Generate Invoice overrides in the invoice currency.
  * Invoice and bill line unit prices are separate and keep up to UNIT_COST_DECIMALS.
  */
 export const HOURLY_RATE_DECIMALS = 2;
@@ -440,9 +460,14 @@ export function parseLocalizedAmount(
 ): string | null {
   if (input === null || input === undefined) return null;
   if (typeof input === "number") return Number.isFinite(input) ? String(input) : null;
-  let text = input.trim().replaceAll(/^[^\d+\-.,]+|[^\d.,]+$/g, "");
+  const typed = input.trim();
+  let text = typed.replaceAll(/^[^\d+\-−.,]+|[^\d.,]+$/g, "");
   if (!text) return null;
-  const negative = /^[-−]/.test(text);
+  // Spreadsheets also write a negative as "(45.00)", "45.00-" or "45.00 USD-".
+  const negative =
+    /^[-−]/.test(text) ||
+    /^[^\d(]*\([^()]*\d[^()]*\)/.test(typed) ||
+    /\d\s*(?:(?:\p{Sc}|[A-Z]{1,3})\s*){0,2}[-−]\s*(?:\p{Sc}|[A-Z]{3})?$/u.test(typed);
   text = text.replace(/^[+\-−]/, "");
   if (/^\d+(\.\d+)?$/.test(text)) return `${negative ? "-" : ""}${text}`;
   const { group, decimal } = numberSeparators(locale);
@@ -452,7 +477,9 @@ export function parseLocalizedAmount(
     ? String.raw`[\s\u00a0\u202f]`
     : group.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
   const decimalChar = decimal.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
-  const grouped = new RegExp(`^(\\d{1,3}(?:${groupChars}\\d{3})+|\\d+)(?:${decimalChar}(\\d+))?$`);
+  const grouped = new RegExp(
+    `^([1-9]\\d{0,2}(?:${groupChars}\\d{3})+|\\d+)(?:${decimalChar}(\\d+))?$`,
+  );
   const m = grouped.exec(text);
   if (!m) return null;
   const intPart = m[1].replaceAll(new RegExp(groupChars, "g"), "");
