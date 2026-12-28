@@ -87,6 +87,8 @@ export type PaymentListRow = {
   note: string;
   gatewayName: string;
   checkout: boolean;
+  /** Credit applied to an invoice: no money came in, whatever its method says. */
+  fromCredit: boolean;
 };
 
 export type PaymentListFilters = {
