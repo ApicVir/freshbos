@@ -5,7 +5,7 @@ Each team member can protect their own sign-in in two ways:
 - **Two-factor authentication** asks for a code from an authenticator app after the password.
 - **Passkeys** let you sign in with your fingerprint, face or device PIN instead of a password.
 
-Both belong to your login, so they work in every business you belong to. FreshBooks only offers two-factor codes by email or text message. BosBooks uses an authenticator app and passkeys instead.
+Both belong to your login, so they work in every business you belong to. FreshBooks offers two-factor codes by email. BosBooks uses an authenticator app and passkeys instead.
 
 ## Two-factor authentication
 
