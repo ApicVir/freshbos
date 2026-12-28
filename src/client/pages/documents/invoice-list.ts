@@ -265,6 +265,7 @@ export function apiLineFromPaper(
     modernTimeEntries?: string[];
     expenseSourceId?: string;
     projectSourceId?: string;
+    flatRate?: "full" | "rest";
     itemSourceId?: string;
     accountSourceId?: string | null;
   },
@@ -287,6 +288,7 @@ export function apiLineFromPaper(
     modernTimeEntries: l.modernTimeEntries ?? [],
     expenseSourceId: l.expenseSourceId ?? null,
     ...(l.projectSourceId ? { projectSourceId: l.projectSourceId } : {}),
+    ...(l.flatRate ? { flatRate: l.flatRate } : {}),
     ...(l.itemSourceId ? { itemSourceId: l.itemSourceId } : {}),
     ...(l.accountSourceId !== undefined ? { accountSourceId: l.accountSourceId } : {}),
     ...(l.lateFee ? { lateFee: true } : {}),

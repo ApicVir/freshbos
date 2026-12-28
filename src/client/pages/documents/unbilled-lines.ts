@@ -15,6 +15,7 @@ export type UnbilledPreviewLine = {
   modernTimeEntries?: string[];
   projectSourceId?: string | null;
   expenseSourceId?: string | null;
+  flatRate?: "full" | "rest";
   rateSource?: string;
 };
 
@@ -81,6 +82,7 @@ export function candidatesToPaperLines(picked: UnbilledCandidate[], now = Date.n
     lineTotal: c.amount,
     modernTimeEntries: c.kind === "time" ? [...(c.line.modernTimeEntries ?? [])] : [],
     ...(c.line.projectSourceId ? { projectSourceId: c.line.projectSourceId } : {}),
+    ...(c.line.flatRate ? { flatRate: c.line.flatRate } : {}),
     ...(c.kind === "expense" && c.line.expenseSourceId
       ? { expenseSourceId: c.line.expenseSourceId }
       : {}),

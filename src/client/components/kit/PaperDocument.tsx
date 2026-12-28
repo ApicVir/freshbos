@@ -29,6 +29,7 @@ import { taxRegistrationNumbers } from "../../../shared/document-style";
 import { computeDocumentTotals } from "../../pages/documents/totals";
 import { isValidHex } from "../../pages/settings/options";
 import { currencyOptions } from "../../pages/documents/locale";
+import { splitBilledWork } from "../../pages/documents/recurring-template";
 import { appendLines } from "../../pages/documents/unbilled-lines";
 import { apiGet, useResourceList } from "../../lib/api";
 import {
@@ -128,6 +129,8 @@ export interface PaperLineItem {
   modernTimeEntries?: string[];
   /** The project a generated line bills, for the project's billed amount. */
   projectSourceId?: string;
+  /** This line bills a flat-rate project's price ("full") or the rest of it. Kept on save. */
+  flatRate?: "full" | "rest";
   /** Display name of the project assigned to this line (e.g. on credit note previews). */
   projectName?: string;
   /** The billable expense this line rebills. Kept on save; removing the line unbills the expense. */
@@ -1348,6 +1351,11 @@ export interface PaperDocumentEditorProps {
    * reminders or late fee (each generated invoice gets its own), and no Send button.
    */
   recurringTemplate?: boolean;
+  /**
+   * Make Recurring on a new invoice: gets the lines a template can't keep. They leave the page while
+   * `recurringTemplate` is on, and come back when it is turned off.
+   */
+  onLinesLeftOff?: (lines: PaperLineItem[]) => void;
   /** Shown at the top of the settings panel (the recurring template's schedule and delivery). */
   settingsSlot?: ReactNode;
   /** What `settingsSlot` holds: leaving with a change to it asks first too. */
@@ -1393,6 +1401,8 @@ export function moveItem<T>(list: T[], from: number, to: number): T[] {
   return next;
 }
 
+const STARTER_LINE: PaperLineItem = { id: "line-1", name: "", description: "", rate: 0, qty: 1 };
+
 export function PaperDocumentEditor({
   type = "invoice",
   initialData,
@@ -1415,6 +1425,7 @@ export function PaperDocumentEditor({
   renderUnbilledImport,
   heading,
   recurringTemplate = false,
+  onLinesLeftOff,
   settingsSlot,
   settingsValue,
   saveLabel,
@@ -1580,18 +1591,22 @@ export function PaperDocumentEditor({
   const [inlineClientSaving, setInlineClientSaving] = useState(false);
 
   const [lines, setLines] = useState<PaperLineItem[]>(
-    initialData?.lines && initialData.lines.length > 0
-      ? initialData.lines
-      : [
-          {
-            id: "line-1",
-            name: "",
-            description: "",
-            rate: 0,
-            qty: 1,
-          },
-        ],
+    initialData?.lines && initialData.lines.length > 0 ? initialData.lines : [STARTER_LINE],
   );
+  const leftOff = useRef<PaperLineItem[]>([]);
+  useEffect(() => {
+    if (!onLinesLeftOff) return;
+    const { kept, left } = recurringTemplate
+      ? splitBilledWork(lines)
+      : { kept: appendLines(lines, leftOff.current), left: [] };
+    if (left.length || leftOff.current.length) {
+      setLines(kept.length ? kept : [STARTER_LINE]);
+      onLinesLeftOff(left);
+    }
+    leftOff.current = left;
+    // Only when the switch is turned: lines can't be imported while it is on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recurringTemplate]);
 
   // FreshBooks warns when a line sells more of an item than is in stock. A sent invoice already took
   // its saved quantities out of stock, so those count as available while it's edited.
@@ -1801,7 +1816,7 @@ export function PaperDocumentEditor({
   // The schedule covers the total without late fees, like a percentage deposit.
   const scheduleBaseMinor = Math.round(totals.depositBase * scaleFactor);
   const scheduleError =
-    docType === "invoice" && schedule
+    docType === "invoice" && !recurringTemplate && schedule
       ? validatePaymentSchedule(schedule, scheduleBaseMinor, currencyCode)
       : null;
   const scheduleAmounts = schedule
@@ -3391,7 +3406,7 @@ export function PaperDocumentEditor({
                 </div>
               </fieldset>
 
-              {docType === "invoice" && schedule ? (
+              {docType === "invoice" && !recurringTemplate && schedule ? (
                 <div
                   className="ui-paper-schedule-editor"
                   aria-label="Payment schedule"

@@ -47,9 +47,12 @@ describe("unbilledCandidates", () => {
       amount: 2500,
       modernTimeEntries: [],
       projectSourceId: "p-flat",
+      flatRate: "full" as const,
       rateSource: "flat",
     };
     const all = unbilledCandidates([flat, time], [], []);
+    // Kept, so Make Recurring knows the price is billed once.
+    expect(candidatesToPaperLines(all).map((l) => l.flatRate)).toEqual(["full", undefined]);
     expect(all.map((c) => [c.key, c.amount])).toEqual([
       ["flat:p-flat", 2500],
       ["time:te-1", 200],

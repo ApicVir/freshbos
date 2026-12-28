@@ -128,7 +128,7 @@ import {
 import type { QuickExpenseDraft } from "../lib/expense-form";
 import { projectExpenseMarkup } from "../../shared/project-settings";
 import { NewExpenseCategory } from "../components/new-expense-category";
-import { invoiceProjectChoices } from "./documents/invoice-list";
+import { invoiceProjectChoices, isDraftInvoice } from "./documents/invoice-list";
 import { expenseEntryTotals, expenseTaxesForEntry } from "../../shared/expense-tax";
 import { clientIdParam, useNewDocumentClientId } from "../lib/new-document-search";
 import { fromMinor, toMinor } from "../../shared/business";
@@ -143,6 +143,7 @@ import {
 } from "../../shared/money";
 import {
   defaultLateFee,
+  isBadDebtLine,
   isImportAdjustmentLine,
   isLateFeeLine,
   normalizeLateFee,
@@ -176,7 +177,8 @@ import type { RecurringExpense, ScheduleValues } from "./recurring-schedule";
 import { RecurringTemplateSettings } from "./documents/recurring-template-settings";
 import { CLIENT_REQUEST_ID_KEY, EXPECTED_VERSION_KEY } from "../../shared/record-version";
 import {
-  splitImportedUnbilled,
+  firstIssueDate,
+  splitBilledWork,
   templateBody,
   templateSettingsFrom,
   pastNextDateProblem,
@@ -394,6 +396,9 @@ function lineExpenseId(l: Raw): string | undefined {
 export function mapRawLinesToPaperLines(raw?: Raw): PaperLineItem[] {
   const arr = (raw?.lines as Raw[] | undefined) ?? [];
   return arr.map((l, idx) => {
+    const time = l.modern_time_entries ?? l.modernTimeEntries;
+    const project = l.project_id ?? l.projectSourceId;
+    const flatRate = l.flat_rate ?? l.flatRate;
     // At most UNIT_COST_DECIMALS, as stored: a 33.335 rate never shows as 33.334999084472656.
     const rate = normalizeUnitCost(amt(l.rate ?? l.unitCost ?? l.unit_cost ?? 0));
     const qty = lineQty(l);
@@ -416,11 +421,9 @@ export function mapRawLinesToPaperLines(raw?: Raw): PaperLineItem[] {
       taxPercent2,
       ...(booleanFlag(l.compoundedTax ?? l.compounded_tax) ? { compoundedTax: true } : {}),
       lineTotal,
-      modernTimeEntries: Array.isArray(l.modern_time_entries)
-        ? (l.modern_time_entries as unknown[]).map(String)
-        : [],
-      projectSourceId:
-        l.project_id != null && l.project_id !== "" ? String(l.project_id) : undefined,
+      modernTimeEntries: Array.isArray(time) ? time.map(String) : [],
+      projectSourceId: project != null && project !== "" ? String(project) : undefined,
+      ...(flatRate === "full" || flatRate === "rest" ? { flatRate } : {}),
       ...(lineExpenseId(l) ? { expenseSourceId: lineExpenseId(l) } : {}),
       ...(isLateFeeLine(l) ? { lateFee: true } : {}),
       ...(isImportAdjustmentLine(l) ? { importAdjustment: true } : {}),
@@ -649,6 +652,7 @@ export function paperDocToApiBody(
       // The expense this line rebills (null for none): a removed line unbills it on the server.
       expenseSourceId: l.expenseSourceId ?? null,
       ...(l.projectSourceId ? { projectSourceId: l.projectSourceId } : {}),
+      ...(l.flatRate ? { flatRate: l.flatRate } : {}),
       // The catalog item it sells: stock moves with it once the invoice is sent.
       ...(l.itemSourceId ? { itemSourceId: l.itemSourceId } : {}),
       ...(l.accountSourceId !== undefined ? { accountSourceId: l.accountSourceId } : {}),
@@ -854,9 +858,11 @@ export function InvoiceFormPage() {
   // FreshBooks' "Make Recurring": saving makes a recurring template from this invoice instead.
   const [makeRecurring, setMakeRecurring] = useState(false);
   const [client, setClient] = useState<PaperClientInfo | undefined>();
+  const [leftOff, setLeftOff] = useState<PaperLineItem[]>([]);
   const [recurring, setRecurring, recurringClientChanged] = useTemplateSettings(
     null,
     client ?? preselectedClient,
+    splitBilledWork(leftOff),
   );
   const saveRecurring = useSaveRecurringTemplate();
   const [recurringOnlinePayments, setRecurringOnlinePayments] = useState(true);
@@ -949,6 +955,13 @@ export function InvoiceFormPage() {
         // fee of its own (each invoice it makes gets the client's), so they're hidden, as in the
         // template editor, rather than shown and dropped.
         recurringTemplate={makeRecurring}
+        onLinesLeftOff={setLeftOff}
+        linesNotice={
+          <>
+            {editorActions.linesNotice}
+            <LeftOffNotice lines={leftOff} unbilled />
+          </>
+        }
         onClientChange={setClient}
         onOnlinePaymentsChange={setRecurringOnlinePayments}
         settingsSlot={
@@ -1264,26 +1277,25 @@ function useSaveRecurringTemplate() {
       toast("Please select or add a client before saving", "error");
       return false;
     }
+    // An empty line isn't a $0 item.
+    const lines = doc.lines.filter((l) => l.name?.trim() || l.description?.trim() || l.rate);
     const problem =
       scheduleProblem(settings.schedule, "invoice", Number(existing?.occurrences ?? 0)) ??
       templateSettingsProblem(settings) ??
-      pastNextDateProblem(settings.schedule.nextDate, today, existing?.nextDate);
+      pastNextDateProblem(settings.schedule.nextDate, today, existing?.nextDate) ??
+      (lines.length || settings.unbilled.time || settings.unbilled.expenses
+        ? null
+        : "Add a line, or turn on the client's unbilled time or expenses");
     if (problem) {
       toast(problem, "error");
       return false;
     }
-    const invoiceBody = paperDocToApiBody(doc);
-    const imported = splitImportedUnbilled(invoiceBody.lines);
-    const body = templateBody(invoiceBody, settings, {
+    const body = templateBody(paperDocToApiBody({ ...doc, lines }), settings, {
       createDate: existing?.createDate || today,
       occurrences: Number(existing?.occurrences ?? 0),
       isNew: !existing,
       description: existing?.description,
     });
-    if (imported.time || imported.expenses)
-      toast(
-        "Imported unbilled time and expenses are billed once, so they aren't kept on the template. Its unbilled time and expenses line bills new ones on each invoice.",
-      );
     try {
       const res = existing
         ? await apiSend<{ data: { sourceId: string } }>(
@@ -1409,6 +1421,22 @@ export function templateEditorData(
   };
 }
 
+/** Says which lines a template can't keep (splitBilledWork). `unbilled`: no invoice has them yet. */
+function LeftOffNotice({ lines, unbilled }: { lines: PaperLineItem[]; unbilled?: boolean }) {
+  if (!lines.length) return null;
+  const one = lines.length === 1;
+  return (
+    <div className="notice" role="note" style={{ marginBottom: 12 }}>
+      {one ? "1 line" : `${lines.length} lines`} for tracked time, flat-rate projects or expenses{" "}
+      {one ? "was" : "were"} left off, because that work is billed once. The unbilled time and
+      expenses options in the settings add what isn't billed yet to each invoice.
+      {unbilled && splitBilledWork(lines).flatPrice
+        ? " A project's flat price needs an invoice of its own."
+        : null}
+    </div>
+  );
+}
+
 /**
  * The settings of a stored template (`tpl`) or a new one. A new template is due on its client's
  * payment terms, else the business's (#735), whichever client is picked, until the number of days
@@ -1417,16 +1445,35 @@ export function templateEditorData(
 function useTemplateSettings(
   tpl: RecurringTemplateRow | null | undefined,
   client: PaperClientInfo | undefined,
+  /**
+   * What a template made from an invoice starts with, and the work left off its lines: that turns on
+   * the option that bills such work, until the person chooses otherwise.
+   */
+  start?: { nextDate?: string; time: boolean; expenses: boolean },
 ): [TemplateSettingsValues, (next: TemplateSettingsValues) => void, boolean] {
   const today = useToday();
   const businessTermsDays = useBusinessProfile().paymentTermsDays;
   const termsDays = client?.paymentTermsDays ?? businessTermsDays;
   const [edited, setEdited] = useState<TemplateSettingsValues | null>(null);
   const [dueTyped, setDueTyped] = useState(false);
-  const settings = edited ?? templateSettingsFrom(tpl, today, termsDays);
-  const value = tpl || dueTyped ? settings : { ...settings, dueOffsetDays: String(termsDays) };
+  const [chosen, setChosen] = useState<{ time?: boolean; expenses?: boolean }>({});
+  const initial = templateSettingsFrom(tpl, today, termsDays);
+  if (start?.nextDate) initial.schedule.nextDate = start.nextDate;
+  const settings = edited ?? initial;
+  const value = {
+    ...settings,
+    ...(tpl || dueTyped ? {} : { dueOffsetDays: String(termsDays) }),
+    unbilled: {
+      ...settings.unbilled,
+      time: chosen.time ?? (initial.unbilled.time || Boolean(start?.time)),
+      expenses: chosen.expenses ?? (initial.unbilled.expenses || Boolean(start?.expenses)),
+    },
+  };
   const onChange = (next: TemplateSettingsValues) => {
     if (next.dueOffsetDays !== value.dueOffsetDays) setDueTyped(true);
+    for (const key of ["time", "expenses"] as const)
+      if (next.unbilled[key] !== value.unbilled[key])
+        setChosen((c) => ({ ...c, [key]: next.unbilled[key] }));
     setEdited(next);
   };
   // Another client (removed, or a different one picked): the template's own To and Cc were the
@@ -1484,9 +1531,26 @@ function RecurringTemplateEditor({ templateId }: { templateId?: string }) {
   // `paperClients`), else the one the template starts with.
   const [client, setClient] = useState<PaperClientInfo | undefined>();
   const startClientId = fromInvoice.data?.data?.clientSourceId ?? preselectedClientId;
+  const today = useToday();
+  const source = tpl ? undefined : fromInvoice.data?.data;
+  // Late fees, write-offs and import differences belong to that invoice, not to the ones the template
+  // will make.
+  const stored = tpl ? templateEditorData(tpl, undefined).lines : undefined;
+  const work = splitBilledWork(
+    stored ??
+      mapRawLinesToPaperLines(source?.rawJson ?? undefined).filter(
+        (l) => !l.lateFee && !l.importAdjustment && !isBadDebtLine(l),
+      ),
+  );
   const [effectiveSettings, setSettings, clientChanged] = useTemplateSettings(
     tpl,
     client ?? paperClients.find((c) => c.id === startClientId),
+    {
+      ...work,
+      nextDate:
+        source &&
+        firstIssueDate({ createDate: source.createDate, draft: isDraftInvoice(source) }, today),
+    },
   );
 
   // Start with the client's terms so its arrival can't reset edits or the unsaved-changes guard.
@@ -1512,14 +1576,10 @@ function RecurringTemplateEditor({ templateId }: { templateId?: string }) {
       tpl,
       clientsList.find((c) => c.sourceId === tpl.clientSourceId),
     );
-  } else if (fromInvoice.data?.data) {
-    const inv = fromInvoice.data.data;
+  } else if (source) {
+    const inv = source;
     const raw = (inv.rawJson ?? {}) as Raw;
     const clientRow = clientsList.find((c) => c.sourceId === inv.clientSourceId);
-    // Late fee and import difference lines belong to that invoice, not to the ones the template will make.
-    const lines = mapRawLinesToPaperLines(raw)
-      .filter((l) => !l.lateFee && !l.importAdjustment)
-      .map((l) => ({ ...l, modernTimeEntries: [], expenseSourceId: undefined }));
     initialData = {
       type: "invoice",
       documentNumber: "",
@@ -1527,7 +1587,6 @@ function RecurringTemplateEditor({ templateId }: { templateId?: string }) {
       currencyCode: inv.currencyCode ?? defaultCurrency(),
       // A new editor starts in its client's currency: the invoice's own currency wins here (#313).
       client: withCurrency(mapClientRowToPaperClient(clientRow, raw), inv.currencyCode),
-      lines: lines.length > 0 ? lines : undefined,
       discountPercent: amt(raw.discountPercent ?? raw.discount_value ?? 0),
       discountAmount: Math.abs(amt(inv.discountTotal ?? 0)) || undefined,
       notes: String(raw.notes ?? ""),
@@ -1548,6 +1607,8 @@ function RecurringTemplateEditor({ templateId }: { templateId?: string }) {
     };
   }
 
+  initialData.lines = work.kept;
+
   const onSave = async (doc: PaperDocumentData) => {
     setSaving(true);
     try {
@@ -1561,6 +1622,12 @@ function RecurringTemplateEditor({ templateId }: { templateId?: string }) {
   return (
     <PaperDocumentEditor
       {...editorActions}
+      linesNotice={
+        <>
+          {editorActions.linesNotice}
+          <LeftOffNotice lines={work.left} />
+        </>
+      }
       key={tpl?.sourceId ?? fromInvoiceId ?? preselectedClientId ?? "new"}
       type="invoice"
       mode={tpl ? "edit" : "new"}
