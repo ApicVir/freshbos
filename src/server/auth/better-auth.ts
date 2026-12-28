@@ -19,6 +19,7 @@ import { jwt } from "better-auth/plugins/jwt";
 import { twoFactor } from "better-auth/plugins/two-factor";
 import { mcp } from "@better-auth/mcp";
 import { cimd } from "@better-auth/cimd";
+import { passkey } from "@better-auth/passkey";
 import type { DatabaseClient } from "../../db/d1-adapter";
 import * as schema from "../../db/schema";
 import { APP_NAME } from "../../shared/app-info";
@@ -26,6 +27,7 @@ import { MAX_PASSWORD_LENGTH } from "../../shared/password-policy";
 import { hashPassword } from "../security/passwords";
 import { SESSION_COOKIE_NAME, SESSION_TTL_MS, verifyStoredPassword } from "../services/auth-store";
 import type { SqlLike } from "../services/auth-store";
+import { baPasskey } from "./passkey-table";
 
 /** Better Auth model name → our Drizzle table (src/db/schema.ts, migration 17). */
 export const betterAuthSchema = {
@@ -35,6 +37,7 @@ export const betterAuthSchema = {
   verification: schema.baVerification,
   jwks: schema.baJwks,
   twoFactor: schema.baTwoFactor,
+  passkey: baPasskey,
   oauthClient: schema.baOauthClient,
   oauthResource: schema.baOauthResource,
   oauthClientResource: schema.baOauthClientResource,
@@ -145,6 +148,19 @@ function withoutDpopFlag(body: Uint8Array<ArrayBuffer>, response: Response): Res
   return new Response(JSON.stringify(doc), { status: response.status, headers });
 }
 
+/** The passkey plugin's relying party for a public origin. */
+export function passkeyOptions(origin: string) {
+  return {
+    rpID: new URL(origin).hostname,
+    rpName: APP_NAME,
+    origin,
+    authenticatorSelection: {
+      residentKey: "preferred" as const,
+      userVerification: "required" as const,
+    },
+  };
+}
+
 export function createBosBooksAuth(deps: AuthDeps) {
   const fetcher: Fetcher = deps.fetch ?? ((input, init) => fetch(input, init));
   const secure = deps.origin.startsWith("https://");
@@ -160,6 +176,9 @@ export function createBosBooksAuth(deps: AuthDeps) {
     session: {
       expiresIn: Math.floor(SESSION_TTL_MS / 1000),
       updateAge: Math.floor(SESSION_TTL_MS / 2000),
+      // No "fresh session" rule (Better Auth's is a day): adding a passkey, the only exposed
+      // endpoint that has one, asks for the password again instead (src/server/auth/handler.ts).
+      freshAge: 0,
     },
     advanced: {
       // The session cookie keeps its old name, so scripts and the portal's cookie rules still apply.
@@ -182,6 +201,11 @@ export function createBosBooksAuth(deps: AuthDeps) {
         "/two-factor/verify-totp": { window: 300, max: 10 },
         "/two-factor/verify-backup-code": { window: 300, max: 10 },
         "/two-factor/enable": { window: 300, max: 10 },
+        // Passkeys (#1495): signing in like the password backstop, adding one like two-factor.
+        "/passkey/generate-authenticate-options": { window: 60, max: 60 },
+        "/passkey/verify-authentication": { window: 60, max: 60 },
+        "/passkey/generate-register-options": { window: 300, max: 10 },
+        "/passkey/verify-registration": { window: 300, max: 10 },
         "/oauth2/register": { window: 3600, max: 10 },
         "/oauth2/token": { window: 60, max: 60 },
       },
@@ -224,6 +248,11 @@ export function createBosBooksAuth(deps: AuthDeps) {
         metadataProfile: "mcp-2026-07-28",
       }),
       twoFactor({ issuer: APP_NAME }),
+      // Passkeys (#1495) for this origin: the relying party is the host the member signs in on
+      // (localhost in development, the workers.dev host, or a custom domain), and only this
+      // origin's ceremonies verify. A passkey checks who's there (user verification required), so
+      // it signs in without the two-factor code.
+      passkey(passkeyOptions(deps.origin)),
     ],
   });
 }

@@ -10,6 +10,7 @@ import {
   durableRateLimit,
   durableRateLimitReached,
   getMeta,
+  hasCredential,
   resetDurableRateLimit,
   setMeta,
   verifyPassword,
@@ -345,6 +346,235 @@ function twoFactorOn(services: AuthRequestDeps, userId: string): boolean {
   return Boolean(row?.on_);
 }
 
+const jsonError = (status: number, payload: Record<string, unknown>) =>
+  new Response(JSON.stringify(payload), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+
+/** The request with `fields` left out of its JSON body (`body`, already read). */
+function withoutFields(request: Request, body: Record<string, unknown>, fields: string[]): Request {
+  const rest = Object.fromEntries(Object.entries(body).filter(([key]) => !fields.includes(key)));
+  const headers = new Headers(request.headers);
+  headers.delete("content-length");
+  return new Request(request.url, {
+    method: request.method,
+    headers,
+    body: JSON.stringify(rest),
+  });
+}
+
+/**
+ * The signed-in member confirms it's them before a change to how they sign in: their password,
+ * and (`needCode`) a code from their authenticator app or a backup code. Wrong answers count
+ * towards the same limit as wrong two-factor codes. Null when confirmed, else the error to answer.
+ */
+async function confirmPasswordAndCode(
+  services: AuthRequestDeps,
+  auth: BosBooksAuth,
+  request: Request,
+  userId: string,
+  body: Record<string, unknown>,
+  needCode: boolean,
+): Promise<Response | null> {
+  if (
+    !durableRateLimitReached(services.sqlite, twoFactorFailureKey(userId), TWO_FACTOR_MAX_FAILURES)
+      .allowed
+  ) {
+    services.recordEvent("auth.two_factor.locked", "auth-api", { userSourceId: userId });
+    return jsonError(429, {
+      code: "TOO_MANY_ATTEMPTS",
+      error: "Too many wrong codes. Wait 15 minutes, then try again.",
+      message: "Too many wrong codes. Wait 15 minutes, then try again.",
+    });
+  }
+  const rawCode = typeof body.code === "string" ? body.code.replaceAll(/\s/g, "").trim() : "";
+  if (needCode && !rawCode) {
+    return jsonError(403, {
+      error: "Enter the code from your authenticator app, or a backup code",
+      message: "Enter the code from your authenticator app, or a backup code",
+      reauth: "twoFactor",
+      twoFactorRequired: true,
+    });
+  }
+  const password = typeof body.password === "string" ? body.password : "";
+  if (!password || !verifyPassword(services.sqlite, userId, password)) {
+    // A wrong password counts like a wrong code (and is logged), so a stolen session can't
+    // use this check to guess the password without limit.
+    durableRateLimit(
+      services.sqlite,
+      twoFactorFailureKey(userId),
+      TWO_FACTOR_MAX_FAILURES,
+      TWO_FACTOR_FAILURE_WINDOW_MS,
+    );
+    services.recordEvent("auth.password_check_failed", "auth-api", { userSourceId: userId });
+    return jsonError(400, {
+      code: "INVALID_PASSWORD",
+      error: "Invalid password",
+      message: "Invalid password",
+    });
+  }
+  if (!needCode) return null;
+  const forwarded = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  const origin = originOf(request.url, forwarded);
+  const isTotp = /^\d{6}$/.test(rawCode);
+  const verifyHeaders = new Headers({ "content-type": "application/json" });
+  for (const h of [
+    "origin",
+    "referer",
+    "user-agent",
+    "cf-connecting-ip",
+    "cookie",
+    "authorization",
+  ] as const) {
+    const value = request.headers.get(h);
+    if (value) verifyHeaders.set(h, value);
+  }
+  const verifyRes = await auth.handler(
+    new Request(`${origin}/api/auth/two-factor/${isTotp ? "verify-totp" : "verify-backup-code"}`, {
+      method: "POST",
+      headers: verifyHeaders,
+      body: JSON.stringify(isTotp ? { code: rawCode } : { code: rawCode, disableSession: true }),
+    }),
+  );
+  if (!verifyRes.ok) {
+    if (verifyRes.status === 403) {
+      const text = await verifyRes
+        .clone()
+        .text()
+        .catch(() => "");
+      if (text.includes("MISSING_OR_NULL_ORIGIN")) return verifyRes;
+    }
+    durableRateLimit(
+      services.sqlite,
+      twoFactorFailureKey(userId),
+      TWO_FACTOR_MAX_FAILURES,
+      TWO_FACTOR_FAILURE_WINDOW_MS,
+    );
+    services.recordEvent("auth.two_factor.failed", "auth-api", {
+      userSourceId: userId,
+      method: isTotp ? "totp" : "backup_code",
+    });
+    return jsonError(403, {
+      error: "That two-factor code isn't right",
+      message: "That two-factor code isn't right",
+      reauth: "twoFactor",
+      twoFactorRequired: true,
+    });
+  }
+  resetDurableRateLimit(services.sqlite, twoFactorFailureKey(userId));
+  return null;
+}
+
+/** Passkey endpoints that sign in or change a member's passkeys (#1495). */
+export const PASSKEY_SIGN_IN_PATH = "/api/auth/passkey/verify-authentication";
+const PASSKEY_ADD_PATH = "/api/auth/passkey/verify-registration";
+const PASSKEY_PATHS = new Set([
+  PASSKEY_SIGN_IN_PATH,
+  PASSKEY_ADD_PATH,
+  "/api/auth/passkey/update-passkey",
+  "/api/auth/passkey/delete-passkey",
+]);
+
+/** How recent a sign-in must be to add a passkey without a password (an SSO-only login). */
+export const PASSKEY_RECENT_SIGN_IN_MS = 10 * 60 * 1000;
+export const PASSKEY_NAME_MAX = 100;
+
+/**
+ * Passkeys (Better Auth's passkey plugin, #1495). Signing in with one is a whole sign-in: the
+ * authenticator checked who's there (user verification is required), so no two-factor code is asked
+ * for, and it's recorded like any other (`auth.login`, method `passkey`). The business it reached
+ * decides what the session may open (src/server/directory/identity.ts forwardAuthRequest).
+ *
+ * Adding one is a change to how the member signs in, so it asks for the password again (and the
+ * two-factor code when that's on), like turning two-factor off. A login without a password (SSO
+ * only) must have signed in within the last 10 minutes. Adding, renaming and removing are recorded
+ * in the audit log.
+ */
+async function runPasskeyRequest(
+  services: AuthRequestDeps,
+  auth: BosBooksAuth,
+  request: Request,
+  path: string,
+): Promise<Response> {
+  if (path === PASSKEY_SIGN_IN_PATH) {
+    const response = await auth.handler(request);
+    if (!response.ok) return response;
+    const body = (await response
+      .clone()
+      .json()
+      .catch(() => ({}))) as { user?: { id?: unknown } };
+    if (typeof body.user?.id === "string")
+      services.recordEvent("auth.login", "auth-api", {
+        userSourceId: body.user.id,
+        method: "passkey",
+      });
+    return response;
+  }
+  const body = (await request
+    .clone()
+    .json()
+    .catch(() => ({}))) as Record<string, unknown>;
+  const session = await auth.api.getSession({ headers: request.headers }).catch(() => null);
+  const userId = session?.user?.id;
+  // Without a session Better Auth answers 401.
+  if (!userId) return auth.handler(request);
+  if (typeof body.name === "string" && body.name.trim().length > PASSKEY_NAME_MAX)
+    return jsonError(400, {
+      error: `Keep the passkey's name to ${PASSKEY_NAME_MAX} characters`,
+      message: `Keep the passkey's name to ${PASSKEY_NAME_MAX} characters`,
+    });
+  let forwardRequest = request;
+  if (path === PASSKEY_ADD_PATH) {
+    if (hasCredential(services.sqlite, userId)) {
+      const refused = await confirmPasswordAndCode(
+        services,
+        auth,
+        request,
+        userId,
+        body,
+        twoFactorOn(services, userId),
+      );
+      if (refused) return refused;
+    } else {
+      const createdAt = new Date(session.session.createdAt).getTime();
+      if (!(Date.now() - createdAt <= PASSKEY_RECENT_SIGN_IN_MS))
+        return jsonError(403, {
+          error: "Sign in again, then add the passkey",
+          message: "Sign in again, then add the passkey",
+          reauth: "signIn",
+        });
+    }
+    forwardRequest = withoutFields(request, body, ["password", "code", "createSession"]);
+  }
+  const before =
+    path === PASSKEY_ADD_PATH || typeof body.id !== "string"
+      ? null
+      : (services.sqlite
+          .prepare("SELECT name FROM auth_passkey WHERE id = ? AND user_id = ?")
+          .get(body.id, userId) as { name?: string | null } | undefined);
+  const response = await auth.handler(forwardRequest);
+  if (!response.ok) return response;
+  const record = (type: string, extra: Record<string, unknown>) =>
+    services.recordEvent(type, "auth-api", { userSourceId: userId, ...extra });
+  if (path === PASSKEY_ADD_PATH) {
+    const added = (await response
+      .clone()
+      .json()
+      .catch(() => ({}))) as { id?: unknown; name?: unknown };
+    record("auth.passkey.add", { passkeyId: added.id, name: added.name ?? null });
+  } else if (path.endsWith("/update-passkey")) {
+    record("auth.passkey.rename", {
+      passkeyId: body.id,
+      from: before?.name ?? null,
+      to: body.name,
+    });
+  } else {
+    record("auth.passkey.remove", { passkeyId: body.id, name: before?.name ?? null });
+  }
+  return response;
+}
+
 /**
  * Runs a Better Auth request, and records the security changes it makes in the audit log (Reports
  * → Audit Log), like the rest of the account's changes: turning two-factor sign-in on or off, new
@@ -358,6 +588,8 @@ async function runAudited(
   const path = new URL(request.url).pathname;
   if (request.method === "POST" && SIGN_IN_CODE_PATHS.has(path))
     return runTwoFactorSignIn(services, auth, request, path);
+  if (request.method === "POST" && PASSKEY_PATHS.has(path))
+    return runPasskeyRequest(services, auth, request, path);
   if (request.method !== "POST" || !AUDITED_AUTH_PATHS.has(path)) return auth.handler(request);
   const body = (await request
     .clone()
@@ -369,112 +601,9 @@ async function runAudited(
   const wasOn = userId ? twoFactorOn(services, userId) : false;
   let forwardRequest = request;
   if (userId && wasOn && TWO_FACTOR_CONFIRM_PATHS.has(path)) {
-    const jsonError = (status: number, payload: Record<string, unknown>) =>
-      new Response(JSON.stringify(payload), {
-        status,
-        headers: { "content-type": "application/json" },
-      });
-    if (
-      !durableRateLimitReached(
-        services.sqlite,
-        twoFactorFailureKey(userId),
-        TWO_FACTOR_MAX_FAILURES,
-      ).allowed
-    ) {
-      services.recordEvent("auth.two_factor.locked", "auth-api", { userSourceId: userId });
-      return jsonError(429, {
-        code: "TOO_MANY_ATTEMPTS",
-        error: "Too many wrong codes. Wait 15 minutes, then try again.",
-        message: "Too many wrong codes. Wait 15 minutes, then try again.",
-      });
-    }
-    const rawCode = typeof body.code === "string" ? body.code.replaceAll(/\s/g, "").trim() : "";
-    if (!rawCode) {
-      return jsonError(403, {
-        error: "Enter the code from your authenticator app, or a backup code",
-        message: "Enter the code from your authenticator app, or a backup code",
-        reauth: "twoFactor",
-        twoFactorRequired: true,
-      });
-    }
-    const password = typeof body.password === "string" ? body.password : "";
-    if (!password || !verifyPassword(services.sqlite, userId, password)) {
-      // A wrong password counts like a wrong code (and is logged), so a stolen session can't
-      // use this check to guess the password without limit.
-      durableRateLimit(
-        services.sqlite,
-        twoFactorFailureKey(userId),
-        TWO_FACTOR_MAX_FAILURES,
-        TWO_FACTOR_FAILURE_WINDOW_MS,
-      );
-      services.recordEvent("auth.password_check_failed", "auth-api", { userSourceId: userId });
-      return jsonError(400, {
-        code: "INVALID_PASSWORD",
-        error: "Invalid password",
-        message: "Invalid password",
-      });
-    }
-    const forwarded = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
-    const origin = originOf(request.url, forwarded);
-    const isTotp = /^\d{6}$/.test(rawCode);
-    const verifyHeaders = new Headers({ "content-type": "application/json" });
-    for (const h of [
-      "origin",
-      "referer",
-      "user-agent",
-      "cf-connecting-ip",
-      "cookie",
-      "authorization",
-    ] as const) {
-      const value = request.headers.get(h);
-      if (value) verifyHeaders.set(h, value);
-    }
-    const verifyRes = await auth.handler(
-      new Request(
-        `${origin}/api/auth/two-factor/${isTotp ? "verify-totp" : "verify-backup-code"}`,
-        {
-          method: "POST",
-          headers: verifyHeaders,
-          body: JSON.stringify(
-            isTotp ? { code: rawCode } : { code: rawCode, disableSession: true },
-          ),
-        },
-      ),
-    );
-    if (!verifyRes.ok) {
-      if (verifyRes.status === 403) {
-        const text = await verifyRes
-          .clone()
-          .text()
-          .catch(() => "");
-        if (text.includes("MISSING_OR_NULL_ORIGIN")) return verifyRes;
-      }
-      durableRateLimit(
-        services.sqlite,
-        twoFactorFailureKey(userId),
-        TWO_FACTOR_MAX_FAILURES,
-        TWO_FACTOR_FAILURE_WINDOW_MS,
-      );
-      services.recordEvent("auth.two_factor.failed", "auth-api", {
-        userSourceId: userId,
-        method: isTotp ? "totp" : "backup_code",
-      });
-      return jsonError(403, {
-        error: "That two-factor code isn't right",
-        message: "That two-factor code isn't right",
-        reauth: "twoFactor",
-        twoFactorRequired: true,
-      });
-    }
-    resetDurableRateLimit(services.sqlite, twoFactorFailureKey(userId));
-    const { code: _code, ...restBody } = body;
-    const forwardHeaders = new Headers(request.headers);
-    forwardHeaders.delete("content-length");
-    forwardRequest = new Request(request.url, {
-      method: request.method,
-      headers: forwardHeaders,
-      body: JSON.stringify(restBody),
-    });
+    const refused = await confirmPasswordAndCode(services, auth, request, userId, body, true);
+    if (refused) return refused;
+    forwardRequest = withoutFields(request, body, ["code"]);
   }
   const forwarded = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
   const origin = originOf(request.url, forwarded);

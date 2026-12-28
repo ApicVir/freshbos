@@ -1,4 +1,8 @@
-// CSV writing, shared by the browser's exports and the server's emailed reports (#962).
+// CSV writing, shared by the browser's exports and the server's emailed reports (#962). Reading is in
+// csv-import.ts, apart, so a page that only exports doesn't load the reader.
+
+/** The most characters an imported file may have. */
+export const MAX_CSV_CHARS = 10 * 1024 * 1024;
 
 const NUMERIC = /^[-+]?(\d[\d,]*)?(\.\d+)?$/;
 

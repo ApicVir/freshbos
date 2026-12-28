@@ -957,6 +957,7 @@ export class DirectoryService {
       this.sqlite.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(userId);
     this.sqlite.prepare("UPDATE oauth_client SET user_id = NULL WHERE user_id = ?").run(userId);
     this.sqlite.prepare("DELETE FROM oidc_links WHERE user_id = ?").run(userId);
+    this.sqlite.prepare("DELETE FROM auth_passkey WHERE user_id = ?").run(userId);
     this.sqlite.prepare("DELETE FROM auth_user WHERE id = ?").run(userId);
   }
 
@@ -2427,6 +2428,8 @@ export class DirectoryService {
       for (const table of ["oauth_access_token", "oauth_refresh_token", "oauth_consent"])
         this.sqlite.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(id);
       this.sqlite.prepare("DELETE FROM auth_two_factor WHERE user_id = ?").run(id);
+      // Backups don't carry passkeys: the restored login signs in as the backup has it (#1495).
+      this.sqlite.prepare("DELETE FROM auth_passkey WHERE user_id = ?").run(id);
       this.sqlite.prepare("DELETE FROM auth_account WHERE user_id = ?").run(id);
       this.sqlite.prepare("DELETE FROM auth_tokens WHERE user_source_id = ?").run(id);
       // The password is now the backup's, which this business's owner may know: whatever proof

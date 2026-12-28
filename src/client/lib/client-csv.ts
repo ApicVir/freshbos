@@ -5,9 +5,10 @@
  *
  * FreshBooks parity: its client import maps name, email, phone and the address fields (Address
  * Line 1/2, City, State, Zip Code, Country); https://support.freshbooks.com/hc/en-us/articles/360003248452.
- * Header names are matched case-insensitively, with common aliases (a FreshBooks export, "Company",
- * "Street"…). A column nothing maps to is reported, not dropped silently.
+ * Header names are matched with common aliases (a FreshBooks export, "Company", "Street"…).
  */
+import type { CsvField, CsvRow } from "../../shared/csv-import";
+import type { ClientRow } from "./api";
 
 /** A field of the client body the API accepts (src/server/repositories/resources.ts, clients). */
 type ClientField =
@@ -40,7 +41,7 @@ type ClientField =
 type Column = {
   header: string;
   field: ClientField;
-  /** Other header names an imported file may use (lowercase). */
+  /** Other header names an imported file may use. */
   aliases: string[];
   /** The stored column (camelCase) to read when the raw JSON has no value. */
   column?: string;
@@ -164,42 +165,59 @@ export const CLIENT_CSV_COLUMNS: Column[] = [
   { header: "Notes", field: "note", aliases: ["note", "internal notes"], column: "note" },
 ];
 
-/** Columns Export Clients adds that describe the account, not the client: read-only on import. */
-export const CLIENT_CSV_EXPORT_ONLY = ["Credit", "Outstanding"];
+/** The same columns, as Import Clients reads them. */
+export const CLIENT_CSV_FIELDS: Array<CsvField<ClientField>> = CLIENT_CSV_COLUMNS.map(
+  ({ header, field, aliases }) => ({
+    key: field,
+    label: header,
+    aliases: [header, ...aliases],
+    ...(field === "currencyCode" ? { type: "currency", required: true } : {}),
+  }),
+);
+/** Of each group, the file needs one. */
+export const CLIENT_CSV_NEEDS = [["organization", "firstName", "lastName"]] as const;
 
-const norm = (h: string) => h.trim().toLowerCase().replaceAll(/\s+/g, " ");
+export type PlannedClient = {
+  line: number;
+  name: string;
+  /** For POST /api/resources/clients: what the file leaves empty is left out. */
+  body: Partial<Record<ClientField, string>>;
+  problem?: string;
+  exists: boolean;
+};
 
-const byHeader = new Map<string, Column>();
-for (const col of CLIENT_CSV_COLUMNS) {
-  for (const name of [col.header, ...col.aliases]) byHeader.set(norm(name), col);
-}
+const lc = (v: string | null | undefined) => (v ?? "").trim().toLowerCase();
+export const clientLabel = (c: {
+  organization?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+}) => c.organization || [c.firstName, c.lastName].filter(Boolean).join(" ");
 
-/** The column a CSV header maps to, or null. */
-export function clientCsvColumnFor(header: string): Column | null {
-  return byHeader.get(norm(header)) ?? null;
-}
-
-/** Headers of an imported file that no client field reads (export-only columns are expected, not reported). */
-export function unknownClientCsvHeaders(headers: string[]): string[] {
-  const exportOnly = new Set(CLIENT_CSV_EXPORT_ONLY.map(norm));
-  return headers.filter((h) => h.trim() && !clientCsvColumnFor(h) && !exportOnly.has(norm(h)));
-}
-
-/** One row of an imported CSV as a client body for POST /api/resources/clients (trimmed; empty cells left out). */
-export function clientCsvRowToBody(
-  row: Record<string, string>,
-): Partial<Record<ClientField, string>> {
-  const body: Partial<Record<ClientField, string>> = {};
-  for (const [header, value] of Object.entries(row)) {
-    const col = clientCsvColumnFor(header);
-    // Export guards cells against spreadsheet formulas with a leading ' (csvCell): take it off again.
-    const v = String(value ?? "")
-      .trim()
-      .replace(/^'(?=[=+\-@\t\r])/, "");
-    if (!col || !v || body[col.field]) continue;
-    body[col.field] = col.field === "currencyCode" ? v.toUpperCase() : v;
-  }
-  return body;
+/** Every client in the file. One whose email, or name without an email, is known already isn't added again. */
+export function planClientImport(
+  rows: Array<CsvRow<ClientField>>,
+  known: ClientRow[],
+): PlannedClient[] {
+  const emails = new Set(known.map((c) => lc(c.email)).filter(Boolean));
+  const names = new Set(known.map((c) => lc(clientLabel(c))).filter(Boolean));
+  return rows.map(({ line, values, problems }) => {
+    const { email } = values;
+    const name = clientLabel(values);
+    const why = [...problems];
+    if (!name) why.push("Needs an organization or a name");
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+      why.push(`"${email}" isn't an email address`);
+    const exists = email ? emails.has(lc(email)) : names.has(lc(name));
+    if (email) emails.add(lc(email));
+    if (name) names.add(lc(name));
+    return {
+      line,
+      name: name || email,
+      body: Object.fromEntries(Object.entries(values).filter(([, v]) => v)),
+      problem: why.join("; ") || undefined,
+      exists,
+    };
+  });
 }
 
 type ClientLike = Record<string, unknown> & { rawJson?: unknown };
