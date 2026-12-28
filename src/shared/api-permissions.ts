@@ -188,6 +188,7 @@ const RESOURCE_MODULES: Array<{
       "/api/resources/timeentries",
       "/api/time-entries/list",
       "/api/time-intake",
+      "/api/plugins",
       "/api/resources/services",
       "/api/resources/servicerates",
       "/api/resources/tasks",

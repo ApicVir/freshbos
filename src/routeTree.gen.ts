@@ -60,6 +60,7 @@ import { Route as ApiFilesRouteImport } from "./routes/api/files"
 import { Route as ApiHealthRouteImport } from "./routes/api/health"
 import { Route as ApiMcpRouteImport } from "./routes/api/mcp"
 import { Route as ApiNotificationsRouteImport } from "./routes/api/notifications"
+import { Route as ApiPluginsRouteImport } from "./routes/api/plugins"
 import { Route as ApiRecoveryRouteImport } from "./routes/api/recovery"
 import { Route as ApiSettingsRouteImport } from "./routes/api/settings"
 import { Route as ApiSetupRouteImport } from "./routes/api/setup"
@@ -91,6 +92,7 @@ import { Route as appSettingsDotaiRouteImport } from "./routes/app/settings.ai"
 import { Route as appSettingsDotbackupsRouteImport } from "./routes/app/settings.backups"
 import { Route as appSettingsDotimportRouteImport } from "./routes/app/settings.import"
 import { Route as appSettingsDotmcpRouteImport } from "./routes/app/settings.mcp"
+import { Route as appSettingsDotpluginsRouteImport } from "./routes/app/settings.plugins"
 import { Route as appSettingsDotwebhooksRouteImport } from "./routes/app/settings.webhooks"
 import { Route as appSignDottokenRouteImport } from "./routes/app/sign.$token"
 import { Route as appVendorsDotnewRouteImport } from "./routes/app/vendors.new"
@@ -174,6 +176,7 @@ import { Route as ApiNotificationsSeenRouteImport } from "./routes/api/notificat
 import { Route as ApiOnlinePaymentsListRouteImport } from "./routes/api/online-payments/list"
 import { Route as ApiOtherIncomeListRouteImport } from "./routes/api/other-income/list"
 import { Route as ApiPaymentsListRouteImport } from "./routes/api/payments/list"
+import { Route as ApiPluginsIdRouteImport } from "./routes/api/plugins/$id"
 import { Route as ApiPortalAgreementsRouteImport } from "./routes/api/portal/agreements"
 import { Route as ApiPortalCardSetupRouteImport } from "./routes/api/portal/card-setup"
 import { Route as ApiPortalCheckoutRouteImport } from "./routes/api/portal/checkout"
@@ -298,6 +301,7 @@ import { Route as ApiInvoicesSourceIdPdfRouteImport } from "./routes/api/invoice
 import { Route as ApiInvoicesSourceIdShareLinkRouteImport } from "./routes/api/invoices/$sourceId/share-link"
 import { Route as ApiPaymentsSourceIdRefundRouteImport } from "./routes/api/payments/$sourceId/refund"
 import { Route as ApiPaymentsSourceIdThankYouRouteImport } from "./routes/api/payments/$sourceId/thank-you"
+import { Route as ApiPluginsIdSyncRouteImport } from "./routes/api/plugins/$id/sync"
 import { Route as ApiPortalAgreementsSourceIdRouteImport } from "./routes/api/portal/agreements/$sourceId"
 import { Route as ApiPortalSavedCardsMethodIdRouteImport } from "./routes/api/portal/saved-cards/$methodId"
 import { Route as ApiPortalTeamIdRouteImport } from "./routes/api/portal/team/$id"
@@ -648,6 +652,11 @@ const ApiNotificationsRoute = ApiNotificationsRouteImport.update({
   path: "/api/notifications",
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPluginsRoute = ApiPluginsRouteImport.update({
+  id: "/api/plugins",
+  path: "/api/plugins",
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiRecoveryRoute = ApiRecoveryRouteImport.update({
   id: "/api/recovery",
   path: "/api/recovery",
@@ -804,6 +813,11 @@ const appSettingsDotimportRoute = appSettingsDotimportRouteImport.update({
 const appSettingsDotmcpRoute = appSettingsDotmcpRouteImport.update({
   id: "/settings/mcp",
   path: "/settings/mcp",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const appSettingsDotpluginsRoute = appSettingsDotpluginsRouteImport.update({
+  id: "/settings/plugins",
+  path: "/settings/plugins",
   getParentRoute: () => rootRouteImport,
 } as any)
 const appSettingsDotwebhooksRoute = appSettingsDotwebhooksRouteImport.update({
@@ -1230,6 +1244,11 @@ const ApiPaymentsListRoute = ApiPaymentsListRouteImport.update({
   id: "/api/payments/list",
   path: "/api/payments/list",
   getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPluginsIdRoute = ApiPluginsIdRouteImport.update({
+  id: "/$id",
+  path: "/$id",
+  getParentRoute: () => ApiPluginsRoute,
 } as any)
 const ApiPortalAgreementsRoute = ApiPortalAgreementsRouteImport.update({
   id: "/api/portal/agreements",
@@ -1923,6 +1942,11 @@ const ApiPaymentsSourceIdThankYouRoute =
     path: "/api/payments/$sourceId/thank-you",
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPluginsIdSyncRoute = ApiPluginsIdSyncRouteImport.update({
+  id: "/sync",
+  path: "/sync",
+  getParentRoute: () => ApiPluginsIdRoute,
+} as any)
 const ApiPortalAgreementsSourceIdRoute =
   ApiPortalAgreementsSourceIdRouteImport.update({
     id: "/$sourceId",
@@ -2526,6 +2550,7 @@ export interface FileRoutesByFullPath {
   "/api/health": typeof ApiHealthRoute
   "/api/mcp": typeof ApiMcpRouteWithChildren
   "/api/notifications": typeof ApiNotificationsRouteWithChildren
+  "/api/plugins": typeof ApiPluginsRouteWithChildren
   "/api/recovery": typeof ApiRecoveryRoute
   "/api/settings": typeof ApiSettingsRouteWithChildren
   "/api/setup": typeof ApiSetupRouteWithChildren
@@ -2557,6 +2582,7 @@ export interface FileRoutesByFullPath {
   "/settings/backups": typeof appSettingsDotbackupsRoute
   "/settings/import": typeof appSettingsDotimportRoute
   "/settings/mcp": typeof appSettingsDotmcpRoute
+  "/settings/plugins": typeof appSettingsDotpluginsRoute
   "/settings/webhooks": typeof appSettingsDotwebhooksRoute
   "/sign/$token": typeof appSignDottokenRoute
   "/vendors/new": typeof appVendorsDotnewRoute
@@ -2640,6 +2666,7 @@ export interface FileRoutesByFullPath {
   "/api/online-payments/list": typeof ApiOnlinePaymentsListRoute
   "/api/other-income/list": typeof ApiOtherIncomeListRoute
   "/api/payments/list": typeof ApiPaymentsListRoute
+  "/api/plugins/$id": typeof ApiPluginsIdRouteWithChildren
   "/api/portal/agreements": typeof ApiPortalAgreementsRouteWithChildren
   "/api/portal/card-setup": typeof ApiPortalCardSetupRoute
   "/api/portal/checkout": typeof ApiPortalCheckoutRoute
@@ -2764,6 +2791,7 @@ export interface FileRoutesByFullPath {
   "/api/invoices/$sourceId/share-link": typeof ApiInvoicesSourceIdShareLinkRoute
   "/api/payments/$sourceId/refund": typeof ApiPaymentsSourceIdRefundRoute
   "/api/payments/$sourceId/thank-you": typeof ApiPaymentsSourceIdThankYouRoute
+  "/api/plugins/$id/sync": typeof ApiPluginsIdSyncRoute
   "/api/portal/agreements/$sourceId": typeof ApiPortalAgreementsSourceIdRouteWithChildren
   "/api/portal/saved-cards/$methodId": typeof ApiPortalSavedCardsMethodIdRouteWithChildren
   "/api/portal/team/$id": typeof ApiPortalTeamIdRoute
@@ -2910,6 +2938,7 @@ export interface FileRoutesByTo {
   "/api/health": typeof ApiHealthRoute
   "/api/mcp": typeof ApiMcpRouteWithChildren
   "/api/notifications": typeof ApiNotificationsRouteWithChildren
+  "/api/plugins": typeof ApiPluginsRouteWithChildren
   "/api/recovery": typeof ApiRecoveryRoute
   "/api/settings": typeof ApiSettingsRouteWithChildren
   "/api/setup": typeof ApiSetupRouteWithChildren
@@ -2941,6 +2970,7 @@ export interface FileRoutesByTo {
   "/settings/backups": typeof appSettingsDotbackupsRoute
   "/settings/import": typeof appSettingsDotimportRoute
   "/settings/mcp": typeof appSettingsDotmcpRoute
+  "/settings/plugins": typeof appSettingsDotpluginsRoute
   "/settings/webhooks": typeof appSettingsDotwebhooksRoute
   "/sign/$token": typeof appSignDottokenRoute
   "/vendors/new": typeof appVendorsDotnewRoute
@@ -3024,6 +3054,7 @@ export interface FileRoutesByTo {
   "/api/online-payments/list": typeof ApiOnlinePaymentsListRoute
   "/api/other-income/list": typeof ApiOtherIncomeListRoute
   "/api/payments/list": typeof ApiPaymentsListRoute
+  "/api/plugins/$id": typeof ApiPluginsIdRouteWithChildren
   "/api/portal/agreements": typeof ApiPortalAgreementsRouteWithChildren
   "/api/portal/card-setup": typeof ApiPortalCardSetupRoute
   "/api/portal/checkout": typeof ApiPortalCheckoutRoute
@@ -3148,6 +3179,7 @@ export interface FileRoutesByTo {
   "/api/invoices/$sourceId/share-link": typeof ApiInvoicesSourceIdShareLinkRoute
   "/api/payments/$sourceId/refund": typeof ApiPaymentsSourceIdRefundRoute
   "/api/payments/$sourceId/thank-you": typeof ApiPaymentsSourceIdThankYouRoute
+  "/api/plugins/$id/sync": typeof ApiPluginsIdSyncRoute
   "/api/portal/agreements/$sourceId": typeof ApiPortalAgreementsSourceIdRouteWithChildren
   "/api/portal/saved-cards/$methodId": typeof ApiPortalSavedCardsMethodIdRouteWithChildren
   "/api/portal/team/$id": typeof ApiPortalTeamIdRoute
@@ -3295,6 +3327,7 @@ export interface FileRoutesById {
   "/api/health": typeof ApiHealthRoute
   "/api/mcp": typeof ApiMcpRouteWithChildren
   "/api/notifications": typeof ApiNotificationsRouteWithChildren
+  "/api/plugins": typeof ApiPluginsRouteWithChildren
   "/api/recovery": typeof ApiRecoveryRoute
   "/api/settings": typeof ApiSettingsRouteWithChildren
   "/api/setup": typeof ApiSetupRouteWithChildren
@@ -3326,6 +3359,7 @@ export interface FileRoutesById {
   "/settings/backups": typeof appSettingsDotbackupsRoute
   "/settings/import": typeof appSettingsDotimportRoute
   "/settings/mcp": typeof appSettingsDotmcpRoute
+  "/settings/plugins": typeof appSettingsDotpluginsRoute
   "/settings/webhooks": typeof appSettingsDotwebhooksRoute
   "/sign/$token": typeof appSignDottokenRoute
   "/vendors/new": typeof appVendorsDotnewRoute
@@ -3409,6 +3443,7 @@ export interface FileRoutesById {
   "/api/online-payments/list": typeof ApiOnlinePaymentsListRoute
   "/api/other-income/list": typeof ApiOtherIncomeListRoute
   "/api/payments/list": typeof ApiPaymentsListRoute
+  "/api/plugins/$id": typeof ApiPluginsIdRouteWithChildren
   "/api/portal/agreements": typeof ApiPortalAgreementsRouteWithChildren
   "/api/portal/card-setup": typeof ApiPortalCardSetupRoute
   "/api/portal/checkout": typeof ApiPortalCheckoutRoute
@@ -3533,6 +3568,7 @@ export interface FileRoutesById {
   "/api/invoices/$sourceId/share-link": typeof ApiInvoicesSourceIdShareLinkRoute
   "/api/payments/$sourceId/refund": typeof ApiPaymentsSourceIdRefundRoute
   "/api/payments/$sourceId/thank-you": typeof ApiPaymentsSourceIdThankYouRoute
+  "/api/plugins/$id/sync": typeof ApiPluginsIdSyncRoute
   "/api/portal/agreements/$sourceId": typeof ApiPortalAgreementsSourceIdRouteWithChildren
   "/api/portal/saved-cards/$methodId": typeof ApiPortalSavedCardsMethodIdRouteWithChildren
   "/api/portal/team/$id": typeof ApiPortalTeamIdRoute
@@ -3681,6 +3717,7 @@ export interface FileRouteTypes {
     | "/api/health"
     | "/api/mcp"
     | "/api/notifications"
+    | "/api/plugins"
     | "/api/recovery"
     | "/api/settings"
     | "/api/setup"
@@ -3712,6 +3749,7 @@ export interface FileRouteTypes {
     | "/settings/backups"
     | "/settings/import"
     | "/settings/mcp"
+    | "/settings/plugins"
     | "/settings/webhooks"
     | "/sign/$token"
     | "/vendors/new"
@@ -3795,6 +3833,7 @@ export interface FileRouteTypes {
     | "/api/online-payments/list"
     | "/api/other-income/list"
     | "/api/payments/list"
+    | "/api/plugins/$id"
     | "/api/portal/agreements"
     | "/api/portal/card-setup"
     | "/api/portal/checkout"
@@ -3919,6 +3958,7 @@ export interface FileRouteTypes {
     | "/api/invoices/$sourceId/share-link"
     | "/api/payments/$sourceId/refund"
     | "/api/payments/$sourceId/thank-you"
+    | "/api/plugins/$id/sync"
     | "/api/portal/agreements/$sourceId"
     | "/api/portal/saved-cards/$methodId"
     | "/api/portal/team/$id"
@@ -4065,6 +4105,7 @@ export interface FileRouteTypes {
     | "/api/health"
     | "/api/mcp"
     | "/api/notifications"
+    | "/api/plugins"
     | "/api/recovery"
     | "/api/settings"
     | "/api/setup"
@@ -4096,6 +4137,7 @@ export interface FileRouteTypes {
     | "/settings/backups"
     | "/settings/import"
     | "/settings/mcp"
+    | "/settings/plugins"
     | "/settings/webhooks"
     | "/sign/$token"
     | "/vendors/new"
@@ -4179,6 +4221,7 @@ export interface FileRouteTypes {
     | "/api/online-payments/list"
     | "/api/other-income/list"
     | "/api/payments/list"
+    | "/api/plugins/$id"
     | "/api/portal/agreements"
     | "/api/portal/card-setup"
     | "/api/portal/checkout"
@@ -4303,6 +4346,7 @@ export interface FileRouteTypes {
     | "/api/invoices/$sourceId/share-link"
     | "/api/payments/$sourceId/refund"
     | "/api/payments/$sourceId/thank-you"
+    | "/api/plugins/$id/sync"
     | "/api/portal/agreements/$sourceId"
     | "/api/portal/saved-cards/$methodId"
     | "/api/portal/team/$id"
@@ -4449,6 +4493,7 @@ export interface FileRouteTypes {
     | "/api/health"
     | "/api/mcp"
     | "/api/notifications"
+    | "/api/plugins"
     | "/api/recovery"
     | "/api/settings"
     | "/api/setup"
@@ -4480,6 +4525,7 @@ export interface FileRouteTypes {
     | "/settings/backups"
     | "/settings/import"
     | "/settings/mcp"
+    | "/settings/plugins"
     | "/settings/webhooks"
     | "/sign/$token"
     | "/vendors/new"
@@ -4563,6 +4609,7 @@ export interface FileRouteTypes {
     | "/api/online-payments/list"
     | "/api/other-income/list"
     | "/api/payments/list"
+    | "/api/plugins/$id"
     | "/api/portal/agreements"
     | "/api/portal/card-setup"
     | "/api/portal/checkout"
@@ -4687,6 +4734,7 @@ export interface FileRouteTypes {
     | "/api/invoices/$sourceId/share-link"
     | "/api/payments/$sourceId/refund"
     | "/api/payments/$sourceId/thank-you"
+    | "/api/plugins/$id/sync"
     | "/api/portal/agreements/$sourceId"
     | "/api/portal/saved-cards/$methodId"
     | "/api/portal/team/$id"
@@ -4834,6 +4882,7 @@ export interface RootRouteChildren {
   ApiHealthRoute: typeof ApiHealthRoute
   ApiMcpRoute: typeof ApiMcpRouteWithChildren
   ApiNotificationsRoute: typeof ApiNotificationsRouteWithChildren
+  ApiPluginsRoute: typeof ApiPluginsRouteWithChildren
   ApiRecoveryRoute: typeof ApiRecoveryRoute
   ApiSettingsRoute: typeof ApiSettingsRouteWithChildren
   ApiSetupRoute: typeof ApiSetupRouteWithChildren
@@ -4865,6 +4914,7 @@ export interface RootRouteChildren {
   appSettingsDotbackupsRoute: typeof appSettingsDotbackupsRoute
   appSettingsDotimportRoute: typeof appSettingsDotimportRoute
   appSettingsDotmcpRoute: typeof appSettingsDotmcpRoute
+  appSettingsDotpluginsRoute: typeof appSettingsDotpluginsRoute
   appSettingsDotwebhooksRoute: typeof appSettingsDotwebhooksRoute
   appSignDottokenRoute: typeof appSignDottokenRoute
   appVendorsDotnewRoute: typeof appVendorsDotnewRoute
@@ -5371,6 +5421,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiNotificationsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/api/plugins": {
+      id: "/api/plugins"
+      path: "/api/plugins"
+      fullPath: "/api/plugins"
+      preLoaderRoute: typeof ApiPluginsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/api/recovery": {
       id: "/api/recovery"
       path: "/api/recovery"
@@ -5586,6 +5643,13 @@ declare module "@tanstack/react-router" {
       path: "/settings/mcp"
       fullPath: "/settings/mcp"
       preLoaderRoute: typeof appSettingsDotmcpRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/settings/plugins": {
+      id: "/settings/plugins"
+      path: "/settings/plugins"
+      fullPath: "/settings/plugins"
+      preLoaderRoute: typeof appSettingsDotpluginsRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/settings/webhooks": {
@@ -6168,6 +6232,13 @@ declare module "@tanstack/react-router" {
       fullPath: "/api/payments/list"
       preLoaderRoute: typeof ApiPaymentsListRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    "/api/plugins/$id": {
+      id: "/api/plugins/$id"
+      path: "/$id"
+      fullPath: "/api/plugins/$id"
+      preLoaderRoute: typeof ApiPluginsIdRouteImport
+      parentRoute: typeof ApiPluginsRoute
     }
     "/api/portal/agreements": {
       id: "/api/portal/agreements"
@@ -7036,6 +7107,13 @@ declare module "@tanstack/react-router" {
       fullPath: "/api/payments/$sourceId/thank-you"
       preLoaderRoute: typeof ApiPaymentsSourceIdThankYouRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    "/api/plugins/$id/sync": {
+      id: "/api/plugins/$id/sync"
+      path: "/sync"
+      fullPath: "/api/plugins/$id/sync"
+      preLoaderRoute: typeof ApiPluginsIdSyncRouteImport
+      parentRoute: typeof ApiPluginsIdRoute
     }
     "/api/portal/agreements/$sourceId": {
       id: "/api/portal/agreements/$sourceId"
@@ -8021,6 +8099,30 @@ const ApiNotificationsRouteChildren: ApiNotificationsRouteChildren = {
 const ApiNotificationsRouteWithChildren =
   ApiNotificationsRoute._addFileChildren(ApiNotificationsRouteChildren)
 
+interface ApiPluginsIdRouteChildren {
+  ApiPluginsIdSyncRoute: typeof ApiPluginsIdSyncRoute
+}
+
+const ApiPluginsIdRouteChildren: ApiPluginsIdRouteChildren = {
+  ApiPluginsIdSyncRoute: ApiPluginsIdSyncRoute,
+}
+
+const ApiPluginsIdRouteWithChildren = ApiPluginsIdRoute._addFileChildren(
+  ApiPluginsIdRouteChildren,
+)
+
+interface ApiPluginsRouteChildren {
+  ApiPluginsIdRoute: typeof ApiPluginsIdRouteWithChildren
+}
+
+const ApiPluginsRouteChildren: ApiPluginsRouteChildren = {
+  ApiPluginsIdRoute: ApiPluginsIdRouteWithChildren,
+}
+
+const ApiPluginsRouteWithChildren = ApiPluginsRoute._addFileChildren(
+  ApiPluginsRouteChildren,
+)
+
 interface ApiSettingsOidcRouteChildren {
   ApiSettingsOidcTestRoute: typeof ApiSettingsOidcTestRoute
 }
@@ -8722,6 +8824,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiHealthRoute: ApiHealthRoute,
   ApiMcpRoute: ApiMcpRouteWithChildren,
   ApiNotificationsRoute: ApiNotificationsRouteWithChildren,
+  ApiPluginsRoute: ApiPluginsRouteWithChildren,
   ApiRecoveryRoute: ApiRecoveryRoute,
   ApiSettingsRoute: ApiSettingsRouteWithChildren,
   ApiSetupRoute: ApiSetupRouteWithChildren,
@@ -8753,6 +8856,7 @@ const rootRouteChildren: RootRouteChildren = {
   appSettingsDotbackupsRoute: appSettingsDotbackupsRoute,
   appSettingsDotimportRoute: appSettingsDotimportRoute,
   appSettingsDotmcpRoute: appSettingsDotmcpRoute,
+  appSettingsDotpluginsRoute: appSettingsDotpluginsRoute,
   appSettingsDotwebhooksRoute: appSettingsDotwebhooksRoute,
   appSignDottokenRoute: appSignDottokenRoute,
   appVendorsDotnewRoute: appVendorsDotnewRoute,

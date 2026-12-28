@@ -590,6 +590,25 @@ const SECTIONS: SettingsSectionMeta[] = [
     ),
   },
   {
+    // Its own page (/settings/plugins, src/client/pages/plugins-settings.tsx). Everyone who logs time.
+    id: "plugins",
+    title: "Plugins",
+    desc: "Connect a time tracker to your own account here",
+    icon: (
+      <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <path
+          d="M10 13h16v7a8 8 0 0 1-16 0v-7z"
+          fill="var(--accent-soft)"
+          stroke="var(--accent)"
+          strokeWidth="1.8"
+          strokeLinejoin="round"
+        />
+        <path d="M14 13V6M22 13V6" stroke="var(--accent)" strokeWidth="1.8" strokeLinecap="round" />
+        <path d="M18 28v4" stroke="#36a902" strokeWidth="1.8" strokeLinecap="round" />
+      </svg>
+    ),
+  },
+  {
     id: "oidc",
     title: "Single Sign-On (OIDC)",
     desc: "Sign in with Pocket ID or any OpenID Connect provider, with optional user provisioning",

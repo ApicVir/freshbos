@@ -20,6 +20,9 @@ import { targetOf } from "./server/business-routing";
 import { FreshbosDatabaseDO as DatabaseDO } from "./server/runtime/database-do";
 import { FreshbosDirectoryDO as DirectoryDO } from "./server/directory/directory-do";
 
+/** The only network a plugin gets (docs/plugins.md). */
+export { PluginGateway } from "./server/plugins/gateway";
+
 const workerEnv = env as unknown as Record<string, unknown>;
 
 // The public demo only (DEMO_MODE): outbound requests go to a short list of hosts (docs/demo.md).

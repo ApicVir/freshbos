@@ -8,6 +8,7 @@
  */
 import { eq } from "drizzle-orm";
 import { z } from "zod";
+import type { SqliteDatabase } from "../../db/d1-adapter";
 import { invoices, timeEntries } from "../../db/schema";
 import { isRealIsoDay } from "../../shared/iso-date";
 import { oneAtATime } from "../payments/charge-lock";
@@ -53,6 +54,22 @@ type Outcome = {
   error?: string;
 };
 type Link = { external_id: string; day: string; time_entry_source_id: string; sent_json: string };
+
+/** What one person has from `source` between two days, both included: each entry and its day. */
+export function linkedDays(
+  sqlite: SqliteDatabase,
+  user: string,
+  source: string,
+  first: string,
+  last: string,
+): Array<{ externalId: string; day: string }> {
+  return sqlite
+    .prepare(
+      `SELECT external_id AS externalId, day FROM time_intake_links
+       WHERE user_source_id = ? AND source = ? AND day BETWEEN ? AND ?`,
+    )
+    .all(user, source, first, last) as Array<{ externalId: string; day: string }>;
+}
 
 /** One entry BosBooks won't take (billed, archived project, ...) doesn't stop the rest of the day. */
 async function orRefused(link: Link | undefined, fn: () => Promise<Outcome>): Promise<Outcome> {
