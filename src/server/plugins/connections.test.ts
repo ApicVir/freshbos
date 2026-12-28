@@ -169,6 +169,18 @@ describe("a connected plugin", () => {
     });
   });
 
+  it("validates every day before removing time from an earlier day", async () => {
+    await connect();
+    await sync();
+    answer = () => ({
+      entries: Array.from({ length: 501 }, (_, i) =>
+        entry({ externalId: String(i), startedAt: "2026-11-05T14:00:00Z", duration: 60 }),
+      ),
+    });
+    expect((await sync()).lastError).toBeTruthy();
+    expect(await time()).toHaveLength(1);
+  });
+
   it("changes nothing when the plugin fails or answers something else", async () => {
     await connect();
     await sync();

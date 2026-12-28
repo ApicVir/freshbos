@@ -237,8 +237,10 @@ async function run(
       if (day >= first && day <= today) days.set(day, [...(days.get(day) ?? []), entry]);
     }
     const syncIds = new Set(unique.keys());
-    for (const [day, dayEntries] of days) {
-      const input = TimeIntakeInput.parse({ source: manifest.id, day, entries: dayEntries });
+    const inputs = Array.from(days, ([day, entries]) =>
+      TimeIntakeInput.parse({ source: manifest.id, day, entries }),
+    );
+    for (const input of inputs) {
       const { data } = await timeIntake.run(ctx, input, syncIds);
       for (const { status, error } of data) {
         if (status === "unchanged" || status === "deleted_here") continue;
