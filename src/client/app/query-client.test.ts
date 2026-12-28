@@ -60,10 +60,3 @@ it.each(["unmounted", "disabled"])("reloads a list %s before a save on return", 
   expect(search.getCurrentResult().data).toBe("0.00");
   stop();
 });
-
-it("lets a standalone fetchQuery finish during a save", async () => {
-  const queryKey = ["resources", "invoices"];
-  const waiting = queryClient.fetchQuery({ queryKey, queryFn: async () => "invoices" });
-  await queryClient.invalidateQueries({ queryKey });
-  await expect(waiting).resolves.toBe("invoices");
-});

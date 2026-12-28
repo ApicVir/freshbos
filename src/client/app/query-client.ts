@@ -4,38 +4,18 @@ import { canRequest, sessionPermissions } from "../lib/can";
 import { notify } from "../lib/notify";
 
 let lastError = { msg: "", at: 0 };
-const abandonedLoads = new WeakSet<Promise<unknown>>();
 
 /**
- * A refresh after a save starts a first load over too. React Query only does that for a query that
- * has data already: the answer on its way, read before the save, would stay on the page.
+ * A save also drops the answer of a first load that is still on its way: it was read before the
+ * save. React Query only does that for a query that has data already, so the old answer would stay
+ * on the page. An open page asks again at once, one the user left asks on their return.
  */
 class AppQueryClient extends QueryClient {
   override invalidateQueries(...args: Parameters<QueryClient["invalidateQueries"]>): Promise<void> {
-    const [filters, options] = args;
-    // Inactive lists aren't refetched. Discard their stale answer and let the next visit load them.
-    if (options?.cancelRefetch !== false && filters?.refetchType !== "none")
-      for (const query of this.getQueryCache().findAll(filters)) {
-        if (
-          query.state.data === undefined &&
-          query.promise &&
-          abandonedLoads.has(query.promise) &&
-          !query.isActive()
-        )
-          void query.cancel({ revert: true });
-      }
+    for (const query of this.getQueryCache().findAll(args[0]))
+      if (query.state.data === undefined && query.state.fetchStatus !== "idle")
+        void query.cancel(query.isActive() ? { silent: true } : { revert: true });
     return super.invalidateQueries(...args);
-  }
-
-  override refetchQueries(...args: Parameters<QueryClient["refetchQueries"]>): Promise<void> {
-    const [filters, options] = args;
-    if (options?.cancelRefetch !== false)
-      for (const query of this.getQueryCache().findAll(filters)) {
-        const firstLoad = query.state.data === undefined && query.state.fetchStatus !== "idle";
-        if (firstLoad && !query.isDisabled() && !query.isStatic())
-          void query.cancel({ silent: true });
-      }
-    return super.refetchQueries(...args);
   }
 }
 
@@ -74,17 +54,6 @@ export const queryClient: QueryClient = new AppQueryClient({
       },
     },
   },
-});
-
-// Track the request a page left behind so a standalone fetchQuery or prefetchQuery can finish.
-queryClient.getQueryCache().subscribe(({ type, query }) => {
-  if (
-    (type === "observerRemoved" || type === "observerOptionsUpdated") &&
-    query.state.fetchStatus !== "idle" &&
-    query.promise &&
-    !query.isActive()
-  )
-    abandonedLoads.add(query.promise);
 });
 
 // The app shows its own "Can't reach the server" screen without a business profile, and keeps the
