@@ -212,6 +212,13 @@ describe("a connected plugin", () => {
 });
 
 describe("the key", () => {
+  it("lets an employee disconnect their own tracker without Delete Records", async () => {
+    t.sqlite.prepare("UPDATE memberships SET role = 'employee'").run();
+    expect((await connect()).status).toBe(200);
+    expect((await t.request("DELETE", "/api/plugins/toggl")).status).toBe(200);
+    expect(t.sqlite.prepare("SELECT * FROM plugin_connections").all()).toEqual([]);
+  });
+
   it("is stored sealed, never sent back, and stays when only a setting changes", async () => {
     await connect();
     const row = () => t.sqlite.prepare("SELECT * FROM plugin_connections").get() as Row;
