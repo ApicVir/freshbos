@@ -181,6 +181,7 @@ export type PaymentRow = {
   currencyCode: string | null;
   amount: string | null;
   date: string | null;
+  note?: string | null;
   /** Stripe, PayPal…: the payment was taken online (only refunds give it back). */
   gateway?: string | null;
   fromCredit?: boolean | number | null;
@@ -212,6 +213,8 @@ export type ExpenseRow = {
   /** SHA-256 of the receipt file (duplicate detection, #301). */
   receipt_sha256?: string | null;
   visibility_state?: number | null;
+  /** The tax saved with the expense, all its taxes together. */
+  tax_total?: number | null;
   rawJson?: Raw;
 };
 

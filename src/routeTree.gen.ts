@@ -321,6 +321,7 @@ import { Route as ApiTaxPaymentsSourceIdHistoryRouteImport } from "./routes/api/
 import { Route as ApiTeamMembersSourceIdInviteRouteImport } from "./routes/api/team-members/$sourceId/invite"
 import { Route as ApiTeamMembersSourceIdPermissionsRouteImport } from "./routes/api/team-members/$sourceId/permissions"
 import { Route as ApiTeamMembersSourceIdResetPasswordRouteImport } from "./routes/api/team-members/$sourceId/reset-password"
+import { Route as ApiTimeIntakeSourceDayRouteImport } from "./routes/api/time-intake/$source/$day"
 import { Route as ApiWebhooksPaypalBusinessIdRouteImport } from "./routes/api/webhooks/paypal/$businessId"
 import { Route as ApiWebhooksPlaidBusinessIdRouteImport } from "./routes/api/webhooks/plaid/$businessId"
 import { Route as ApiWebhooksStripeBusinessIdRouteImport } from "./routes/api/webhooks/stripe/$businessId"
@@ -2053,6 +2054,11 @@ const ApiTeamMembersSourceIdResetPasswordRoute =
     path: "/reset-password",
     getParentRoute: () => ApiTeamMembersSourceIdRoute,
   } as any)
+const ApiTimeIntakeSourceDayRoute = ApiTimeIntakeSourceDayRouteImport.update({
+  id: "/api/time-intake/$source/$day",
+  path: "/api/time-intake/$source/$day",
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiWebhooksPaypalBusinessIdRoute =
   ApiWebhooksPaypalBusinessIdRouteImport.update({
     id: "/$businessId",
@@ -2781,6 +2787,7 @@ export interface FileRoutesByFullPath {
   "/api/team-members/$sourceId/invite": typeof ApiTeamMembersSourceIdInviteRoute
   "/api/team-members/$sourceId/permissions": typeof ApiTeamMembersSourceIdPermissionsRoute
   "/api/team-members/$sourceId/reset-password": typeof ApiTeamMembersSourceIdResetPasswordRoute
+  "/api/time-intake/$source/$day": typeof ApiTimeIntakeSourceDayRoute
   "/api/webhooks/paypal/$businessId": typeof ApiWebhooksPaypalBusinessIdRoute
   "/api/webhooks/plaid/$businessId": typeof ApiWebhooksPlaidBusinessIdRoute
   "/api/webhooks/stripe/$businessId": typeof ApiWebhooksStripeBusinessIdRoute
@@ -3164,6 +3171,7 @@ export interface FileRoutesByTo {
   "/api/team-members/$sourceId/invite": typeof ApiTeamMembersSourceIdInviteRoute
   "/api/team-members/$sourceId/permissions": typeof ApiTeamMembersSourceIdPermissionsRoute
   "/api/team-members/$sourceId/reset-password": typeof ApiTeamMembersSourceIdResetPasswordRoute
+  "/api/time-intake/$source/$day": typeof ApiTimeIntakeSourceDayRoute
   "/api/webhooks/paypal/$businessId": typeof ApiWebhooksPaypalBusinessIdRoute
   "/api/webhooks/plaid/$businessId": typeof ApiWebhooksPlaidBusinessIdRoute
   "/api/webhooks/stripe/$businessId": typeof ApiWebhooksStripeBusinessIdRoute
@@ -3548,6 +3556,7 @@ export interface FileRoutesById {
   "/api/team-members/$sourceId/invite": typeof ApiTeamMembersSourceIdInviteRoute
   "/api/team-members/$sourceId/permissions": typeof ApiTeamMembersSourceIdPermissionsRoute
   "/api/team-members/$sourceId/reset-password": typeof ApiTeamMembersSourceIdResetPasswordRoute
+  "/api/time-intake/$source/$day": typeof ApiTimeIntakeSourceDayRoute
   "/api/webhooks/paypal/$businessId": typeof ApiWebhooksPaypalBusinessIdRoute
   "/api/webhooks/plaid/$businessId": typeof ApiWebhooksPlaidBusinessIdRoute
   "/api/webhooks/stripe/$businessId": typeof ApiWebhooksStripeBusinessIdRoute
@@ -3933,6 +3942,7 @@ export interface FileRouteTypes {
     | "/api/team-members/$sourceId/invite"
     | "/api/team-members/$sourceId/permissions"
     | "/api/team-members/$sourceId/reset-password"
+    | "/api/time-intake/$source/$day"
     | "/api/webhooks/paypal/$businessId"
     | "/api/webhooks/plaid/$businessId"
     | "/api/webhooks/stripe/$businessId"
@@ -4316,6 +4326,7 @@ export interface FileRouteTypes {
     | "/api/team-members/$sourceId/invite"
     | "/api/team-members/$sourceId/permissions"
     | "/api/team-members/$sourceId/reset-password"
+    | "/api/time-intake/$source/$day"
     | "/api/webhooks/paypal/$businessId"
     | "/api/webhooks/plaid/$businessId"
     | "/api/webhooks/stripe/$businessId"
@@ -4699,6 +4710,7 @@ export interface FileRouteTypes {
     | "/api/team-members/$sourceId/invite"
     | "/api/team-members/$sourceId/permissions"
     | "/api/team-members/$sourceId/reset-password"
+    | "/api/time-intake/$source/$day"
     | "/api/webhooks/paypal/$businessId"
     | "/api/webhooks/plaid/$businessId"
     | "/api/webhooks/stripe/$businessId"
@@ -4986,6 +4998,7 @@ export interface RootRouteChildren {
   ApiPublicCheckoutLinksSlugRoute: typeof ApiPublicCheckoutLinksSlugRouteWithChildren
   ApiPublicEstimatesTokenRoute: typeof ApiPublicEstimatesTokenRouteWithChildren
   ApiPublicInvoicesTokenRoute: typeof ApiPublicInvoicesTokenRouteWithChildren
+  ApiTimeIntakeSourceDayRoute: typeof ApiTimeIntakeSourceDayRoute
   ApiBankingTransactionsTransactionIdAiCategoryRoute: typeof ApiBankingTransactionsTransactionIdAiCategoryRoute
   ApiBankingTransactionsTransactionIdCreateExpenseRoute: typeof ApiBankingTransactionsTransactionIdCreateExpenseRoute
   ApiBankingTransactionsTransactionIdCreateIncomeRoute: typeof ApiBankingTransactionsTransactionIdCreateIncomeRoute
@@ -7185,6 +7198,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiTeamMembersSourceIdResetPasswordRouteImport
       parentRoute: typeof ApiTeamMembersSourceIdRoute
     }
+    "/api/time-intake/$source/$day": {
+      id: "/api/time-intake/$source/$day"
+      path: "/api/time-intake/$source/$day"
+      fullPath: "/api/time-intake/$source/$day"
+      preLoaderRoute: typeof ApiTimeIntakeSourceDayRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/api/webhooks/paypal/$businessId": {
       id: "/api/webhooks/paypal/$businessId"
       path: "/$businessId"
@@ -8879,6 +8899,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicCheckoutLinksSlugRoute: ApiPublicCheckoutLinksSlugRouteWithChildren,
   ApiPublicEstimatesTokenRoute: ApiPublicEstimatesTokenRouteWithChildren,
   ApiPublicInvoicesTokenRoute: ApiPublicInvoicesTokenRouteWithChildren,
+  ApiTimeIntakeSourceDayRoute: ApiTimeIntakeSourceDayRoute,
   ApiBankingTransactionsTransactionIdAiCategoryRoute:
     ApiBankingTransactionsTransactionIdAiCategoryRoute,
   ApiBankingTransactionsTransactionIdCreateExpenseRoute:

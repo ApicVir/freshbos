@@ -30,7 +30,7 @@ import {
   MAX_SHORT_TEXT_LENGTH,
   validateResourceBody,
 } from "./repositories/validation";
-import { MAX_CSV_COLUMNS, parseCsvStatement } from "./services/bank-statement-csv";
+import { MAX_CSV_COLUMNS, parseCsvStatement } from "../shared/bank-statement-csv";
 import {
   cleanMerchantDisplayName,
   normalizeMerchantKey,

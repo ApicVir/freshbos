@@ -110,6 +110,26 @@ it("leaves out taxes with nothing in the period", () => {
   expect(empty.rows.some((x) => x.kind === "total")).toBe(true);
 });
 
+it("matches the tax name even when another locked tax looks like its numbered label", async () => {
+  const other = await api("POST", "resources/taxes", {
+    name: "GST (#2)",
+    amount: "13",
+    number: "B",
+  });
+  await api("POST", "resources/otherIncomes", {
+    sourceName: "Market stall",
+    date: "2026-03-12",
+    currencyCode: "CAD",
+    amount: "113.00",
+    taxes: [{ name: "GST (#2)", percent: "13", amount: "13.00" }],
+  });
+  await api("POST", "tax-payments", { taxName: "GST", date: "2026-04-15", amount: "20" });
+  await api("PUT", "settings/accounting", { financialLockDate: year.end });
+  await api("PUT", "resources/taxes/" + other.sourceId, { name: "Regional" });
+  const gst = runReport(app.db, "tax-payments", { ...year, tax: "gst" });
+  expect(gst.summaryCards?.map((card) => card.value)).toEqual([45, 20, 25]);
+});
+
 it("filters Tax Payments to one tax, with that tax's Net Tax Owing", async () => {
   await api("POST", "tax-payments", { taxName: "GST", date: "2026-04-15", amount: "20" });
   await api("POST", "tax-payments", { taxName: "PST", date: "2026-04-01", amount: "4" });

@@ -1658,6 +1658,15 @@ a {
   flex: none;
 }
 
+/* In a widget's header, beside its title. */
+.ui-seg-wrap.compact {
+  margin: 0;
+}
+.ui-seg-wrap.compact .ui-seg-btn {
+  font-size: 12.5px;
+  padding: 4px 14px;
+}
+
 /* ---------- FolderSubTabs ---------- */
 .ui-folder-tabs-wrap {
   position: relative;
@@ -2581,6 +2590,10 @@ table.tbl tbody tr:focus-within .ui-row-hover-pill,
 table.ui-table tbody tr:focus-within .ui-row-hover-pill,
 .ui-row-hover-pill:has([aria-expanded="true"]) {
   opacity: 1;
+}
+/* An open menu hangs over the rows below: keep it above their pills, which take clicks while hidden. */
+.ui-row-hover-pill:has([aria-expanded="true"]) {
+  z-index: 16;
 }
 /* A row's "Open" button for keyboard users: out of sight until it has focus. */
 .ui-row-open-cell {
