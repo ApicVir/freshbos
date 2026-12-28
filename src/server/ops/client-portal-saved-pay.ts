@@ -69,15 +69,23 @@ export const PortalSavedPayInfoInput = z.object({
 
 /** What the page shows. This charges straight away, so it never falls back to the balance as it is now. */
 const Amount = z.union([z.number(), z.string().min(1).max(40)]);
+const CurrencyCode = z.string().length(3);
 
 export const PortalSavedPayInput = z
   .object({
     /** One invoice… */
     token: z.string().min(1).max(200).optional(),
     amount: Amount.optional(),
+    currencyCode: CurrencyCode.optional(),
     /** …or several, paid together in one charge (#604). */
     invoices: z
-      .array(z.object({ token: z.string().min(1).max(200), amount: Amount }))
+      .array(
+        z.object({
+          token: z.string().min(1).max(200),
+          amount: Amount,
+          currencyCode: CurrencyCode,
+        }),
+      )
       .min(1)
       .max(MAX_PORTAL_INVOICES)
       .optional(),
@@ -88,7 +96,9 @@ export const PortalSavedPayInput = z
   .refine((v) => Boolean(v.token) !== Boolean(v.invoices), {
     message: "Send one invoice token or a list of invoices.",
   })
-  .refine((v) => !v.token || v.amount !== undefined, { message: "Enter the amount to pay." });
+  .refine((v) => !v.token || (v.amount !== undefined && v.currencyCode), {
+    message: "Enter the amount to pay and its currency.",
+  });
 
 /** The one currency a saved bank debit takes (ACH in USD, PAD in CAD, SEPA in EUR); a card takes any. */
 const BANK_CURRENCY: Record<string, string> = {
@@ -186,7 +196,9 @@ export const portalPaySaved = defineOp({
     const stripe = getStripeCheckoutConfig(ctx);
     if (!stripe)
       throw new OpError(501, "Online payment is not available.", { code: "payment_unavailable" });
-    const items = input.invoices ?? [{ token: input.token!, amount: input.amount }];
+    const items = input.invoices ?? [
+      { token: input.token!, amount: input.amount, currencyCode: input.currencyCode },
+    ];
     if (items.length > 1)
       return payMany(ctx, auth, stripe, items, input.requestId, input.savedMethodId);
     // Checked before queueing (404 for another client's invoice, the amount's rules), so a bad
@@ -265,7 +277,7 @@ async function payMany(
   ctx: OpContext,
   auth: PortalAuth,
   stripe: StripeConfig,
-  items: Array<{ token: string; amount?: string | number | null }>,
+  items: Parameters<typeof allocate>[2],
   requestId: string,
   savedMethodId?: string,
 ) {

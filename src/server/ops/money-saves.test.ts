@@ -959,7 +959,12 @@ describe("refused saves, blank ids, concurrency, scoping, and visibility", () =>
           "CF-Connecting-IP": "10.55.0.1",
           Cookie: `${CLIENT_PORTAL_COOKIE_NAME}=${encodeURIComponent(sess.token)}`,
         },
-        body: JSON.stringify({ token, amount: inv.amount, requestId: "same-portal-req-1" }),
+        body: JSON.stringify({
+          token,
+          amount: inv.amount,
+          currencyCode: inv.currencyCode,
+          requestId: "same-portal-req-1",
+        }),
       });
       return { status: res.status, json: (await res.json().catch(() => ({}))) as any };
     };

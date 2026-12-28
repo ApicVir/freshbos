@@ -194,8 +194,13 @@ export async function payWithSavedMethod(
   t: Translate,
   method: SavedMethod,
   input: (
-    | { token: string; amount: string; invoices?: undefined }
-    | { invoices: Array<{ token: string; amount: string }>; token?: undefined; amount?: undefined }
+    | { token: string; amount: string; currencyCode?: string; invoices?: undefined }
+    | {
+        invoices: Array<{ token: string; amount: string; currencyCode: string }>;
+        token?: undefined;
+        amount?: undefined;
+        currencyCode?: undefined;
+      }
   ) & { formatAmount: (amount: string) => string },
 ): Promise<SavedPayOutcome> {
   const name = savedMethodName(t, method);
@@ -208,6 +213,7 @@ export async function payWithSavedMethod(
       invoices: input.invoices,
       token: input.token,
       amount: input.amount,
+      currencyCode: input.currencyCode,
     });
     if (!res.ok) return { kind: "error", message: clientPayError(t, res) };
     const data = res.data.data ?? {};

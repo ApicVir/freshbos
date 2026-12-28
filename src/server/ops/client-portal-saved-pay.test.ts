@@ -264,11 +264,12 @@ async function setup(opts: { stripe?: boolean } = {}) {
   /** What the page shows for an invoice, when a test doesn't choose an amount: its balance. */
   const shown = (token: string) => {
     const sourceId = invoiceOf.get(token);
-    return (sourceId && inv(sourceId).outstanding) || "1.00";
+    const row = sourceId ? inv(sourceId) : undefined;
+    return { amount: row?.outstanding || "1.00", currencyCode: row?.currencyCode || "USD" };
   };
   const pay = (
     token: string,
-    extra: { amount?: string; requestId?: string } = {},
+    extra: { amount?: string; currencyCode?: string; requestId?: string } = {},
     cookie: string = acme,
   ) =>
     call(
@@ -276,7 +277,7 @@ async function setup(opts: { stripe?: boolean } = {}) {
       "/api/portal/pay-saved",
       {
         token,
-        amount: shown(token),
+        ...shown(token),
         requestId: extra.requestId ?? `req-${String(++req).padStart(6, "0")}`,
         ...extra,
       },
@@ -312,7 +313,7 @@ async function setup(opts: { stripe?: boolean } = {}) {
     call(
       "POST",
       "/api/portal/pay-saved",
-      { invoices: invoices.map((i) => ({ amount: shown(i.token), ...i })), requestId },
+      { invoices: invoices.map((i) => ({ ...shown(i.token), ...i })), requestId },
       cookie,
     );
   return {
@@ -346,9 +347,14 @@ describe("an invoice that changed while the client had it open", () => {
     raise("124.00");
     const one = await s.pay(s.tokens.a1, { amount: "100.00" });
     expect([one.status, one.json.code]).toEqual([400, "invalid_amount"]);
+    // The same digits in another currency are another price.
+    const euros = await s.pay(s.tokens.a1, { currencyCode: "EUR" });
+    expect([euros.status, euros.json.code]).toEqual([400, "invalid_amount"]);
     // A page that doesn't say what it showed charges nothing.
     const body = { token: s.tokens.a1, requestId: "req-nothing-shown" };
     expect((await s.call("POST", "/api/portal/pay-saved", body, s.acme)).status).toBe(400);
+    const digits = { ...body, amount: "124.00" };
+    expect((await s.call("POST", "/api/portal/pay-saved", digits, s.acme)).status).toBe(400);
     const several = { invoices: [{ token: s.tokens.a1 }], requestId: "req-nothing-shown" };
     expect((await s.call("POST", "/api/portal/pay-saved", several, s.acme)).status).toBe(400);
     expect(stripe.charges()).toEqual([]);
@@ -400,8 +406,8 @@ describe("choosing a saved method", () => {
       storeSavedCard(s.t.db, "c-acme", visa);
       const defaultId = getSavedCard(s.t.db, "c-acme")!.id;
       const invoices = [
-        { token: s.tokens.a1, amount: "100.00" },
-        { token: s.tokens.a2, amount: "250.50" },
+        { token: s.tokens.a1, amount: "100.00", currencyCode: "USD" },
+        { token: s.tokens.a2, amount: "250.50", currencyCode: "USD" },
       ].slice(0, count);
       const pay = (savedMethodId: string) =>
         s.call(
@@ -435,11 +441,11 @@ describe("choosing a saved method", () => {
       storeSavedCard(s.t.db, "c-acme", visa);
       const items =
         count === 1
-          ? { token: s.tokens.a1, amount: "100.00" }
+          ? { token: s.tokens.a1, amount: "100.00", currencyCode: "USD" }
           : {
               invoices: [
-                { token: s.tokens.a1, amount: "100.00" },
-                { token: s.tokens.a2, amount: "250.50" },
+                { token: s.tokens.a1, amount: "100.00", currencyCode: "USD" },
+                { token: s.tokens.a2, amount: "250.50", currencyCode: "USD" },
               ],
             };
       for (const card of [getSavedCard(s.t.db, "c-globex")!, removed, expired, wrongCurrency]) {
@@ -1057,7 +1063,8 @@ describe("paying several invoices with the saved method in one charge (#604)", (
           {
             token: s.tokens.a1,
             amount: "100.00",
-            invoices: both.map((i) => ({ ...i, amount: "100.00" })),
+            currencyCode: "USD",
+            invoices: both.map((i) => ({ ...i, amount: "100.00", currencyCode: "USD" })),
             requestId: "req-both0001",
           },
           s.acme,

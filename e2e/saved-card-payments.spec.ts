@@ -125,9 +125,19 @@ test("a client whose page shows an older amount isn't charged the new one", asyn
   await expect(main).toContainText(changed);
   expect(await intentsFor(page, invoice.sourceId)).toHaveLength(0);
 
+  // In the client's account the invoice stays selected, at the new amount.
+  await portal.page.goto("/portal");
+  await main.getByRole("checkbox", { name: `Select invoice ${invoice.invoiceNumber}` }).check();
+  await expect(main.getByRole("button", { name: "Pay $130.00" })).toBeVisible();
+  await raise(140);
   await payWithCard.click();
-  await expect(main).toContainText("Thank you! $130.00 was paid with Visa ending 4242.");
-  expect((await onlyPayment(page, invoice.sourceId)).amount).toBe("130.00");
+  await expect(main).toContainText(changed);
+  await expect(main.getByRole("button", { name: "Pay $140.00" })).toBeEnabled();
+  expect(await intentsFor(page, invoice.sourceId)).toHaveLength(0);
+
+  await payWithCard.click();
+  await expect(main).toContainText("Thank you! $140.00 was paid with Visa ending 4242.");
+  expect((await onlyPayment(page, invoice.sourceId)).amount).toBe("140.00");
   await portal.context.close();
 });
 

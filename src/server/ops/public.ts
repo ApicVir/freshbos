@@ -27,6 +27,7 @@ import {
 } from "../../db/schema";
 import {
   chosenAmountError,
+  shownCurrencyError,
   depositProgress,
   partialPaymentsAllowed,
   paymentChoices,
@@ -793,6 +794,8 @@ function publicDepositStatus(
 
 export const InvoiceCheckoutInput = TokenInput.extend({
   amount: z.union([z.number(), z.string().max(40)]).optional(),
+  /** The currency the page showed the amount in. */
+  currencyCode: z.string().length(3).optional(),
   tipAmount: z
     .union([z.number(), z.string().max(40)])
     .nullable()
@@ -844,7 +847,11 @@ export const invoiceCheckout = defineOp({
 export function resolveInvoicePayAmount(
   ctx: OpContext,
   inv: InvoiceRow,
-  input: { amount?: number | string; tipAmount?: number | string | null },
+  input: {
+    amount?: number | string;
+    currencyCode?: string;
+    tipAmount?: number | string | null;
+  },
   /** The amounts are fitted to what the gateway can charge exactly (stripeCardCharge, #523, #535). */
   gateway: ChargeGateway = "paypal",
 ): { amountMinor: number; tipMinor: number; chargeMinor: number } {
@@ -861,6 +868,7 @@ export function resolveInvoicePayAmount(
         : // Whole units in JPY or UGX: 100,000.50 UGX is refused, not charged as 100,001. KWD keeps 3,
           // and 10.005 USD is refused, not charged as 10.01 (#717).
           moneyAmountProblem(input.amount, currency) ||
+          shownCurrencyError(input.currencyCode, currency) ||
           chosenAmountError(choices, Number(requested));
     if (error) throw new OpError(400, error, { code: "invalid_amount" });
     amountMinor = Number(requested);
@@ -1278,6 +1286,7 @@ export const EstimateCheckoutInput = TokenInput.extend({
   pay: z.enum(["deposit", "full"]).optional(),
   /** What the page's button says. Refused when it is no longer what would be charged. */
   amount: z.string().max(40).optional(),
+  currencyCode: z.string().length(3).optional(),
   email: z.unknown().optional(),
 });
 
@@ -1303,14 +1312,24 @@ export const estimateCheckout = defineOp({
     // What the share page shows the client: the charge must be exactly that.
     const quote = () => {
       const deposit = estimateDeposit(ctx, found, isLimitedEstimateToken(ctx.sqlite, input.token));
-      return deposit && { ...deposit, charge: input.pay === "full" ? deposit.full : deposit.due };
+      return (
+        deposit && {
+          currencyCode: deposit.currencyCode,
+          charge: input.pay === "full" ? deposit.full : deposit.due,
+        }
+      );
     };
     const changed = () =>
       new OpError(409, "The amount due has changed. Reload the page to see it.", {
         code: "deposit_changed",
       });
     const shown = quote();
-    if (shown && input.amount !== undefined && input.amount !== shown.charge) throw changed();
+    if (
+      shown &&
+      ((input.amount !== undefined && input.amount !== shown.charge) ||
+        (input.currencyCode !== undefined && input.currencyCode !== shown.currencyCode))
+    )
+      throw changed();
     // Before the estimate is converted: a currency Stripe can't charge is refused up front (#461).
     assertStripeCurrency(
       ctx,
@@ -1325,13 +1344,22 @@ export const estimateCheckout = defineOp({
     const choices = invoicePaymentChoices(ctx, inv);
     // The invoice asks for another amount than the page showed: don't charge one the client didn't
     // see. The page shows the invoice's now.
-    if (shown && shown.charge !== quote()?.charge) throw changed();
-    const amount =
+    const now = quote();
+    if (shown && (shown.charge !== now?.charge || shown.currencyCode !== now.currencyCode))
+      throw changed();
+    // Checked once more behind any other payment of this invoice, which may take a while.
+    const amount = formatCurrencyMinor(
       input.pay === "full" || choices.depositDueMinor <= 0
-        ? undefined
-        : formatCurrencyMinor(choices.depositDueMinor, inv.currencyCode);
+        ? choices.outstandingMinor
+        : choices.depositDueMinor,
+      inv.currencyCode,
+    );
     const result = await oneAtATime(ctx.db, inv.sourceId, () =>
-      startInvoiceCheckout(ctx, { token: invoiceToken, amount, email: input.email }, stripe),
+      startInvoiceCheckout(
+        ctx,
+        { token: invoiceToken, amount, currencyCode: now?.currencyCode, email: input.email },
+        stripe,
+      ),
     );
     return {
       ...result,
@@ -1586,6 +1614,9 @@ export const getCheckoutLink = defineOp({
 
 export const CheckoutLinkCheckoutInput = SlugInput.extend({
   amount: z.union([z.number(), z.string().max(40)]).optional(),
+  /** The total and currency on the page's button. Refused when they are no longer what would be charged. */
+  total: z.string().max(40).optional(),
+  currencyCode: z.string().length(3).optional(),
   tipAmount: z
     .union([z.number(), z.string().max(40)])
     .nullable()
@@ -1606,6 +1637,15 @@ export const checkoutLinkCheckout = defineOp({
         paymentInstructions: paymentInstructions(ctx),
       });
     const pricing = checkoutLinkPricing(ctx, link, input);
+    if (
+      (input.total !== undefined &&
+        currencyMinor(input.total, pricing.currency) !==
+          currencyMinor(pricing.total, pricing.currency)) ||
+      (input.currencyCode !== undefined && input.currencyCode !== pricing.currency)
+    )
+      throw new OpError(400, "The price has changed. Check the new amount before you pay.", {
+        code: "invalid_amount",
+      });
     assertStripeCurrency(ctx, stripe, pricing.currency);
     const base = publicBase(ctx);
     const encoded = encodeURIComponent(input.slug);

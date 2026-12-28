@@ -678,6 +678,7 @@ function InvoicePortal({ token, previewOf }: { token: string; previewOf?: string
         `/api/public/invoices/${encodeURIComponent(token)}/${payProvider === "paypal" ? "paypal" : "checkout"}`,
         {
           amount,
+          currencyCode: currency,
           ...(allowTips && chosenTip > 0 ? { tipAmount: moneyText(chosenTip, currency) } : {}),
         },
       );
@@ -709,6 +710,7 @@ function InvoicePortal({ token, previewOf }: { token: string; previewOf?: string
     const outcome = await payWithSavedMethod(t, savedMethod, {
       token,
       amount: moneyText(chosenAmount, currency),
+      currencyCode: currency,
       formatAmount: (amount) => fmtMoney(num(amount), currency),
     });
     if (outcome.kind === "confirm") {
@@ -1228,7 +1230,11 @@ export function PublicEstimatePortalPage() {
       const res = await publicPost<{ url?: string }>(
         `/api/public/estimates/${encodeURIComponent(token)}/checkout`,
         // What the button says: refused when it has changed since.
-        { pay, amount: pay === "full" ? deposit?.full : deposit?.due },
+        {
+          pay,
+          amount: pay === "full" ? deposit?.full : deposit?.due,
+          currencyCode: depositCurrency,
+        },
       );
       if (res.ok && res.data.url) {
         window.location.assign(res.data.url);
@@ -1529,6 +1535,9 @@ export function PublicCheckoutPage() {
         {
           customerName: name.trim(),
           email: email.trim(),
+          // What the button says: refused when the price has changed since.
+          total: moneyText(total, currency),
+          currencyCode: currency,
           ...(tipValue > 0 ? { tipAmount: moneyText(tipValue, currency) } : {}),
         },
       );
@@ -1549,6 +1558,7 @@ export function PublicCheckoutPage() {
           ? res.data.error
           : "Checkout couldn't be started. Please try again later.",
       );
+      void q.refetch();
     } catch {
       payment.finish();
       setState("error");
