@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { TaxSlot } from "./other-income";
+import { readImport } from "../../shared/csv-import-test-utils";
+import type { CsvAnswers } from "../../shared/csv-import";
+import { toCsv } from "../lib/csv";
+import type { GenericRow } from "../lib/api";
+import { otherIncomeCsvRow } from "./other-income-form";
 import {
   OTHER_INCOME_CATEGORIES,
   categoryForSource,
@@ -7,7 +12,8 @@ import {
   otherIncomeCategoryOptions,
   otherIncomeSuggestedTaxes,
   otherIncomeTaxesOf,
-  parseOtherIncomeCsv,
+  OTHER_INCOME_CSV_FIELDS,
+  planOtherIncomeImport,
   pastOtherIncomeSources,
   taxSlotsForNewAmount,
 } from "./other-income";
@@ -57,122 +63,152 @@ describe("otherIncomeTaxesOf", () => {
         { name: "Sales Tax", percent: "10", amount: "10" },
         { name: "Other", amount: { amount: "1.50", code: "USD" } },
         { name: "Zero", amount: "0" },
+        { name: "Exempt", percent: "0", amount: "0.00" },
       ]),
     ).toEqual([
       { name: "Sales Tax", percent: "10", amount: "10.00" },
       { name: "Other", percent: null, amount: "1.50" },
+      // A 0% tax counts in the Sales Tax Summary.
+      { name: "Exempt", percent: "0", amount: "0.00" },
     ]);
     expect(otherIncomeTaxesOf(null)).toEqual([]);
     expect(otherIncomeTaxesOf('[{"name":"GST","amount":"5"}]')).toHaveLength(1);
   });
 });
 
-describe("parseOtherIncomeCsv", () => {
-  const opts = { baseCurrency: "USD", clients: [{ sourceId: "7", name: "Acme Inc." }] };
-  it("reads an exported file back", () => {
-    const { rows, problems } = parseOtherIncomeCsv(
-      [
-        {
-          date: "2026-03-15",
-          source: "Example Shop",
-          category: "Online Sales",
-          client: "acme inc.",
-          method: "Cash",
-          notes: "Weekend market",
-          amount: "110.00",
-          taxName: "Sales Tax",
-          taxPercent: "10",
-          taxAmount: "10.00",
-          currency: "eur",
-        },
-        { date: "", source: "", amount: "" },
+describe("planOtherIncomeImport", () => {
+  const plan = (csv: string, answers?: Partial<CsvAnswers>) =>
+    planOtherIncomeImport(readImport(csv, OTHER_INCOME_CSV_FIELDS, answers).rows, [
+      { sourceId: "7", name: "Acme Inc." },
+    ]);
+  const problems = (csv: string, answers?: Partial<CsvAnswers>) =>
+    plan(csv, answers).map((r) => r.problem);
+
+  it.each([
+    [
+      { name: "Tax A", percent: "5", amount: "5.00" },
+      { name: "Tax B", percent: "10", amount: "10.00" },
+    ],
+    [
+      { name: "Tax A", percent: null, amount: "5.00" },
+      { name: "Tax B", percent: null, amount: "0.50" },
+    ],
+    [{ name: "Exempt", percent: "0", amount: "0.00" }],
+    [{ name: "Tax A", percent: "5", amount: "5.00" }],
+  ])("reads the taxes of an exported entry back: %j", (...taxes) => {
+    const entry = { date: "2026-03-15", sourceName: "Example Shop", amount: "115.00" };
+    const row = { ...entry, currencyCode: "USD", taxesJson: taxes } as unknown as GenericRow;
+    const [read] = plan(toCsv([otherIncomeCsvRow(row, new Map())]));
+    expect(read.problem).toBeUndefined();
+    expect(read.body.taxes).toEqual(taxes);
+  });
+
+  it("doesn't choose between two clients with one name", () => {
+    const csv = "date,source,client,amount\n2026-03-15,Example Shop,acme inc.,115.00";
+    const read = (ids: string[]) =>
+      planOtherIncomeImport(
+        readImport(csv, OTHER_INCOME_CSV_FIELDS).rows,
+        ids.map((sourceId) => ({ sourceId, name: "Acme Inc." })),
+      )[0];
+    expect(read(["7"])).toMatchObject({ problem: undefined, body: { clientSourceId: "7" } });
+    expect(read(["7", "8"]).problem).toContain('More than one client is named "acme inc."');
+  });
+
+  it("asks for an amount for each tax when a line has two taxes and one amount", () => {
+    expect(
+      problems(
+        "date,source,amount,taxName,taxPercent,taxAmount\n2026-03-15,Example Shop,115.00,Tax A; Tax B,5; 10,15.00",
+      ),
+    ).toEqual(["Give an amount for each tax, like 5.00; 10.00"]);
+  });
+
+  it("reads amounts in the file's own format", () => {
+    const euros = { currency: "EUR", amountFormat: "123.456,00" } as const;
+    const file = (amount: string, percent: string) =>
+      `date\tsource\tamount\ttaxName\ttaxPercent\ttaxAmount\n2026-03-15\tExample Shop\t${amount}\tTax A; Exempt\t${percent}\t12,50; 0,00`;
+    const [row] = plan(file("1.250", "7,5%; 0,00"), euros);
+    expect(row.problem).toBeUndefined();
+    expect(row.body).toMatchObject({
+      amount: "1250.00",
+      currencyCode: "EUR",
+      taxes: [
+        { name: "Tax A", percent: "7.5", amount: "12.50" },
+        { name: "Exempt", percent: "0.00", amount: "0.00" },
       ],
-      opts,
+    });
+    expect(problems(file("USD 1.250", "5; 0"), euros)).toEqual(['Invalid amount "USD 1.250"']);
+    expect(problems(file("1.250", "x; 0"), euros)).toEqual(['Invalid tax percent "x"']);
+  });
+
+  it("reads an exported file back", () => {
+    const rows = plan(
+      "date,source,category,client,method,notes,amount,taxName,taxPercent,taxAmount,currency\n2026-03-15,Example Shop,Online Sales,acme inc.,Cash,Weekend market,110.00,Sales Tax,10,10.00,eur\n,,,,,,,,,,\n",
     );
-    expect(problems).toEqual([]);
     expect(rows).toEqual([
       {
-        sourceName: "Example Shop",
-        categoryName: "Online Sales",
-        clientSourceId: "7",
-        paymentType: "Cash",
-        date: "2026-03-15",
-        amount: "110.00",
-        currencyCode: "EUR",
-        taxes: [{ name: "Sales Tax", percent: "10", amount: "10.00" }],
-        note: "Weekend market",
+        line: 2,
+        problem: undefined,
+        body: {
+          sourceName: "Example Shop",
+          categoryName: "Online Sales",
+          clientSourceId: "7",
+          paymentType: "Cash",
+          date: "2026-03-15",
+          amount: "110.00",
+          currencyCode: "EUR",
+          taxes: [{ name: "Sales Tax", percent: "10", amount: "10.00" }],
+          note: "Weekend market",
+        },
       },
     ]);
   });
-  it("defaults the category, method and currency", () => {
-    const { rows } = parseOtherIncomeCsv(
-      [{ Date: "2026-03-15", "Source Name": "Example Shop", Amount: "1,200.50" }],
-      opts,
-    );
-    expect(rows[0]).toMatchObject({
+
+  it("fills in the category and method, but no currency", () => {
+    const csv = 'Date,Source Name,Amount\n2026-03-15,Example Shop,"1,200.50"';
+    expect(plan(csv)[0].body).toMatchObject({
       categoryName: "Other",
       paymentType: "Bank Transfer",
-      currencyCode: "USD",
       amount: "1200.50",
       taxes: [],
     });
+    expect(problems(csv, { currency: "" })).toEqual(["Missing currency"]);
   });
-  it("refuses a decimal comma instead of reading 12,50 as 1,250", () => {
-    const row = { date: "2026-03-15", source: "Example Shop" };
-    const { rows, problems } = parseOtherIncomeCsv(
-      [
-        { ...row, amount: "12,50" },
-        { ...row, amount: "€0,500" },
-        { ...row, amount: "$1,200.50", tax: "$ 9,50" },
-        { ...row, amount: "$1,200.50", tax: "1,000" },
-      ],
-      opts,
-    );
-    expect(problems).toEqual([
-      "Line 2: amount must be a number greater than zero",
-      "Line 3: amount must be a number greater than zero",
-      "Line 4: tax amount must be a number",
-    ]);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ amount: "1200.50", taxes: [{ amount: "1000.00" }] });
+
+  it("refuses a decimal comma, two amounts in one cell and another currency's sign", () => {
+    const amounts = ["12,50", "€0,500", "$12 $34", "£45.00", "₹45.00", "MX$45.00", "R$45.00"];
+    for (const amount of amounts)
+      expect(problems(`date,source,amount\n2026-03-15,Example Shop,"${amount}"`), amount).toEqual([
+        `Invalid amount "${amount}"`,
+      ]);
+    const tax = (text: string) =>
+      plan(`date,source,amount,tax\n2026-03-15,Example Shop,"$1,200.50","${text}"`)[0];
+    expect(tax("$ 9,50").problem).toBe('Invalid tax amount "$ 9,50"');
+    expect(tax("1,000").body.taxes).toMatchObject([{ amount: "1000.00" }]);
   });
+
   it("refuses more decimals than the currency keeps instead of rounding them", () => {
-    const row = { date: "2026-01-05", source: "Example Shop", taxName: "Tax A" };
-    const { rows, problems } = parseOtherIncomeCsv(
-      [
-        { ...row, amount: "1.005", taxAmount: "" },
-        { ...row, amount: "10.00", taxAmount: "0.125" },
-        { ...row, amount: "100.5", taxAmount: "", currency: "JPY" },
-      ],
-      { baseCurrency: "USD", clients: [] },
-    );
-    expect(rows).toEqual([]);
-    expect(problems).toEqual([
-      "Line 2: Enter the amount with no more than 2 decimal places",
-      "Line 3: tax: Enter the amount with no more than 2 decimal places",
-      "Line 4: JPY amounts are whole numbers: enter the amount with no decimals",
+    expect(
+      problems(
+        "date,source,amount,taxName,taxAmount,currency\n2026-01-05,Example Shop,1.005,,,USD\n2026-01-05,Example Shop,10.00,Tax A,0.125,USD\n2026-01-05,Example Shop,100.5,,,JPY",
+      ),
+    ).toEqual([
+      "Enter the amount with no more than 2 decimal places",
+      "Tax: Enter the amount with no more than 2 decimal places",
+      "JPY amounts are whole numbers: enter the amount with no decimals",
     ]);
   });
 
-  it("checks every row before importing any", () => {
-    const { rows, problems } = parseOtherIncomeCsv(
-      [
-        { date: "15/03/2026", source: "Example Shop", amount: "10" },
-        { date: "2026-03-15", source: "", amount: "-5" },
-        { date: "2026-03-15", source: "Example Shop", amount: "10", client: "Nobody" },
-        { date: "2026-03-15", source: "Example Shop", amount: "10", taxAmount: "12" },
-      ],
-      opts,
-    );
-    expect(rows).toHaveLength(0);
-    expect(problems).toEqual([
-      "Line 2: date must be YYYY-MM-DD",
-      "Line 3: missing source",
-      "Line 3: amount must be a number greater than zero",
-      'Line 4: no client named "Nobody"',
-      "Line 5: the tax can't be more than the amount, which includes it",
+  it("says everything that is wrong with a row", () => {
+    expect(
+      problems(
+        "date,source,amount,client,taxAmount\n15/03/2026,Example Shop,10,,\n2026-03-15,,-5,,\n2026-03-15,Example Shop,10,Nobody,\n2026-03-15,Example Shop,10,,12",
+      ),
+    ).toEqual([
+      'Invalid date "15/03/2026" (read as yyyy-mm-dd)',
+      "Missing source; The amount must be more than zero",
+      'No client named "Nobody"',
+      "The tax can't be more than the amount, which includes it",
     ]);
-    expect(parseOtherIncomeCsv([], opts).problems).toEqual(["No rows found in the CSV"]);
   });
 });
 
@@ -216,6 +252,14 @@ describe("taxSlotsForNewAmount", () => {
 
 describe("otherIncomeSuggestedTaxes (#437)", () => {
   const compound = (name: string) => name === "QST";
+  it("gives a 0% tax its zero, and a tax without a rate nothing", () => {
+    const slots = [
+      { name: "Exempt", percent: "0" },
+      { name: "Other", percent: null },
+    ];
+    expect(otherIncomeSuggestedTaxes(100, slots, compound, "USD")).toEqual(["0.00", null]);
+  });
+
   it("backs one tax out of the amount", () => {
     expect(
       otherIncomeSuggestedTaxes(110, [{ name: "Sales Tax", percent: "10" }], compound),
@@ -279,21 +323,14 @@ describe("otherIncomeSuggestedTaxes (#437)", () => {
 // #460: KWD and the other three-decimal currencies keep their fils on import and on edit.
 describe("three-decimal currencies (#460)", () => {
   it("imports a KWD row and its tax to the fils", () => {
-    const { rows, problems } = parseOtherIncomeCsv(
-      [
-        {
-          date: "2026-03-01",
-          source: "Workshop",
-          amount: "10.505",
-          currency: "KWD",
-          "tax amount": "0.505",
-        },
-      ],
-      { baseCurrency: "USD", clients: [] },
-    );
-    expect(problems).toEqual([]);
-    expect(rows[0]).toMatchObject({ amount: "10.505", currencyCode: "KWD" });
-    expect(rows[0].taxes[0]).toMatchObject({ amount: "0.505" });
+    const csv = "date,source,amount,currency,tax amount\n2026-03-01,Workshop,10.505,KWD,0.505";
+    const [row] = planOtherIncomeImport(readImport(csv, OTHER_INCOME_CSV_FIELDS).rows, []);
+    expect(row.problem).toBeUndefined();
+    expect(row.body).toMatchObject({
+      amount: "10.505",
+      currencyCode: "KWD",
+      taxes: [{ amount: "0.505" }],
+    });
   });
 
   it("reads a stored KWD tax without rounding it to cents", () => {

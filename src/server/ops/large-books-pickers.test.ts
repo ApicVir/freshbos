@@ -33,6 +33,19 @@ async function setup() {
 const ids = (rows: Array<{ sourceId: string }>) => rows.map((r) => r.sourceId);
 
 describe("client pickers", () => {
+  it("find a client and an invoice by a name with accents, in any case", async () => {
+    const { add, get } = await setup();
+    const { sourceId } = await add("clients", { organization: "Étoile Événements" });
+    await add("invoices", { clientSourceId: sourceId, invoiceNumber: "FÉV-7", lines: [] });
+    for (const name of ["ÉTOILE ÉVÉNEMENTS", "étoile événements", "Étoile Événements"]) {
+      const names = encodeURIComponent(JSON.stringify([name]));
+      expect(ids(await get(`/api/clients/pick?names=${names}`)), name).toEqual([sourceId]);
+    }
+    const numbers = encodeURIComponent(JSON.stringify(["fév-7"]));
+    const { rows } = await get(`/api/invoices/list?numbers=${numbers}`);
+    expect(rows.map((r: { invoiceNumber: string }) => r.invoiceNumber)).toEqual(["FÉV-7"]);
+  });
+
   it("search clients by name or email, a page at a time, and read chosen ones by id", async () => {
     const { add, get } = await setup();
     const acme = await add("clients", { organization: "Acme Inc.", email: "jane@example.com" });

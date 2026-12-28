@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { csvCell, parseCsv, parseCsvRecords, toCsv } from "./csv";
+import { readCsvTable } from "../../shared/csv-import";
+import { csvCell, readFileText, toCsv } from "./csv";
 
 describe("csvCell", () => {
   it("neutralises spreadsheet formulas", () => {
@@ -28,31 +29,19 @@ describe("toCsv", () => {
   });
 });
 
-describe("parseCsv", () => {
-  it("can refuse an extra column instead of truncating an unquoted amount", () => {
-    const read = (value: string) =>
-      parseCsvRecords(`date,source,amount\n2026-02-01,Example Shop,${value}`, {
-        rejectExtraColumns: true,
-      });
-    expect(() => read("12,50")).toThrow(/Line 2.*decimal point/);
-    expect(read('"1,250.00"').rows[0].amount).toBe("1,250.00");
-    // Some exports end each row with a comma: nothing is lost there.
-    expect(read("12.50,").rows[0].amount).toBe("12.50");
-  });
-  it(String.raw`reads a line break inside a quoted field as \n, even in a \r\n file (#704)`, () => {
-    expect(parseCsv('Name,Notes\r\nAcme,"line one\r\nline two\rthree"\r\n')).toEqual([
-      { Name: "Acme", Notes: "line one\nline two\nthree" },
-    ]);
-  });
+it("reads exported text back", () => {
+  const { headers, rows } = readCsvTable(toCsv([{ name: "Acme, Inc.", note: "line1\nline2" }]));
+  expect([headers, rows[0].cells]).toEqual([
+    ["name", "note"],
+    ["Acme, Inc.", "line1\nline2"],
+  ]);
+});
 
-  it("strips a UTF-8 BOM from the first header", () => {
-    expect(parseCsv("﻿name,amount\nAcme,10")).toEqual([{ name: "Acme", amount: "10" }]);
-  });
-  it("rejects oversized input", () => {
-    expect(() => parseCsv("a,b\n1,2", { maxChars: 3 })).toThrow(/too large/);
-  });
-  it("round-trips exported text", () => {
-    const rows = [{ name: "Acme, Inc.", note: "line1\nline2" }];
-    expect(parseCsv(toCsv(rows))).toEqual(rows);
+describe("readFileText", () => {
+  const read = (...bytes: number[]) => readFileText(new File([new Uint8Array(bytes)], "a.csv"));
+  it("reads UTF-8, UTF-16 and what Excel saves on Windows", async () => {
+    expect(await read(0x43, 0x61, 0x66, 0xc3, 0xa9)).toBe("Café");
+    expect(await read(0xff, 0xfe, 0x43, 0, 0xe9, 0)).toBe("Cé");
+    expect(await read(0x43, 0x61, 0x66, 0xe9)).toBe("Café");
   });
 });

@@ -184,7 +184,7 @@ export async function newLogin(
   if (await signIn.isVisible()) {
     await page.getByLabel("Email or username").fill(address);
     await page.getByLabel("Password").fill(password);
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
   }
   await expect(menu).toBeVisible();
   return { page, context, email: address, password, firstName: name, home, invite };
