@@ -57,9 +57,10 @@ async function linkProjects(projects, links, clientLinks, clientsPath, projectsP
   for (const { id, name, client } of fresh) {
     let theirs = null;
     if (client) {
-      // By name when it isn't linked yet: Toggl refuses a second client of the same name.
+      // Toggl allows names that differ only in case. Prefer the exact spelling.
       theirs =
         theirClients.find((c) => c.id === clientLinks[client.id]) ??
+        theirClients.find((c) => c.name.trim() === client.name.trim()) ??
         theirClients.find((c) => same(c.name, client.name));
       if (!theirs) {
         theirs = await call("POST", clientsPath, { name: client.name });

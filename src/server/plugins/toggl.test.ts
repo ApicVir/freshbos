@@ -61,6 +61,24 @@ it("files clients of the same name under one Toggl client, which allows only one
   expect(projects).toHaveLength(3);
 });
 
+it("prefers the exact client name when older notes have only project links", async () => {
+  clients = [
+    { id: 1, name: "MOSS" },
+    { id: 2, name: "Moss" },
+  ];
+  projects = [
+    { id: 3, name: "Labels", client_id: 2 },
+    { id: 4, name: "Catalog", client_id: 1 },
+    { id: 5, name: "Catalog", client_id: 2 },
+  ];
+  const old = { workspace: { id: 1, organization: 7 }, projects: { "1": 3 } };
+  const { state } = await run(
+    [project("1", "Labels", "1", "Moss"), project("2", "Catalog", "1", "Moss")],
+    old,
+  );
+  expect(state).toEqual({ ...old, projects: { "1": 3, "2": 5 }, clients: { "1": 2 } });
+});
+
 it("puts a renamed client's next project under the client it already has in Toggl", async () => {
   const site = project("1", "Menu website", "1", "Harbor Light Cafe");
   const { state } = await run([site]);
