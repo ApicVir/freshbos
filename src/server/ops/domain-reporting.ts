@@ -475,11 +475,15 @@ export const creditNotesPrintDocument = defineOp({
   run: async (ctx, { sourceIds, print }): Promise<DocumentResult> => {
     for (const id of sourceIds) {
       const credit = ctx.db
-        .select({ clientSourceId: creditNotes.clientSourceId })
+        .select({
+          clientSourceId: creditNotes.clientSourceId,
+          visibilityState: creditNotes.visibilityState,
+        })
         .from(creditNotes)
         .where(eq(creditNotes.sourceId, id))
         .get();
-      if (credit && !canSeeClient(ctx, credit.clientSourceId))
+      // A deleted credit can't be used, and its page would say it's available.
+      if (credit && (credit.visibilityState === 1 || !canSeeClient(ctx, credit.clientSourceId)))
         throw new OpError(404, "Credit not found");
     }
     const html = renderCreditNotesPrintHtml(ctx.db, sourceIds, { print: Boolean(print) });
