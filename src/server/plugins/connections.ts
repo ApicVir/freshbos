@@ -256,7 +256,9 @@ async function run(
     );
     for (const input of inputs) {
       const { data } = await timeIntake.run(ctx, input, gone);
-      for (const { status, error } of data) {
+      for (const { externalId, status, error } of data) {
+        if (status === "added" || status === "changed" || status === "unchanged")
+          ours.add(externalId);
         if (status === "unchanged" || status === "deleted_here") continue;
         report[status]++;
         if (error && !report.reasons.includes(error) && report.reasons.length < 10)
@@ -265,7 +267,7 @@ async function run(
     }
     // One whose delete was refused is still linked, so it stays listed and is tried again.
     const ids = linked().map((l) => l.externalId);
-    brought = JSON.stringify(ids.filter((id) => ours.has(id) || unique.has(id)));
+    brought = JSON.stringify(ids.filter((id) => ours.has(id)));
   }
   return { report, state: saved, brought };
 }

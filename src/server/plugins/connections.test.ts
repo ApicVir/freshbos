@@ -206,6 +206,18 @@ describe("a connected plugin", () => {
     expect((await sync()).lastReport).toMatchObject({ refused: 0, removed: 1 });
   });
 
+  it("does not adopt an earlier import for deletion when the new connection's change was refused", async () => {
+    await connect();
+    await sync();
+    const original = await time();
+    await connect({ key: KEY + "_other" });
+    answer = () => ({ entries: [entry({ projectSourceId: "999" })] });
+    expect((await sync()).lastReport).toMatchObject({ refused: 1 });
+    answer = () => ({ entries: [] });
+    expect((await sync()).lastReport).toMatchObject({ removed: 0 });
+    expect(await time()).toEqual(original);
+  });
+
   it("only looks at the last 30 days, and takes an entry sent twice once", async () => {
     await connect();
     answer = () => ({
