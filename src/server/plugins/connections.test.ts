@@ -188,6 +188,14 @@ describe("a connected plugin", () => {
     expect(await time()).toHaveLength(1);
   });
 
+  it("syncs a connection saved before the table tracked imported IDs", async () => {
+    await connect();
+    t.sqlite.exec("ALTER TABLE plugin_connections DROP COLUMN brought_json");
+    expect((await sync()).lastReport).toMatchObject({ added: 1 });
+    answer = () => ({ entries: [] });
+    expect((await sync()).lastReport).toMatchObject({ removed: 1 });
+  });
+
   it("tries a refused delete again on the next sync", async () => {
     await connect();
     await sync();
