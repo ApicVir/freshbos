@@ -4,6 +4,7 @@
  */
 import { eq } from "drizzle-orm";
 import { users } from "../../db/schema";
+import { tableExists } from "../../db/table-exists";
 import type { AppServices, RuntimeEnv } from "../app-context";
 import { ROLE_DEFINITIONS, getPrimaryBusiness, listTeamMembers } from "../services/auth-service";
 import type { TeamMemberRecord } from "../services/auth-service";
@@ -78,12 +79,6 @@ function setupStatusUnknown(err: unknown): OpError {
   return new OpError(503, SETUP_STATUS_UNKNOWN_MESSAGE, {
     retryAfterSeconds: SETUP_STATUS_RETRY_SECONDS,
   });
-}
-
-function tableExists(sqlite: SqlLike, table: string): boolean {
-  return Boolean(
-    sqlite.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(table),
-  );
 }
 
 /**

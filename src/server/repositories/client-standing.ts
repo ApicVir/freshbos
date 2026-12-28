@@ -1,13 +1,15 @@
 import { sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
+import { HIDDEN_CLIENT_WHERE_SQL } from "../../db/idle-read-indexes";
 
 /**
  * Deleted clients: visibility_state 1 (merged clients included: a merge deletes the client it
  * folds in), and ones the FreshBooks import brought in archived because FreshBooks had deleted them.
  */
 const deletedClientsSql = sql`SELECT source_id AS id FROM clients
-  WHERE visibility_state = 1
-     OR (visibility_state = 2 AND json_valid(raw_json) AND json_extract(raw_json, '$.deleted_in_freshbooks') = 1)`;
+  WHERE ${sql.raw(HIDDEN_CLIENT_WHERE_SQL)}
+    AND (visibility_state = 1
+     OR (visibility_state = 2 AND json_valid(raw_json) AND json_extract(raw_json, '$.deleted_in_freshbooks') = 1))`;
 
 /** Existing invoices' reminders and late fees depend only on the client's deletion (#342). */
 export function deletedClientIds(db: DatabaseClient): Set<string> {
@@ -20,10 +22,12 @@ export function stoppedBillingClientIds(db: DatabaseClient): Set<string> {
     db
       .all<{ id: string }>(
         sql`${deletedClientsSql}
-            UNION SELECT client_source_id FROM recurring_profiles
-            WHERE client_source_id NOT IN (SELECT source_id FROM clients)
-            UNION SELECT client_source_id FROM retainers
-            WHERE client_source_id NOT IN (SELECT source_id FROM clients)`,
+            UNION ALL SELECT client_source_id FROM recurring_profiles r
+            WHERE client_source_id IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM clients c WHERE c.source_id = r.client_source_id)
+            UNION ALL SELECT client_source_id FROM retainers r
+            WHERE client_source_id IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM clients c WHERE c.source_id = r.client_source_id)`,
       )
       .map((r) => r.id),
   );

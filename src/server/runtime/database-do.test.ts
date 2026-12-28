@@ -6,6 +6,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { createDatabase, WORKER_SCHEMA_DDL } from "../../db/client";
 import { MIGRATIONS, migrateDatabase } from "../../db/migrations";
+import { scannedTables } from "../../db/test-scans";
+import type { Statement } from "../../db/test-scans";
 import { APP_COMMIT, APP_VERSION } from "../../shared/version";
 import { enterRecovery, LEGACY_MIGRATION_HOLD_KEY, MIGRATION_HOLD_KEY } from "../backups/recovery";
 import { listRestorePoints, recordRestorePoint } from "../backups/restore-points";
@@ -584,6 +586,61 @@ describe("start-up at Cloudflare's free daily limit", () => {
     expect(listRestorePoints(database.sqlite)).toMatchObject([
       { kind: "update", completedAt: expect.any(String) },
     ]);
+  });
+});
+
+describe("what a start reads", () => {
+  // An idle object sleeps, and starts again at the next request: one open tab starts it thousands of
+  // times a day. Cloudflare counts every row a scan passes, against 5 million a day on the free plan.
+  it("reads no table from end to end that grows with the books", async () => {
+    const database = oldDatabase(0);
+    await start(database);
+    const { sql } = fakeStorage(database);
+    const ran: Statement[] = [];
+    const exec = (query: string, ...bindings: unknown[]) => {
+      ran.push({ query, bindings });
+      return sql.exec(query, ...bindings);
+    };
+    await start(database, {}, { sql: { databaseSize: 0, exec } });
+    expect(ran.length).toBeGreaterThan(20);
+    expect(scannedTables(database.sqlite, ran)).toEqual([]);
+    expect(ran.filter(({ query }) => /from schema_migrations/i.test(query))).toHaveLength(1);
+  });
+
+  it("cleans up once a day, and again after an update", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-28T10:00:00Z") });
+    try {
+      const database = oldDatabase(0);
+      const { sqlite } = database;
+      const events = () =>
+        (sqlite.prepare("SELECT count(*) AS n FROM app_events").get() as { n: number }).n;
+      const addOldEvent = () =>
+        sqlite
+          .prepare(
+            "INSERT INTO app_events (type, source, payload_json, received_at) VALUES ('auth.login', 'app', '{}', '2020-01-01T00:00:00.000Z')",
+          )
+          .run();
+      addOldEvent();
+      await start(database);
+      expect(events()).toBe(0);
+
+      addOldEvent();
+      vi.setSystemTime(new Date("2026-12-28T23:00:00Z"));
+      await start(database);
+      expect(events()).toBe(1);
+      vi.setSystemTime(new Date("2026-12-29T00:10:00Z"));
+      await start(database);
+      expect(events()).toBe(0);
+
+      addOldEvent();
+      sqlite
+        .prepare("UPDATE app_meta SET value = '0.0.1 2026-12-29' WHERE key = 'cleaned-up'")
+        .run();
+      await start(database);
+      expect(events()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

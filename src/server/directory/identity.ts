@@ -16,6 +16,7 @@
 import { eq } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/d1-adapter";
 import { users } from "../../db/schema";
+import { tableExists } from "../../db/table-exists";
 import { APP_NAME } from "../../shared/app-info";
 import { sha256Hex } from "../security/passwords";
 import {
@@ -99,12 +100,6 @@ export function identityProfile(db: DatabaseClient, userId: string): IdentityPro
     email: row?.email ?? "",
     roleLabel: row ? (getTeamMemberByUserId(db, userId)?.roleLabel ?? null) : null,
   };
-}
-
-function tableExists(sqlite: SqliteDatabase, table: string): boolean {
-  return Boolean(
-    sqlite.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(table),
-  );
 }
 
 /** Every identity row of the business's own (old) tables, a page at a time. */

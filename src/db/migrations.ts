@@ -4,10 +4,12 @@ import { proposalSectionFileIds, richTextFileIds } from "../shared/rich-text";
 import { simplefinConnectionId, simplefinTransactionId } from "../shared/simplefin-ids";
 import { markImportedMembers } from "./imported-members";
 import { mergeUncategorizedCategories } from "./merge-uncategorized";
+import { ACTIVE_TIMER_WHERE_SQL, HIDDEN_CLIENT_WHERE_SQL } from "./idle-read-indexes";
 import { INVOICE_REMINDERS_WHERE_SQL } from "./invoice-reminders-index";
 import { SECURITY_ADVISORY_WHERE_SQL } from "./security-advisory-index";
 import { ACTIVE_RECURRING_SQL } from "./recurring-active";
 import { BASELINE_SCHEMA_SQL } from "./schema-sql";
+import { tableExists } from "./table-exists";
 
 /** A line quantity as exact units of 1/10000 (migration 28). */
 function scaledQuantity(value: string | null): bigint {
@@ -2294,7 +2296,26 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 70,
+    name: "idle_read_indexes",
+    // Every open tab asks for the timer every 15 seconds, and most of those requests start the idle
+    // database again: what they look up comes from an index instead of the whole table, because
+    // Cloudflare's free plan stops a database at 5 million rows read in a day. Safe to re-run.
+    up(db) {
+      db.exec(IDLE_READ_INDEXES_SQL);
+    },
+  },
 ];
+
+/** Migration 70's indexes (also in ./schema.ts). */
+export const IDLE_READ_INDEXES_SQL = `
+  CREATE INDEX IF NOT EXISTS time_entries_active_idx ON time_entries (id)
+    WHERE ${ACTIVE_TIMER_WHERE_SQL};
+  CREATE INDEX IF NOT EXISTS clients_hidden_idx ON clients (visibility_state)
+    WHERE ${HIDDEN_CLIENT_WHERE_SQL};
+  CREATE INDEX IF NOT EXISTS projects_manager_idx ON projects (project_manager_id);
+`;
 
 /** Migration 60's partial index (also in ./schema.ts). */
 export const SECURITY_ADVISORY_INDEX_SQL = `
@@ -2453,13 +2474,8 @@ export function schemaStatus(db: MigratableDatabase): {
   latest: number;
   pending: number[];
 } {
-  const exists = db
-    .prepare(
-      "SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'",
-    )
-    .all().length;
   const done = new Set(
-    exists
+    tableExists(db, "schema_migrations")
       ? (db.prepare("SELECT id FROM schema_migrations").all() as Array<{ id: number }>).map((row) =>
           Number(row.id),
         )

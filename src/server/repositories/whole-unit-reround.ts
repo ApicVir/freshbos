@@ -8,7 +8,7 @@
  * Only open invoices are touched: not deleted, not paid, dated after the lock date (a locked period
  * keeps its numbers), and only when what's already paid still fits the new total. Anything the
  * normal update refuses (a payment schedule that no longer adds up…) is left as it is. Safe to run
- * on every start: once re-rounded, an invoice no longer matches.
+ * again: once re-rounded, an invoice no longer matches.
  */
 import { and, sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";

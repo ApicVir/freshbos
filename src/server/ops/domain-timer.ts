@@ -6,8 +6,9 @@
  * required, multi-business isolation is automatic (each business has its own Durable Object), and
  * MCP `start_timer` / `stop_timer` share the same rows.
  */
-import { and, desc, eq } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
+import { ACTIVE_TIMER_WHERE_SQL } from "../../db/idle-read-indexes";
 import { projects, timeEntries } from "../../db/schema";
 import { entryLocalStart, entryStartMs } from "../../shared/time-entry-times";
 import type { ServerTimerState, TimerPreset } from "../../shared/timer";
@@ -78,7 +79,7 @@ function userActiveTimerRows(ctx: OpContext): Array<typeof timeEntries.$inferSel
   return ctx.db
     .select()
     .from(timeEntries)
-    .where(and(eq(timeEntries.activeTimer, true), eq(timeEntries.isLogged, false)))
+    .where(sql.raw(ACTIVE_TIMER_WHERE_SQL))
     .orderBy(desc(timeEntries.id))
     .all()
     .filter((row) => Boolean(row.identitySourceId) && scope.ownerIds.has(row.identitySourceId!))

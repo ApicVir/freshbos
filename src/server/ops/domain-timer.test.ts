@@ -1,5 +1,10 @@
 /** Server-synced timer (`GET`, `PUT`, `DELETE /api/timer`, #695). */
 import { afterEach, describe, expect, it } from "vite-plus/test";
+import Database from "better-sqlite3";
+import { createWorkerSqliteDatabase } from "../../db/d1-adapter";
+import { fakeDurableObjectStorage } from "../../db/test-durable-object-storage";
+import { scannedTables } from "../../db/test-scans";
+import type { Statement } from "../../db/test-scans";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
 let apps: Array<ReturnType<typeof createTestApp>> = [];
@@ -471,5 +476,23 @@ describe("Server-synced timer (/api/timer, #695)", () => {
     expect((await appA.request("GET", "/api/timer")).json.data).toMatchObject({
       note: "Business A timer",
     });
+  });
+
+  // Every open tab asks every 15 seconds.
+  it("is checked without reading a table that grows with the books from end to end", async () => {
+    const sqlite = new Database(":memory:");
+    const storage = fakeDurableObjectStorage(sqlite);
+    const ran: Statement[] = [];
+    const { exec } = storage.sql;
+    storage.sql.exec = (query, ...bindings) => {
+      ran.push({ query, bindings });
+      return exec(query, ...bindings);
+    };
+    const app = makeApp({}, { database: createWorkerSqliteDatabase(storage) });
+    await app.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
+    ran.length = 0;
+    expect((await app.request("GET", "/api/timer")).status).toBe(200);
+    expect(ran.length).toBeGreaterThan(3);
+    expect(scannedTables(sqlite, ran)).toEqual([]);
   });
 });

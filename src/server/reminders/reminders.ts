@@ -342,7 +342,7 @@ function stepsFor(
   return steps;
 }
 
-/** The steps already claimed: every invoice's, or one invoice's (through the table's unique index). */
+/** The steps already claimed: every open invoice's, or one invoice's (through the unique index). */
 function claimedKeys(sqlite: SqliteDatabase, invoiceSourceId?: string): Set<string> {
   const rows = (
     invoiceSourceId
@@ -352,7 +352,10 @@ function claimedKeys(sqlite: SqliteDatabase, invoiceSourceId?: string): Set<stri
           )
           .all(invoiceSourceId)
       : sqlite
-          .prepare("SELECT invoice_source_id, kind, step, due_date FROM invoice_automation_runs")
+          .prepare(
+            `SELECT invoice_source_id, kind, step, due_date FROM invoice_automation_runs
+             WHERE invoice_source_id IN (SELECT source_id FROM invoices WHERE ${INVOICE_REMINDERS_WHERE_SQL})`,
+          )
           .all()
   ) as Array<{ invoice_source_id: string; kind: string; step: number; due_date: string }>;
   return new Set(rows.map((r) => key(r.invoice_source_id, r.kind, r.step, r.due_date)));
