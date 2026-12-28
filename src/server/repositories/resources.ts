@@ -303,6 +303,7 @@ import {
 } from "./account-mapping";
 import { fiscalPeriod, fiscalStartOf, fiscalYearDates } from "../../shared/fiscal-year";
 import { splitExpenseTotal, taxesInsideTotalMinor } from "../../shared/expense-tax";
+import { recipientsNotOnClient, templateEmailAddresses } from "../../shared/template-recipients";
 import {
   isReceivableInvoice,
   receivableBalance,
@@ -1017,6 +1018,56 @@ function templateEmailForNewClient(email: unknown, previous: unknown): unknown {
       .join(", ");
   const next = { ...email, to: keep(email.to), cc: keep(email.cc) };
   return Object.values(next).some(Boolean) ? next : null;
+}
+
+/**
+ * Each client's addresses (its email and its contacts' emails, lowercase) for the given client ids:
+ * what a recurring template's own To and Cc are checked against (#1499).
+ */
+function clientAddressBook(
+  db: DatabaseClient,
+  clientIds: string[],
+): Map<string, Array<string | null>> {
+  const ids = [...new Set(clientIds.filter(Boolean))];
+  const book = new Map<string, Array<string | null>>();
+  if (!ids.length) return book;
+  // A Durable Object's SQLite takes at most 100 bound values per statement.
+  for (let i = 0; i < ids.length; i += 90) {
+    const ch = ids.slice(i, i + 90);
+    for (const c of db
+      .select({ id: clients.sourceId, email: clients.email })
+      .from(clients)
+      .where(inArray(clients.sourceId, ch))
+      .all())
+      book.set(c.id, [...(book.get(c.id) ?? []), c.email]);
+    for (const c of db
+      .select({ id: clientContacts.clientSourceId, email: clientContacts.email })
+      .from(clientContacts)
+      .where(inArray(clientContacts.clientSourceId, ch))
+      .all())
+      book.set(c.id, [...(book.get(c.id) ?? []), c.email]);
+  }
+  return book;
+}
+
+/**
+ * Recurring templates with `recipientsNotOnClient`: their own To and Cc addresses that are neither
+ * the client's email nor a contact's (#1499). Templates moved to another client before v0.8.51 can
+ * still hold the previous client's addresses; the editor and the list point them out.
+ */
+function withRecipientsNotOnClient<T extends { clientSourceId: string | null; rawJson: unknown }>(
+  db: DatabaseClient,
+  rows: T[],
+): Array<T & { recipientsNotOnClient: string[] }> {
+  const email = (r: T) => (isRecord(r.rawJson) ? r.rawJson.email : undefined);
+  const book = clientAddressBook(
+    db,
+    rows.filter((r) => templateEmailAddresses(email(r)).length).map((r) => r.clientSourceId ?? ""),
+  );
+  return rows.map((r) => ({
+    ...r,
+    recipientsNotOnClient: recipientsNotOnClient(email(r), book.get(r.clientSourceId ?? "") ?? []),
+  }));
 }
 
 /** This invoice's own "accept online payments" (FreshBooks: per-invoice online payment options). Raw JSON fields
@@ -3659,7 +3710,7 @@ function listResourcesUnpaged(
         .all())
         pendingRetries.set(r.profile, (pendingRetries.get(r.profile) ?? 0) + 1);
       return applyCommonFilters(
-        rows.map((r) => ({
+        withRecipientsNotOnClient(db, rows).map((r) => ({
           ...r,
           title: r.description || r.profileNumber || r.sourceId,
           sourceNumber: r.profileNumber,
@@ -4205,12 +4256,14 @@ export function getResource(
         .where(eq(manualJournalEntries.sourceId, sourceId))
         .get();
     case "invoiceProfiles":
-    case "recurringProfiles":
-      return db
+    case "recurringProfiles": {
+      const row = db
         .select()
         .from(recurringProfiles)
         .where(eq(recurringProfiles.sourceId, sourceId))
         .get();
+      return row ? withRecipientsNotOnClient(db, [row])[0] : row;
+    }
     case "retainers": {
       const r = db.select().from(retainers).where(eq(retainers.sourceId, sourceId)).get();
       if (!r) return r;

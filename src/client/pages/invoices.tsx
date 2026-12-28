@@ -3691,6 +3691,8 @@ interface RecurringProfileRow {
   autoBill?: boolean | null;
   /** Invoices it issued with an AutoPay retry still to run (#842). */
   pendingAutoPayRetries?: number | null;
+  /** Its own To and Cc addresses that aren't its client's (#1499). */
+  recipientsNotOnClient?: string[];
   /** Invoices issued so far, and how many in total (0 = until stopped). */
   occurrences?: number | null;
   totalOccurrences?: number | null;
@@ -3884,6 +3886,16 @@ export function RecurringTemplatesPage() {
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
             <div className="cell-main">{cName}</div>
             <div className="cell-sub">{r.sourceNumber ?? r.sourceId}</div>
+            {r.recipientsNotOnClient?.length ? (
+              // An older template can still email a previous client's addresses (#1499).
+              <div
+                className="cell-sub"
+                style={{ color: "var(--amber)" }}
+                title={`${r.recipientsNotOnClient.join(", ")} ${r.recipientsNotOnClient.length === 1 ? "isn't" : "aren't"} one of ${cName === "—" ? "the client" : cName}'s addresses`}
+              >
+                Emails an address that isn&apos;t {cName === "—" ? "the client" : cName}&apos;s
+              </div>
+            ) : null}
             <NarrowRowSummary>
               <span>{moneyCode(r.amount ?? 0, r.currencyCode ?? defaultCurrency())}</span>
               <StatusBadge status={clientDeleted(r) ? "Stopped" : templateStatusLabel(r.status)} />
