@@ -118,7 +118,7 @@ export function documentStyle(raw: Raw): {
   };
 }
 
-/** A stored line, in the shape the create API accepts, for a duplicate: amounts, taxes and the saved item it sells. */
+/** A stored line, in the shape the create API accepts, for a duplicate: amounts, taxes, the saved item it sells and its income account. */
 export function copyLine(l: Raw): Raw {
   const item = l.itemSourceId ?? l.itemid;
   const compoundedTax = l.compoundedTax ?? l.compounded_tax;
@@ -132,6 +132,7 @@ export function copyLine(l: Raw): Raw {
     ...(item !== undefined && item !== null && item !== "" && item !== 0
       ? { itemSourceId: String(item) }
       : {}),
+    ...(l.accountSourceId !== undefined ? { accountSourceId: l.accountSourceId } : {}),
   };
 }
 

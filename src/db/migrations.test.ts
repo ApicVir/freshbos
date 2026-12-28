@@ -619,4 +619,42 @@ describe("migrateDatabase", () => {
       { is_personal: null },
     );
   });
+
+  it("adds nullable account_source_id to items, services and invoice_lines from 70 and is safe to re-run (migration 71)", () => {
+    sqlite = new Database(":memory:");
+    migrateDatabase(sqlite);
+    sqlite.exec(`
+      ALTER TABLE items DROP COLUMN account_source_id;
+      ALTER TABLE services DROP COLUMN account_source_id;
+      ALTER TABLE invoice_lines DROP COLUMN account_source_id;
+      DELETE FROM schema_migrations WHERE id = 71;
+      INSERT INTO items (source_id, name, raw_json) VALUES ('i1', 'Widget', '{}');
+      INSERT INTO services (source_id, name, raw_json) VALUES ('s1', 'Consulting', '{}');
+      INSERT INTO invoice_lines (invoice_source_id, position, name, raw_json) VALUES ('inv1', 1, 'Widget', '{}');
+    `);
+    for (const table of ["items", "services", "invoice_lines"])
+      expect(tableColumns(sqlite)[table]).not.toContain("account_source_id");
+    expect(migrateDatabase(sqlite)).toEqual(["71_income_accounts"]);
+    for (const table of ["items", "services", "invoice_lines"])
+      expect(tableColumns(sqlite)[table]).toContain("account_source_id");
+    expect(
+      sqlite.prepare("SELECT account_source_id FROM items WHERE source_id = 'i1'").get(),
+    ).toEqual({ account_source_id: null });
+    expect(
+      sqlite.prepare("SELECT account_source_id FROM services WHERE source_id = 's1'").get(),
+    ).toEqual({ account_source_id: null });
+    expect(
+      sqlite
+        .prepare("SELECT account_source_id FROM invoice_lines WHERE invoice_source_id = 'inv1'")
+        .get(),
+    ).toEqual({ account_source_id: null });
+    // A second start does nothing, and re-running migration 71 changes nothing.
+    expect(migrateDatabase(sqlite)).toEqual([]);
+    sqlite.exec("UPDATE items SET account_source_id = '4100' WHERE source_id = 'i1'");
+    sqlite.exec("DELETE FROM schema_migrations WHERE id = 71");
+    expect(migrateDatabase(sqlite)).toEqual(["71_income_accounts"]);
+    expect(
+      sqlite.prepare("SELECT account_source_id FROM items WHERE source_id = 'i1'").get(),
+    ).toEqual({ account_source_id: "4100" });
+  });
 });

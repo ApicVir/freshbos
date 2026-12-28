@@ -2318,6 +2318,22 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 71,
+    name: "income_accounts",
+    // An item or service can post its income to a chosen account, and an invoice line keeps the one
+    // it was added with. NULL is the default Sales account, so existing books post where they did.
+    // Safe to re-run.
+    up(db) {
+      for (const table of ["items", "services", "invoice_lines"]) {
+        const columns = db.prepare(`PRAGMA table_info("${table}")`).all() as Array<{
+          name: string;
+        }>;
+        if (!columns.some((c) => c.name === "account_source_id"))
+          db.exec(`ALTER TABLE ${table} ADD COLUMN account_source_id TEXT`);
+      }
+    },
+  },
 ];
 
 /** Migration 60's partial index (also in ./schema.ts). */

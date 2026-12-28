@@ -305,6 +305,7 @@ import { accountUsage, archiveBlocker, deleteBlocker, typeLocked } from "./chart
 import {
   accountRoleSummary,
   checkedAccountMapping,
+  lineIncomeAccount,
   isActiveTax,
   loadCategoriesAt,
   loadChart,
@@ -632,13 +633,13 @@ function chartFlags(raw: unknown): { archived: boolean; description: string | nu
 }
 
 /**
- * The account an expense category or tax is mapped to, from a request body: undefined when the
+ * The account an expense category, tax, item or service is mapped to, from a request body: undefined when the
  * body doesn't set it, null to clear it (use the default), else an account of the given type.
  */
 function mappedAccountFromBody(
   db: DatabaseClient,
   body: Record<string, unknown>,
-  type: "expense" | "liability",
+  type: "expense" | "liability" | "income",
 ): string | null | undefined {
   const value = body.accountSourceId !== undefined ? body.accountSourceId : body.account_source_id;
   if (value === undefined) return undefined;
@@ -805,6 +806,8 @@ function lineCopied(
 ): Record<string, unknown> {
   const raw = isRecord(l.rawJson) ? l.rawJson : {};
   const itemSourceId = str(l.itemSourceId ?? l.itemid ?? raw.itemid);
+  // An estimate's line keeps the account it was given in rawJson.
+  const accountSourceId = l.accountSourceId ?? raw.accountSourceId;
   const projectSourceId = opts.keepProject
     ? str(l.projectSourceId ?? l.project_id ?? raw.project_id ?? raw.projectSourceId)
     : null;
@@ -819,6 +822,7 @@ function lineCopied(
     taxRate2: l.taxRate2 ?? raw.taxRate2 ?? raw.taxPercent2 ?? raw.tax_rate_2 ?? raw.taxAmount2,
     compoundedTax: l.compoundedTax ?? raw.compoundedTax ?? raw.compounded_tax,
     ...(itemSourceId ? { itemSourceId } : {}),
+    ...(accountSourceId !== undefined ? { accountSourceId } : {}),
     ...(projectSourceId ? { projectSourceId, project_id: projectSourceId } : {}),
   };
 }
@@ -5424,6 +5428,8 @@ type NormalizedLineItem = {
   projectSourceId: string | null;
   expenseSourceId: string | null;
   itemSourceId: string | null;
+  /** The income account the line says it posts to; undefined when it doesn't say (see setLineAccounts). */
+  accountSourceId: string | null | undefined;
   taskSourceId: string | null;
   /** A late fee line (see isLateFeeLine): not discounted, and left out of a percentage deposit. */
   lateFee: boolean;
@@ -5451,6 +5457,56 @@ function keepLineMarks(next: unknown[], previous: unknown): unknown[] {
     if (isLateFeeLine(was)) return { ...l, lateFee: true };
     return isImportAdjustmentLine(was) ? { ...l, importAdjustment: true } : l;
   });
+}
+
+/**
+ * Sets the income account of an invoice's lines. A line that says so gets that account
+ * (lineIncomeAccount). One that doesn't keeps what it had when it is still the line it was, else
+ * takes its item's account, or its time's service's. So changing an item's account only counts for
+ * lines added after that, as in FreshBooks.
+ */
+function setLineAccounts(db: DatabaseClient, lines: NormalizedLineItem[], previous?: unknown) {
+  const old = (Array.isArray(previous) ? previous : []).filter(isRecord);
+  for (const l of lines) {
+    // A rebilled expense has its own Billed Expenses line, and a late fee is Sales.
+    if (l.expenseSourceId || l.lateFee || l.importAdjustment) l.accountSourceId = null;
+    else if (l.accountSourceId !== undefined) {
+      try {
+        l.accountSourceId = lineIncomeAccount(db, l.accountSourceId);
+      } catch (err) {
+        throw httpError(400, (err as Error).message);
+      }
+    } else {
+      const was = old[l.position - 1];
+      l.accountSourceId =
+        was && (was.name ?? null) === l.name && str(was.itemSourceId) === l.itemSourceId
+          ? str(was.accountSourceId)
+          : l.itemSourceId
+            ? (db
+                .select({ id: items.accountSourceId })
+                .from(items)
+                .where(eq(items.sourceId, l.itemSourceId))
+                .get()?.id ?? null)
+            : timeIncomeAccount(db, l.modernTimeEntries);
+    }
+  }
+}
+
+/** The income account of the services this time was logged to, or null when they don't share one. */
+function timeIncomeAccount(db: DatabaseClient, timeEntryIds: string[]): string | null {
+  let found: string | null | undefined;
+  for (const id of timeEntryIds) {
+    const account =
+      db
+        .select({ id: services.accountSourceId })
+        .from(timeEntries)
+        .innerJoin(services, eq(services.sourceId, timeEntries.serviceSourceId))
+        .where(eq(timeEntries.sourceId, id))
+        .get()?.id ?? null;
+    if (found !== undefined && found !== account) return null;
+    found = account;
+  }
+  return found ?? null;
 }
 
 /** Body keys that set a document's percentage discount. */
@@ -5612,6 +5668,7 @@ function computeDocumentLinesAndTotals(
           l.expenseSourceId ?? (l.expenseid && Number(l.expenseid) > 0 ? l.expenseid : null),
         ),
         itemSourceId: str(l.itemSourceId ?? l.itemid),
+        accountSourceId: sentId(l, "accountSourceId", "account_source_id"),
         taskSourceId: str(
           l.taskSourceId ?? (l.taskno && Number(l.taskno) > 0 ? l.taskno : l.taskid),
         ),
@@ -5644,6 +5701,7 @@ function computeDocumentLinesAndTotals(
       projectSourceId: null,
       expenseSourceId: null,
       itemSourceId: null,
+      accountSourceId: undefined,
       taskSourceId: null,
       lateFee: false,
       importAdjustment: false,
@@ -9792,6 +9850,7 @@ function createTypedResourceImpl(
         currency,
         body.taxRoundedOnce === true,
       );
+      setLineAccounts(db, math.lines);
       if (!options.rebillFlatProjects) assertFlatProjectsBilledOnce(db, math.lines, currency);
       const reqStatus = String(
         body.status ?? body.v3Status ?? body.displayStatus ?? "draft",
@@ -9830,6 +9889,7 @@ function createTypedResourceImpl(
         expenseid: l.expenseSourceId ? Number(l.expenseSourceId) || 0 : 0,
         // The catalog item the line sells (stock moves with it: src/server/repositories/inventory.ts).
         ...(l.itemSourceId ? { itemid: l.itemSourceId } : {}),
+        accountSourceId: l.accountSourceId ?? null,
         ...(l.lateFee ? { late_fee: true } : {}),
         ...(l.importAdjustment ? { [IMPORT_ADJUSTMENT_KEY]: true } : {}),
         ...(l.flatRate ? { flat_rate: l.flatRate } : {}),
@@ -10012,6 +10072,7 @@ function createTypedResourceImpl(
             expenseSourceId: l.expenseSourceId,
             itemSourceId: l.itemSourceId,
             taskSourceId: l.taskSourceId,
+            accountSourceId: l.accountSourceId,
             updatedAt: nowFb,
             rawJson: rawLines[i],
           })
@@ -10092,6 +10153,8 @@ function createTypedResourceImpl(
         taxAmount2: String(l.taxRate2),
         compounded_tax: l.compoundedTax,
         taskid: l.taskSourceId ? Number(l.taskSourceId) || null : null,
+        // For the invoice made from it (lineCopied).
+        ...(l.accountSourceId !== undefined ? { accountSourceId: l.accountSourceId } : {}),
       }));
 
       const style = documentStyleFields(body);
@@ -10676,6 +10739,7 @@ function createTypedResourceImpl(
       if (tax1 !== "0" && tax2 !== "0" && tax1 === tax2)
         throw httpError(400, "Second default tax must be different from the first");
       const inventory = itemStockFromBody(body) ?? null;
+      const accountSourceId = mappedAccountFromBody(db, body, "income") ?? null;
       const rawJson = {
         id: numId,
         itemid: numId,
@@ -10707,6 +10771,7 @@ function createTypedResourceImpl(
           updatedAt: nowFb,
           visibilityState: 0,
           rawJson,
+          accountSourceId,
         })
         .run();
       return getResource(db, "items", sourceId);
@@ -10869,6 +10934,7 @@ function createTypedResourceImpl(
           billable,
           visibilityState: 0,
           rawJson,
+          accountSourceId: mappedAccountFromBody(db, body, "income") ?? null,
         })
         .run();
       db.insert(serviceRates)
@@ -11990,6 +12056,19 @@ function updateTypedResourceImpl(
     normalizeVisibilityFields(rawBody);
   let body = linesJsonAlias(resource, unwrapBody(normalizedBody, resource));
   if (requestedVis === 2) assertDocumentNotDeleted(db, resource, sourceId, "archive");
+  // A bulk account change must leave missing imported fields (especially billable) untouched.
+  if (
+    (resource === "items" || resource === "services") &&
+    Object.keys(body).length === 1 &&
+    (body.accountSourceId !== undefined || body.account_source_id !== undefined)
+  ) {
+    const table = resource === "items" ? items : services;
+    db.update(table)
+      .set({ accountSourceId: mappedAccountFromBody(db, body, "income") })
+      .where(eq(table.sourceId, sourceId))
+      .run();
+    return getResource(db, resource, sourceId);
+  }
   const nowFb = fbTimestamp();
   const nowIso = new Date().toISOString();
   const prevRaw = isRecord(existing.rawJson) ? existing.rawJson : {};
@@ -12569,6 +12648,7 @@ function updateTypedResourceImpl(
               l.expenseSourceId = String(old.expenseSourceId);
           });
         }
+        setLineAccounts(db, math.lines, existing.lines);
         const projectsBefore = projectsOnInvoice(db, sourceId);
         const rawLines = math.lines.map((l) => ({
           lineid: l.position,
@@ -12590,6 +12670,7 @@ function updateTypedResourceImpl(
           expenseid: l.expenseSourceId ? Number(l.expenseSourceId) || 0 : 0,
           // The catalog item the line sells (stock moves with it: src/server/repositories/inventory.ts).
           ...(l.itemSourceId ? { itemid: l.itemSourceId } : {}),
+          accountSourceId: l.accountSourceId ?? null,
           ...(l.lateFee ? { late_fee: true } : {}),
           ...(l.importAdjustment ? { [IMPORT_ADJUSTMENT_KEY]: true } : {}),
           ...(l.flatRate ? { flat_rate: l.flatRate } : {}),
@@ -12634,6 +12715,7 @@ function updateTypedResourceImpl(
               expenseSourceId: l.expenseSourceId,
               itemSourceId: l.itemSourceId,
               taskSourceId: l.taskSourceId,
+              accountSourceId: l.accountSourceId,
               updatedAt: nowFb,
               rawJson: rawLines[i],
             })
@@ -12963,6 +13045,7 @@ function updateTypedResourceImpl(
           taxName2: l.taxName2,
           taxAmount2: String(l.taxRate2),
           compounded_tax: l.compoundedTax,
+          ...(l.accountSourceId !== undefined ? { accountSourceId: l.accountSourceId } : {}),
         }));
         nextRaw.lines = rawLines;
 
@@ -13702,6 +13785,7 @@ function updateTypedResourceImpl(
       const inventory =
         stockIn !== undefined ? stockIn : ((existing.inventory as string | null) ?? null);
       const threshold = itemThresholdFromBody(body);
+      const accountSourceId = mappedAccountFromBody(db, body, "income");
       const nextRaw = {
         ...prevRaw,
         name,
@@ -13731,6 +13815,7 @@ function updateTypedResourceImpl(
           visibilityState,
           updatedAt: nowFb,
           rawJson: nextRaw,
+          ...(accountSourceId !== undefined ? { accountSourceId } : {}),
         })
         .where(eq(items.sourceId, sourceId))
         .run();
@@ -14025,8 +14110,15 @@ function updateTypedResourceImpl(
       const nextTax2 = str(nextRaw.tax2);
       if (nextTax1 && nextTax2 && nextTax1 === nextTax2)
         throw httpError(400, "Second default tax must be different from the first");
+      const accountSourceId = mappedAccountFromBody(db, body, "income");
       db.update(services)
-        .set({ name, billable, visibilityState, rawJson: nextRaw })
+        .set({
+          name,
+          billable,
+          visibilityState,
+          rawJson: nextRaw,
+          ...(accountSourceId !== undefined ? { accountSourceId } : {}),
+        })
         .where(eq(services.sourceId, sourceId))
         .run();
       const existingRate = db
