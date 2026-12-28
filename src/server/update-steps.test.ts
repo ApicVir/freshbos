@@ -56,6 +56,63 @@ describe("steps to do by hand after an update", () => {
     t.close();
   });
 
+  it("lists importing again only for a business that imported from FreshBooks", async () => {
+    const t = await business();
+    t.sqlite.exec(`
+      INSERT INTO source_exports (id, created_at, manifest_json) VALUES ('e1', '2026-12-01', '{}');
+      INSERT INTO source_records (id, export_id, endpoint_id, source_id, raw_json, imported_at)
+        VALUES ('r1', 'e1', 'clients', '1', '{}', '2026-12-01');
+    `);
+    updateFromBeforeSteps(t);
+    expect(await pending(t)).toEqual(["0.8.39"]);
+    t.close();
+  });
+
+  it("lists recurring recipients only while a template emails an address that isn't its client's", async () => {
+    const t = await business();
+    const client = await t.request("POST", "/api/resources/clients", {
+      organization: "Acme Inc.",
+      email: "jane@example.com",
+    });
+    const template = await t.request("POST", "/api/resources/recurringProfiles", {
+      clientSourceId: client.json.data.sourceId,
+      frequency: "m",
+      lines: [{ name: "Hosting", qty: 1, unitCost: 50 }],
+      nextDate: "2099-01-01",
+      status: "Paused",
+      email: { to: "previous@example.com" },
+    });
+    expect(template.status).toBe(201);
+    // Imported templates can have no visibility at all.
+    t.sqlite.exec("UPDATE recurring_profiles SET visibility_state = NULL");
+    updateFromBeforeSteps(t);
+    expect(await pending(t)).toEqual(["0.8.51"]);
+    t.sqlite.exec("UPDATE recurring_profiles SET visibility_state = 1"); // deleted
+    expect(await pending(t)).toEqual([]);
+    t.sqlite.exec("UPDATE recurring_profiles SET visibility_state = 0");
+    await t.request("PUT", `/api/resources/recurringProfiles/${template.json.data.sourceId}`, {
+      email: { to: "jane@example.com" },
+    });
+    expect(await pending(t)).toEqual([]);
+    t.close();
+  });
+
+  it("doesn't bring back a step that is done after the next update, and keeps one that isn't", async () => {
+    const t = await business();
+    useStripe(t);
+    updateFromBeforeSteps(t);
+    const nextUpdate = () => {
+      t.sqlite.exec("DELETE FROM app_meta WHERE key = 'cleaned-up'"); // start-up work runs again
+      createTestApp({}, { database: { db: t.services.db, sqlite: t.sqlite } });
+    };
+    nextUpdate();
+    expect(await pending(t)).toEqual(["0.8.54"]);
+    await t.request("POST", "/api/system/update", { stepsDone: APP_VERSION });
+    nextUpdate();
+    expect(await pending(t)).toEqual([]);
+    t.close();
+  });
+
   it("keeps a step of a newer release when an older page says Done", async () => {
     const t = await business();
     useStripe(t);

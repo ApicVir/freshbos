@@ -4,14 +4,17 @@
  * release up to the new one, read from the project's main branch (ops/system.ts). After the update,
  * the app lists the ones it shipped with until an owner or admin clicks Done.
  */
+import { sql } from "drizzle-orm";
 import { z } from "zod";
 import shipped from "../../update-steps.json";
 import type { DatabaseClient, SqliteDatabase } from "../db/client";
+import { recurringProfiles } from "../db/schema";
 import { APP_NAME } from "../shared/app-info";
 import { APP_VERSION, compareVersions } from "../shared/version";
 import type { RuntimeEnv } from "./app-context";
 import { getPayPalStatus, getStripeStatus } from "./ops/public-shared";
 import { hasAnyUser } from "./ops/session";
+import { withRecipientsNotOnClient } from "./repositories/resources";
 import { getMeta, setMeta } from "./services/auth-store";
 
 export const ReleaseVersion = z.string().regex(/^\d+\.\d+\.\d+$/);
@@ -48,6 +51,17 @@ type Deps = { db: DatabaseClient; sqlite: SqliteDatabase; env: RuntimeEnv };
 const USES: Record<string, (deps: Deps) => boolean> = {
   stripe: (deps) => getStripeStatus(deps).ready,
   paypal: (deps) => getPayPalStatus(deps).ready,
+  // Only an import writes source_records.
+  freshbooks: (deps) => Boolean(deps.sqlite.prepare("SELECT 1 FROM source_records LIMIT 1").get()),
+  "recurring-recipients": ({ db }) =>
+    withRecipientsNotOnClient(
+      db,
+      db
+        .select()
+        .from(recurringProfiles)
+        .where(sql`COALESCE(${recurringProfiles.visibilityState}, 0) <> 1`)
+        .all(),
+    ).some((template) => template.recipientsNotOnClient.length > 0),
 };
 
 /** The release whose steps, and all before it, are done (app_meta). */

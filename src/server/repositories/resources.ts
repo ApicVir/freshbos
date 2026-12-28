@@ -1089,10 +1089,9 @@ function clientAddressBook(
  * the client's email nor a contact's (#1499). Templates moved to another client before v0.8.51 can
  * still hold the previous client's addresses; the editor and the list point them out.
  */
-function withRecipientsNotOnClient<T extends { clientSourceId: string | null; rawJson: unknown }>(
-  db: DatabaseClient,
-  rows: T[],
-): Array<T & { recipientsNotOnClient: string[] }> {
+export function withRecipientsNotOnClient<
+  T extends { clientSourceId: string | null; rawJson: unknown },
+>(db: DatabaseClient, rows: T[]): Array<T & { recipientsNotOnClient: string[] }> {
   const email = (r: T) => (isRecord(r.rawJson) ? r.rawJson.email : undefined);
   const book = clientAddressBook(
     db,
