@@ -5,6 +5,7 @@
 import { checkedHourlyRate } from "../../shared/money";
 import { loadReportBusinessInfo, writeDefaultHourlyRate } from "../repositories/business-info";
 import { normalizePaymentTermsDays } from "../../shared/invoice-terms";
+import { keepLockedMonths } from "../repositories/locked-months";
 import { syncPeriodCloses } from "../repositories/period-closes";
 import { runFeeExpensesStep } from "../payments/fee-expenses";
 import { diffValues } from "../../shared/audit-changes";
@@ -694,6 +695,8 @@ export const updateSection = defineOp({
       if (problem) throw new OpError(400, problem);
     }
     // Reminders and late fees (src/server/reminders): stored validated, with defaults filled in.
+    // A month that ended since the last start-up, before the books are opened.
+    if (section === "accounting") keepLockedMonths(ctx.db);
     const data = writeSettingsSection(
       ctx.db,
       section,

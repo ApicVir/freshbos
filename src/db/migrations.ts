@@ -2346,6 +2346,24 @@ export const MIGRATIONS: Migration[] = [
       db.exec(IDLE_READ_INDEXES_SQL);
     },
   },
+  {
+    id: 73,
+    name: "locked_months",
+    // What each locked month's accounts said when it was locked, so a later change to them shows
+    // (src/server/repositories/locked-months.ts). Books that are already locked keep today's
+    // figures at start-up.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS locked_months (
+          month TEXT PRIMARY KEY,
+          figures_json TEXT NOT NULL,
+          kept_at TEXT NOT NULL
+        );
+        -- Runs again when a backup from before this table is restored: the figures were other books'.
+        DELETE FROM locked_months;
+      `);
+    },
+  },
 ];
 
 /** Migration 72's indexes (also in ./schema.ts). */

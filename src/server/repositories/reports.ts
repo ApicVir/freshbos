@@ -1377,40 +1377,50 @@ function ledgerScopeKey(scope: LedgerScope): string {
  * before and after a write so nothing changes a posting on or before the lock date (#211).
  */
 export function lockedPostingsFingerprint(db: DatabaseClient, date: string): string {
-  const baseCurrency = loadReportBusinessInfo(db).baseCurrency;
-  const data = loadEnrichedInvoicesAndLines(db, baseCurrency);
-  const pays = loadEnrichedPayments(db, data.invoices, baseCurrency);
-  // An order-free sum of each line's hashes, read as the ledger is posted: years of lines are never
-  // all held in memory (a Durable Object has 128 MB).
+  // An order-free sum of each line's hashes.
   let count = 0;
   let sumA = 0;
   let sumB = 0;
-  loadLedgerLines(db, {
-    baseCurrency,
-    expenseTaxRecoverable: loadReportBusinessInfo(db).expenseTaxRecoverable,
-    invoices: data.invoices,
-    invoiceLines: data.lines,
-    payments: pays,
-    onLine: (d) => {
-      if ((d.userEnteredDate ?? "").slice(0, 10) > date) return;
-      const text = [
-        (d.userEnteredDate ?? "").slice(0, 10),
-        d.accountNumber || d.accountName,
-        d.accountType,
-        d.subAccountSourceId ?? "",
-        d.currencyCode,
-        d.debitAmount,
-        d.creditAmount,
-        d.invoiceSourceId ?? "",
-        d.paymentSourceId ?? "",
-        d.expenseSourceId ?? "",
-      ].join("|");
-      count += 1;
-      sumA = (sumA + hash32(text, 0x811c9dc5)) % 4_294_967_296;
-      sumB = (sumB + hash32(text, 0x01000193)) % 4_294_967_296;
-    },
+  eachLedgerLine(db, (d) => {
+    if ((d.userEnteredDate ?? "").slice(0, 10) > date) return;
+    const text = [
+      (d.userEnteredDate ?? "").slice(0, 10),
+      d.accountNumber || d.accountName,
+      d.accountType,
+      d.subAccountSourceId ?? "",
+      d.currencyCode,
+      d.debitAmount,
+      d.creditAmount,
+      d.invoiceSourceId ?? "",
+      d.paymentSourceId ?? "",
+      d.expenseSourceId ?? "",
+    ].join("|");
+    count += 1;
+    sumA = (sumA + hash32(text, 0x811c9dc5)) % 4_294_967_296;
+    sumB = (sumB + hash32(text, 0x01000193)) % 4_294_967_296;
   });
   return `${count}:${sumA}:${sumB}`;
+}
+
+/**
+ * The whole ledger, every currency, read as it is posted: years of lines are never all held in memory
+ * (a Durable Object has 128 MB).
+ */
+export function eachLedgerLine(
+  db: DatabaseClient,
+  onLine: NonNullable<Parameters<typeof loadLedgerLines>[1]["onLine"]>,
+): void {
+  const { baseCurrency, expenseTaxRecoverable } = loadReportBusinessInfo(db);
+  const { invoices, lines: invoiceLines } = loadEnrichedInvoicesAndLines(db, baseCurrency);
+  const payments = loadEnrichedPayments(db, invoices, baseCurrency);
+  loadLedgerLines(db, {
+    baseCurrency,
+    expenseTaxRecoverable,
+    invoices,
+    invoiceLines,
+    payments,
+    onLine,
+  });
 }
 
 /** FNV-1a over a string's UTF-16 code units, from `seed`. */

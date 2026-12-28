@@ -2448,6 +2448,10 @@ function mergeSeededDefaultAccount(
         .prepare("UPDATE period_closes SET settings_json = ? WHERE id = ?")
         .run(JSON.stringify(settings), row.id);
     }
+    // The kept figures of the locked months have the account in their keys (locked-months.ts).
+    ctx.sqlite
+      .prepare("UPDATE locked_months SET figures_json = REPLACE(figures_json, ?, ?)")
+      .run(` ${from}/`, ` ${importedSourceId}/`);
     ctx.sqlite.prepare("DELETE FROM journal_entry_accounts WHERE source_id = ?").run(from);
   });
   merge();

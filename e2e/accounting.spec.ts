@@ -244,3 +244,40 @@ test("a bank account's type can be changed to a credit card", async ({ page }) =
   );
   expect(after.accountType).toBe("credit_card");
 });
+
+test("a locked month that changed shows on Reports, until its new figures are kept", async ({
+  page,
+}) => {
+  const lock = () =>
+    api(page, "PUT", "/api/settings/accounting", { financialLockDate: LOCK_YEAR + "-06-30" });
+  const expense = await create(page, "expenses", {
+    vendor: uniq("Reopened Vendor"),
+    amount: 50,
+    date: LOCK_YEAR + "-05-12",
+  });
+  await lock();
+  const { version } = await api(page, "GET", "/api/reports/locked-months");
+  await api(page, "POST", "/api/reports/locked-months", { version });
+  await page.goto("/reports");
+  await expect(page.getByRole("heading", { name: "Reports", exact: true })).toBeVisible();
+  const notice = page.getByRole("region", { name: "Locked months that changed" });
+  await expect(notice).toBeHidden();
+
+  // Unlocked, changed and locked again.
+  await clearLock(page);
+  await api(page, "PUT", "/api/resources/expenses/" + expense.sourceId, { amount: 75 });
+  await lock();
+  await page.goto("/settings/accounting");
+  await expect(notice).toContainText("May " + LOCK_YEAR + " changed after it was locked");
+  await page.goto("/reports");
+  await expect(notice.getByRole("row", { name: /Total Expenses/ })).toHaveText(
+    /\$50\.00\$75\.00\$25\.00$/,
+  );
+
+  await notice.getByRole("button", { name: "Keep the new figures" }).click();
+  await expect(notice).toBeHidden();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Reports", exact: true })).toBeVisible();
+  await expect(notice).toBeHidden();
+  await clearLock(page);
+});

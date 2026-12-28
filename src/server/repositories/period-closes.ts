@@ -15,6 +15,9 @@
  * records the settings of that moment.
  *
  * Each close covers the dates after the previous close, up to its `through` date.
+ *
+ * The figures of the locked months are kept as well, so a change that gets past all this shows
+ * (locked-months.ts).
  */
 import { asc, eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
@@ -26,8 +29,10 @@ import {
   loadTaxSettings,
 } from "./account-mapping";
 import type { PostingSettings } from "./account-mapping";
-import { loadBusinessTaxRecoverable } from "./business-info";
+import { loadBusinessTaxRecoverable, loadReportBusinessInfo } from "./business-info";
+import { ensureDefaultChartOfAccounts } from "./chart-of-accounts";
 import { financialLockDate } from "./lock-date";
+import { keepLockedMonths } from "./locked-months";
 
 /** Today's settings that decide how a transaction posts. */
 export function capturePostingSettings(db: DatabaseClient): PostingSettings {
@@ -72,6 +77,8 @@ export function syncPeriodCloses(db: DatabaseClient, opts: { atStartup?: boolean
     }
   }
   if (lock && covered < lock) {
+    // Made when it is first needed: a period locked without it would have accounts without ids.
+    ensureDefaultChartOfAccounts(db, loadReportBusinessInfo(db).baseCurrency);
     db.insert(periodCloses)
       .values({
         throughDate: lock,
@@ -84,4 +91,5 @@ export function syncPeriodCloses(db: DatabaseClient, opts: { atStartup?: boolean
       })
       .run();
   }
+  keepLockedMonths(db);
 }
