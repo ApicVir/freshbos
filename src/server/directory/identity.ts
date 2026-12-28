@@ -29,8 +29,10 @@ import {
 } from "../services/auth-service";
 import { INACTIVE_STATUSES } from "../ops/session";
 import type { AppServices } from "../app-context";
+import { PASSKEY_SIGN_IN_PATH } from "../auth/handler";
 import type { SerializedRequest, SerializedResponse } from "../auth/handler";
-import { getMeta } from "../services/auth-store";
+import { BUSINESS_COOKIE } from "../business-id";
+import { getMeta, SESSION_COOKIE_NAME } from "../services/auth-store";
 import { getBusinessProfile } from "../settings-store";
 import type { IdentityProfile, TokenPurpose } from "../services/auth-store";
 import { setBusinessContext } from "../business-context";
@@ -604,7 +606,67 @@ export async function forwardAuthRequest(
     // they used last, so naming another business never keeps a change out of every log.
     if (typeof userId === "string") await recordInOwnBusiness(services, userId, event);
   }
+  if (new URL(request.url).pathname === PASSKEY_SIGN_IN_PATH && response.status === 200)
+    return passkeySignInHere(services, response, events);
   return response;
+}
+
+/**
+ * A passkey sign-in (#1495) reached this business. It opens here when the person is an active
+ * member, as a password sign-in would; otherwise the business they used last opens
+ * (`switchBusiness`, as POST /api/auth/login answers). With no business to open (disabled, or only
+ * invited), the session just made is ended and the sign-in refused.
+ */
+async function passkeySignInHere(
+  services: Pick<AppServices, "identity" | "db">,
+  response: SerializedResponse,
+  events: Array<{ type: string; payload: Record<string, unknown> }>,
+): Promise<SerializedResponse> {
+  const login = events.find((e) => e.type === "auth.login");
+  const userId = login?.payload.userSourceId;
+  if (typeof userId !== "string") return response;
+  const member = getTeamMemberByUserId(services.db, userId);
+  if (
+    member &&
+    member.status !== "Invited" &&
+    !INACTIVE_STATUSES.has(member.status) &&
+    (await services.identity.membershipStatus(userId)) === "active"
+  )
+    return response;
+  const here = await services.identity.businessId();
+  const elsewhere = (await services.identity.listBusinessesOf(userId))
+    .filter((b) => b.status === "active" && b.businessId !== here)
+    .sort((a, b) => String(b.lastUsedAt ?? "").localeCompare(String(a.lastUsedAt ?? "")))[0];
+  let body: Record<string, unknown> = {};
+  try {
+    body = JSON.parse(response.body) as Record<string, unknown>;
+  } catch {
+    // Better Auth always answers JSON here.
+  }
+  if (elsewhere) {
+    return {
+      ...response,
+      headers: [
+        ...response.headers.filter(([name]) => name.toLowerCase() !== "content-length"),
+        [
+          "set-cookie",
+          `${BUSINESS_COOKIE}=${elsewhere.businessId}; Path=/; SameSite=Lax; Max-Age=31536000`,
+        ],
+      ],
+      body: JSON.stringify({ ...body, switchBusiness: elsewhere.businessId }),
+    };
+  }
+  const token = (body.session as { token?: unknown } | undefined)?.token;
+  if (typeof token === "string") await services.identity.logout(token);
+  const error = "This account can't open a business here. Ask an owner to reactivate it.";
+  return {
+    status: 403,
+    headers: [
+      ["content-type", "application/json"],
+      ["set-cookie", `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`],
+    ],
+    body: JSON.stringify({ ok: false, error, message: error }),
+  };
 }
 
 /**

@@ -84,7 +84,7 @@ import {
   pdfWithFonts,
 } from "../services/pdf-service";
 import { clientDocumentLocale } from "../document-locale";
-import { loadDocumentLogo } from "../services/document-assets";
+import { loadDocumentImages } from "../services/document-assets";
 import {
   loadProposalImages,
   oneProposalPdfAtATime,
@@ -266,9 +266,11 @@ function publicAttachments(
 
 export const logo = defineOp({
   access: "public",
-  run: async (ctx): Promise<BinaryResult> => {
+  input: z.object({ image: z.enum(["logo", "banner"]).optional() }),
+  run: async (ctx, { image }): Promise<BinaryResult> => {
     publicRateLimit(ctx, "logo", 300);
-    const logoId = stringOrNull(settingsOf(ctx).business?.logoFileSourceId);
+    const { logoFileSourceId, bannerFileSourceId } = settingsOf(ctx).business ?? {};
+    const logoId = stringOrNull(image === "banner" ? bannerFileSourceId : logoFileSourceId);
     if (!logoId) throw new OpError(404, "No logo configured");
     const row = ctx.db.select().from(files).where(eq(files.sourceId, logoId)).get();
     const mediaType = row?.mediaType === "image/jpg" ? "image/jpeg" : (row?.mediaType ?? "");
@@ -527,10 +529,8 @@ export const invoicePdf = defineOp({
     publicRateLimit(ctx, "pdf", 30);
     const inv = findInvoiceByToken(ctx, token);
     if (!inv) throw new OpError(404, "Invoice not found");
-    const logo = await loadDocumentLogo(ctx.db, ctx.storage);
-    const bytes = await pdfWithFonts(() =>
-      generateInvoicePdfBuffer(ctx.db, inv.sourceId, { logo }),
-    );
+    const images = await loadDocumentImages(ctx.db, ctx.storage);
+    const bytes = await pdfWithFonts(() => generateInvoicePdfBuffer(ctx.db, inv.sourceId, images));
     if (!bytes) throw new OpError(404, "Invoice not found");
     return {
       bytes: new Uint8Array(bytes),
@@ -1427,7 +1427,7 @@ export const estimatePdf = defineOp({
     if (!est) throw new OpError(404, "Estimate not found");
     const bytes = await oneProposalPdfAtATime(ctx.sqlite, async () => {
       const options = {
-        logo: await loadDocumentLogo(ctx.db, ctx.storage),
+        ...(await loadDocumentImages(ctx.db, ctx.storage)),
         proposalImages: await loadProposalImages(ctx.db, ctx.storage, est.sourceId),
       };
       return pdfWithFonts(() => generateEstimatePdfBuffer(ctx.db, est.sourceId, options));

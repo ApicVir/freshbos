@@ -213,6 +213,17 @@ function optionalDate(value: unknown): string | null | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
+/** A choice in a form that isn't one text, as JSON; StatementInput checks what is in it. */
+function jsonOf(form: FormData, name: string, example: string) {
+  const json = textOf(form.get(name));
+  if (!json) return undefined;
+  try {
+    return JSON.parse(json);
+  } catch {
+    throw new ApiError(400, `${name}: Send them as JSON, like ${example}`);
+  }
+}
+
 /**
  * POST /api/banking/parse-preview and /import-statement: a multipart form (`file` or `statement`, or
  * `content`) or JSON (`content`, `csv`, `ofx` or `base64`), plus the statement options.
@@ -239,7 +250,12 @@ export async function readStatement(request: Request): Promise<StatementInput> {
       accountName: field(form.get("accountName")),
       defaultCurrency: field(form.get("defaultCurrency")),
       autoConvertExpenses: auto !== null ? auto !== "false" && auto !== "0" : true,
-      amountSign: field(form.get("amountSign")) as StatementInput["amountSign"],
+      // A form sends a choice that wasn't made as "".
+      amountSign: textOf(form.get("amountSign")) as StatementInput["amountSign"],
+      amountFormat: textOf(form.get("amountFormat")) as StatementInput["amountFormat"],
+      dateFormat: textOf(form.get("dateFormat")) as StatementInput["dateFormat"],
+      columns: jsonOf(form, "columns", '{"amount":"Net"}'),
+      lines: jsonOf(form, "lines", "[2,3]"),
       importFrom: optionalDate(field(form.get("importFrom"))),
       importPossibleDuplicates: ["true", "1"].includes(
         String(form.get("importPossibleDuplicates")),
@@ -263,8 +279,12 @@ export async function readStatement(request: Request): Promise<StatementInput> {
       autoConvertExpenses:
         body.autoConvertExpenses !== undefined ? Boolean(body.autoConvertExpenses) : true,
       amountSign: textOf(body.amountSign) as StatementInput["amountSign"],
+      amountFormat: textOf(body.amountFormat) as StatementInput["amountFormat"],
+      dateFormat: textOf(body.dateFormat) as StatementInput["dateFormat"],
+      columns: (body.columns ?? undefined) as StatementInput["columns"],
       importFrom: optionalDate(body.importFrom),
       importPossibleDuplicates: body.importPossibleDuplicates === true,
+      lines: (body.lines ?? undefined) as StatementInput["lines"],
     };
   }
   const parsed = StatementInput.safeParse(input);

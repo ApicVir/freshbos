@@ -242,7 +242,7 @@ describe("statement import", () => {
     "Date\tDescription\tDebit\tCredit\tCurrency\n2026-01-01\tShop\t12,345\t\tKWD",
     ofx("1111", [["a", "20260101", "-12,345", "Shop"]]).replace("USD", "KWD"),
   ])("flags an ambiguous dinar amount before posting (%#)", (content) => {
-    rejectsStatement(content, /ambiguous/i);
+    rejectsStatement(content, /ambiguous|more than one way/i);
   });
 
   it.each(["45.00 DR", "(45.00)", "45.00-"])("uses the parsed OFX sign of %s", (debit) => {
@@ -261,7 +261,7 @@ describe("statement import", () => {
     ["20260415[-5:EST]", "2026-04-15"],
     ["202604151200", "2026-04-15"],
     ["20260415120000.000[-5:EST]", "2026-04-15"],
-    ["12/04/2026 09:15:00", "2026-12-04"],
+    ["12/14/2026 09:15:00", "2026-12-14"],
     ["02.12.2026 14:30", "2026-12-02"],
     ["2026-12-04 9:15:00", "2026-12-04"],
     ["2026.02.28", "2026-02-28"],
@@ -728,7 +728,7 @@ describe("statement import", () => {
         defaultCurrency: "JPY",
         amountSign: "positive-in",
       }),
-    ).toThrow(/Row 2:.*JPY amounts are whole numbers/);
+    ).toThrow(/Line 2:.*JPY amounts are whole numbers/);
 
     // Whole yen (even written .00) is accepted.
     const okJpy = parseStatementRaw(db, {
@@ -748,10 +748,11 @@ describe("statement import", () => {
         defaultCurrency: "USD",
         amountSign: "positive-in",
       }),
-    ).toThrow(/Row 3:.*2 decimal places/);
+    ).toThrow(/Line 3:.*2 decimal places/);
 
     const okKwd = parseStatementRaw(db, {
       content: "Date,Description,Amount\n2026-02-02,Tea,-10.125\n",
+      amountFormat: "123,456.00",
       filename: "kwd.csv",
       defaultCurrency: "KWD",
       amountSign: "positive-in",

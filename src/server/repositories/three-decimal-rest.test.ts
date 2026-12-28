@@ -416,6 +416,7 @@ describe("three-decimal currencies keep their fils (#460)", () => {
         filename: "kwd.csv",
         institutionName: "Example Bank",
         currencyCode: "KWD",
+        amountFormat: "123,456.00",
         content: csv,
       });
     const first = await run();
