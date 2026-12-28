@@ -799,6 +799,59 @@ describe("PayPal", () => {
     ).toBe(true);
   });
 
+  it("has PayPal send a refund again that came before its payment was recorded", async () => {
+    const s = await setup();
+    const paypal = fakePayPal({ captureStatus: "PENDING" });
+    const inv = s.sentInvoice(100);
+    const p = s.portal(inv);
+    await p.pay();
+    expect((await p.capture("ORDER1")).json).toMatchObject({ status: "pending" });
+    const order = paypal.orders.get("ORDER1")!;
+    const refund = {
+      id: "REF-EARLY",
+      status: "COMPLETED",
+      amount: { currency_code: "USD", value: "40.00" },
+      create_time: "2027-01-05T10:00:00Z",
+      links: [{ rel: "up", href: "https://api.sandbox.paypal.com/v2/payments/captures/CAPORDER1" }],
+    };
+    order.refunds.push(refund);
+    const refunded = (id: string, create_time = new Date().toISOString()) =>
+      s.webhook({ id, create_time, event_type: "PAYMENT.CAPTURE.REFUNDED", resource: refund });
+    expect((await refunded("WH-EARLY-1")).status).toBe(503);
+    // Not forever: PayPal would keep sending it.
+    const yesterday = new Date(Date.now() - 90_000_000).toISOString();
+    expect((await refunded("WH-EARLY-1", yesterday)).json).toMatchObject({ ignored: true });
+
+    order.captures[0].status = "COMPLETED";
+    const completed = () =>
+      s.webhook({
+        id: "WH-EARLY-2",
+        event_type: "PAYMENT.CAPTURE.COMPLETED",
+        resource: {
+          ...order.captures[0],
+          supplementary_data: { related_ids: { order_id: "ORDER1" } },
+        },
+      });
+    // The payment is recorded while PayPal is asked about the refund's: sent again all the same.
+    const answer = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string | URL, init?: RequestInit) => {
+      if (String(url).endsWith("/v2/payments/captures/CAPORDER1")) {
+        vi.stubGlobal("fetch", answer);
+        expect((await completed()).status).toBe(200);
+      }
+      return answer(url, init);
+    });
+    expect((await refunded("WH-EARLY-1")).status).toBe(503);
+    expect(s.payments(inv)[0].amount).toBe("100.00");
+    expect((await refunded("WH-EARLY-1")).status).toBe(200);
+    expect(s.payments(inv)[0].amount).toBe("60.00");
+    expect(s.invoice(inv)).toMatchObject({ outstanding: "40.00" });
+    // One of a payment that wasn't made here is left alone.
+    order.customId = order.captures[0].custom_id = "somebody-else";
+    s.t.db.delete(schema.onlinePaymentOrders).run();
+    expect((await refunded("WH-EARLY-3")).json).toMatchObject({ ignored: true });
+  });
+
   it("tells a client who paid for an invoice deleted meanwhile that it became their credit", async () => {
     const s = await setup();
     fakePayPal();
