@@ -54,7 +54,7 @@ All screenshots use fictional demo data from `pnpm run seed:demo`.
 - **Time tracking, projects and retainers**
 - **Reports, accounting and bank reconciliation**, with bank feeds through Plaid or SimpleFIN
 - **Documents in 15 languages**, per client (all of FreshBooks' languages)
-- **Team accounts** with roles, two-factor sign-in and optional [single sign-on (OIDC)](docs/oidc.md)
+- **Team accounts** with roles, [two-factor sign-in and passkeys](docs/two-factor-and-passkeys.md), and optional [single sign-on (OIDC)](docs/oidc.md)
 - **[Several businesses](docs/multiple-businesses.md)** under one login, with a role in each (FreshBooks: the business menu)
 - **Light and dark mode** on phones and computers. [Install the app and enable push notifications](docs/configuration.md#install-as-an-app-and-push-notifications).
 - **[Off-site backups](docs/offsite-backups.md)** with automatic, encrypted copies in Google Drive, R2 in another account, Backblaze B2 or AWS S3
@@ -139,6 +139,7 @@ If you used **Deploy to Cloudflare**, the **Update Freshbos** workflow checks we
 
 - [Deploying to Cloudflare](docs/deploy-cloudflare.md): free accounts, custom domains, backups
 - [Configuration](docs/configuration.md): environment variables, email, Stripe, PayPal
+- [Two-factor sign-in and passkeys](docs/two-factor-and-passkeys.md): authenticator apps, backup codes and signing in with a passkey
 - [Single sign-on (OIDC)](docs/oidc.md) with providers that support the authorization code flow with PKCE (S256)
 - [Error tracking with Sentry](docs/configuration.md#error-tracking-sentry): optional, off unless you set your own `SENTRY_DSN`
 - [Off-site backups](docs/offsite-backups.md): automatic, encrypted copies in Google Drive, R2 (another account), Backblaze B2 or AWS S3

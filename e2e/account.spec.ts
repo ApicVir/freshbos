@@ -155,10 +155,10 @@ test("My Account: a new sign-in email takes effect only from the link sent to it
   await signIn.goto("/login");
   await signIn.getByLabel("Email or username").fill(person.email);
   await signIn.getByLabel("Password").fill(person.password);
-  await signIn.getByRole("button", { name: "Sign in" }).click();
+  await signIn.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(signIn.getByRole("alert")).toBeVisible();
   await signIn.getByLabel("Email or username").fill(newEmail);
-  await signIn.getByRole("button", { name: "Sign in" }).click();
+  await signIn.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(signIn.getByRole("button", { name: "Account menu" })).toBeVisible();
   await fresh.close();
 
