@@ -81,7 +81,7 @@ import {
 import { invoiceBadgeLabel } from "./invoices";
 import { useEstimateBulkActions } from "./documents/estimate-bulk-actions";
 import { useInvoiceBulkActions } from "./documents/invoice-bulk-actions";
-import { useDeleteTemplates } from "./documents/recurring-template-actions";
+import { useTemplateBulkActions } from "./documents/recurring-template-actions";
 import { useExpenseBulkActions } from "./expense-bulk-actions";
 import { useProjectListActions } from "./ops/project-list-actions";
 import { useTimeEntryBulkActions } from "./ops/time-entry-bulk-actions";
@@ -1404,6 +1404,7 @@ type TemplateRow = GenericRow & {
   description?: string | null;
   nextDate?: string | null;
   autoBill?: boolean | null;
+  visibilityState?: number | null;
 };
 
 /** When a project was made, or "" for one that doesn't say. */
@@ -1480,8 +1481,7 @@ export function ClientDetailPage() {
   const timeBulk = useTimeEntryBulkActions(timeEntriesQuery.dataUpdatedAt, clientId);
   const projectActions = useProjectListActions();
   const canEditProjects = can("POST", "/api/resources/projects");
-  const deleteTemplates = useDeleteTemplates();
-  const canDeleteTemplates = can("DELETE", "/api/resources/recurringProfiles/x");
+  const templateBulkActions = useTemplateBulkActions<GenericRow>();
 
   const updateClient = useUpdateResource("clients");
   const deleteClient = useDeleteResource("clients");
@@ -2601,7 +2601,9 @@ export function ClientDetailPage() {
         <DataTable<GenericRow>
           title={`Recurring Templates for ${name}`}
           rows={clientRecurring}
-          onBulkDelete={canDeleteTemplates ? (list) => void deleteTemplates(list) : undefined}
+          bulkActions={templateBulkActions}
+          // Archived templates are listed with the rest: the table would hide them.
+          getVisibilityState={() => 0}
           columns={[
             {
               key: "title",
@@ -2616,7 +2618,13 @@ export function ClientDetailPage() {
                       r.sourceNumber ||
                       r.sourceId
                     }
-                    secondary={t.autoBill ? `Charges the ${savedMethodWords(savedKind)}` : name}
+                    secondary={[
+                      // An archived template still bills, so its status doesn't say it's archived.
+                      Number(t.visibilityState ?? 0) === 2 ? "Archived" : "",
+                      t.autoBill ? `Charges the ${savedMethodWords(savedKind)}` : name,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
                   />
                 );
               },
