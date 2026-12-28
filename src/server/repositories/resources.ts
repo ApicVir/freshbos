@@ -7557,12 +7557,17 @@ function billCurrency(db: DatabaseClient, bill: { currencyCode: string | null })
  * so working the status out from the payments doesn't turn a paid bill unpaid. A bill made here
  * always has its paid amount equal to its payments, so it gets 0. Returns the amount, in minor units.
  */
-function ensureBillPaidElsewhere(db: DatabaseClient, billSourceId: string): number {
+export function ensureBillPaidElsewhere(
+  db: DatabaseClient,
+  billSourceId: string,
+  /** An import brought a payment: it may be one that was paid elsewhere until now. */
+  recount = false,
+): number {
   const bill = db.select().from(bills).where(eq(bills.sourceId, billSourceId)).get();
   if (!bill) return 0;
   const raw = isRecord(bill.rawJson) ? bill.rawJson : {};
   const currency = billCurrency(db, bill);
-  if (raw.paid_elsewhere !== undefined) return billPaidElsewhereMinor(raw, currency);
+  if (raw.paid_elsewhere !== undefined && !recount) return billPaidElsewhereMinor(raw, currency);
   const totalMinor = minorOf(bill.amount, currency);
   let paidMinor = minorOf(bill.paidAmount, currency);
   // FreshBooks' "paid" with no paid amount: the whole bill.
