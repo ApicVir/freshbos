@@ -166,13 +166,26 @@ describe("a connected plugin", () => {
     expect(await time()).toHaveLength(2);
   });
 
-  it("saved with nothing changed, still carries over a delete and keeps its notes", async () => {
-    await connect({ key: KEY, settings: { workspace: "First" } });
+  it.each([undefined, KEY])(
+    "still carries over a delete when the same key is omitted or re-entered (%s)",
+    async (key) => {
+      await connect({ key: KEY, settings: { workspace: "First" } });
+      await sync();
+      await connect({ key, settings: { workspace: "First" } });
+      answer = () => ({ entries: [] });
+      expect((await sync()).lastReport).toMatchObject({ removed: 1 });
+      expect(plugin.mock.lastCall![2]).toMatchObject({ state: { seen: 1 } });
+    },
+  );
+
+  it("keeps the previous account's time when the key changes", async () => {
+    await connect();
     await sync();
-    await connect({ settings: { workspace: "First" } });
+    await connect({ key: KEY + "_other" });
     answer = () => ({ entries: [] });
-    expect((await sync()).lastReport).toMatchObject({ removed: 1 });
-    expect(plugin.mock.lastCall![2]).toMatchObject({ state: { seen: 1 } });
+    expect((await sync()).lastReport).toMatchObject({ removed: 0 });
+    expect(plugin.mock.lastCall![2]).toMatchObject({ state: null });
+    expect(await time()).toHaveLength(1);
   });
 
   it("tries a refused delete again on the next sync", async () => {

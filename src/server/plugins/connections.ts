@@ -108,12 +108,13 @@ export function saveConnection(
 ): void {
   const { sqlite } = services;
   const before = load(sqlite, user, manifest.id);
-  const sealed = key ? sealSecret(key) : before?.sealed_key;
-  if (!sealed) throw new OpError(400, `Fill in the ${manifest.key.label}.`);
   const known = JSON.stringify(
     Object.fromEntries(manifest.settings.map(({ id }) => [id, settings[id] ?? ""])),
   );
-  if (sealed === before?.sealed_key && known === before.settings_json) return;
+  if (before?.settings_json === known && (!key || openSealedSecret(before.sealed_key) === key))
+    return;
+  const sealed = key ? sealSecret(key) : before?.sealed_key;
+  if (!sealed) throw new OpError(400, `Fill in the ${manifest.key.label}.`);
   const nextRunAt = Date.now() + EVERY_MS;
   // The notes and the list of what came over go: another key or setting can mean another account,
   // where the notes are wrong and the time from this one is missing without being deleted.
