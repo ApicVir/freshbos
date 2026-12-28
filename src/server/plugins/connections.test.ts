@@ -249,6 +249,22 @@ describe("the key", () => {
     expect(t.sqlite.prepare("SELECT * FROM plugin_connections").all()).toEqual([]);
   });
 
+  it("drops a sync from the old workspace when settings change during the run", async () => {
+    await connect();
+    answer = async () => {
+      await connect({ settings: { workspace: "Second" } });
+      return { entries: [entry()], state: { workspace: { id: 1 } } };
+    };
+    await sync();
+    expect(await time()).toEqual([]);
+    answer = () => ({ entries: [] });
+    await sync();
+    expect(plugin.mock.lastCall![2]).toMatchObject({
+      settings: { workspace: "Second" },
+      state: null,
+    });
+  });
+
   it("given up while a sync runs, drops what that sync brings", async () => {
     await connect();
     answer = async () => {

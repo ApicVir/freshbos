@@ -217,8 +217,10 @@ async function run(
       `${manifest.name} answered something BosBooks can't use, so nothing was changed. ${["answer", ...(issue?.path ?? [])].join(".")}: ${issue?.message}`,
     );
   }
-  // Disconnected, or given another key, while it ran: the answer is no longer wanted.
-  if (load(sqlite, user, manifest.id)?.sealed_key !== row.sealed_key) return null;
+  // Disconnecting or changing the account while it ran makes the answer obsolete.
+  const current = load(sqlite, user, manifest.id);
+  if (current?.sealed_key !== row.sealed_key || current.settings_json !== row.settings_json)
+    return null;
 
   const { entries, state, notes } = answer.data;
   const saved = state === undefined ? null : JSON.stringify(state);
@@ -272,7 +274,7 @@ export function syncConnection(services: AppServices, user: string, plugin: Plug
       prepare(
         sqlite,
         `UPDATE plugin_connections SET last_run_at = ?, last_error = ?, last_report_json = ?, state_json = ?
-         WHERE user_source_id = ? AND plugin_id = ? AND sealed_key = ?`,
+         WHERE user_source_id = ? AND plugin_id = ? AND sealed_key = ? AND settings_json = ?`,
       ).run(
         new Date().toISOString(),
         error,
@@ -281,6 +283,7 @@ export function syncConnection(services: AppServices, user: string, plugin: Plug
         user,
         id,
         row.sealed_key,
+        row.settings_json,
       );
     try {
       const done = await run(services, ctx, row, plugin);
