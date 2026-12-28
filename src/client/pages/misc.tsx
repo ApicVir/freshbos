@@ -27,6 +27,7 @@ import {
 } from "../lib/api";
 import { ConfirmAuthModal } from "../components/confirm-auth-modal";
 import type { GenericRow, Raw } from "../lib/api";
+import { useCanRequest } from "../lib/can";
 import { changedFields } from "../lib/changed-fields";
 import { useClientSearch, useClientsByIds } from "../lib/client-picker";
 import { useDebouncedValue } from "../lib/use-debounced-value";
@@ -226,6 +227,13 @@ export function ItemsPage() {
     const label = incomeAccounts.find((o) => o.value === (id ?? ""))?.label ?? "";
     return (/^Default \((.*)\)$/.exec(label)?.[1] ?? label).trim();
   };
+
+  // A copy keeps the account for someone who may set one, also while the chart is still loading.
+  const canRequest = useCanRequest();
+  const copiedAccount = (row: { accountSourceId?: string | null }) =>
+    canRequest("POST", "/api/resources/journalEntryAccounts")
+      ? { accountSourceId: row.accountSourceId ?? null }
+      : {};
 
   // Archived and deleted rows too: the Archived / Deleted views filter them here.
   const itemsQuery = useResourceList<ItemRecord>("items", undefined, {
@@ -496,7 +504,7 @@ export function ItemsPage() {
         qty: info.stock === "—" ? "1" : info.stock,
         tax1: row.tax1SourceId ?? null,
         tax2: row.tax2SourceId ?? null,
-        ...(incomeAccounts.length > 0 ? { accountSourceId: row.accountSourceId ?? null } : {}),
+        ...copiedAccount(row),
         amount: storedItemRate(info.rate, info.currency),
         currencyCode: info.currency,
         vis_state: VIS_ACTIVE,
@@ -551,7 +559,7 @@ export function ItemsPage() {
         description: info.description,
         billable: info.billable,
         addToProjects: row.addToProjects,
-        ...(incomeAccounts.length > 0 ? { accountSourceId: row.accountSourceId ?? null } : {}),
+        ...copiedAccount(row),
         tax1: info.tax1,
         tax2: info.tax2,
         rate: moneyString(info.rate, info.currency),
