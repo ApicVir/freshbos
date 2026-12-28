@@ -68,7 +68,7 @@ import type { PaymentListRow } from "../../shared/payment-list";
 import { paymentGatewayInfo, paymentNote } from "../../shared/payment-list";
 import { Dropdown, EmptyState, Loading, PageHeader, rowKeys, StatusBadge } from "../components/ui";
 import { DatePicker } from "../components/inputs";
-import { creditLabel, creditSentStatus } from "../lib/credits";
+import { creditFigures, creditLabel, creditSentStatus } from "../lib/credits";
 import { oncePerRecord } from "../lib/once-per-record";
 import { useCreditBulkActions } from "./credit-bulk-actions";
 import { useClientsByIds, usePickedClient } from "../lib/client-picker";
@@ -472,7 +472,6 @@ export function PaymentsPage() {
   const paymentRows = paymentsQuery.data?.rows ?? [];
   const isDeletedPayment = (p: PaymentRowExtended) => Number(p.visibilityState ?? 0) === 1;
   // A deleted payment comes back with its invoice and credit, or the server says why it can't.
-  /** Restore deleted credit notes (#342): the deleted view lists them, so it offers Restore. */
   const restorePayment = async (p: PaymentRowExtended) => {
     try {
       await updatePayment.mutateAsync({ sourceId: p.sourceId, body: { visibilityState: 0 } });
@@ -1016,7 +1015,7 @@ export function PaymentsPage() {
             status={bal.label}
             subtext={[
               creditSentStatus(r),
-              bal.label === "Partially Applied"
+              bal.remainingCents > 0 && bal.remainingCents < bal.totalCents
                 ? `${money(thousandthsToAmount(bal.remainingCents), r.currencyCode || baseCurrency)} remaining`
                 : null,
             ]
@@ -1928,11 +1927,7 @@ export function PaymentsPage() {
  * Credit note balance from the server-maintained columns (amount, remainingAmount/balance).
  * The server recomputes the remaining credit from payments applied from the note.
  */
-function creditNoteBalance(r: GenericRow): {
-  totalCents: number;
-  remainingCents: number;
-  label: "Active" | "Partially Applied" | "Applied";
-} {
+function creditNoteBalance(r: GenericRow) {
   const raw = parseMaybeJson(r.rawJson) ?? {};
   const totalCents = toThousandths(
     (r.amount ?? (raw.amount as Raw | undefined)?.amount ?? 0) as string | number,
@@ -1943,12 +1938,7 @@ function creditNoteBalance(r: GenericRow): {
     stored === null || stored === undefined || stored === ""
       ? totalCents
       : Math.max(0, toThousandths(stored as string | number));
-  const label =
-    remainingCents <= 0 && totalCents > 0
-      ? "Applied"
-      : remainingCents < totalCents
-        ? "Partially Applied"
-        : "Active";
+  const { label } = creditFigures(totalCents, remainingCents, raw);
   return { totalCents, remainingCents, label };
 }
 
@@ -2076,7 +2066,7 @@ function CreditNotePreviewModal({
               <DocumentStatusBanner
                 status={(() => {
                   const l = creditNoteBalance(creditNote).label;
-                  return l === "Applied" ? "paid" : l === "Partially Applied" ? "partial" : "sent";
+                  return l === "Applied" ? "paid" : l === "Available" ? "sent" : l;
                 })()}
                 message={`Credit Note #${cnNumber} (${cType}): ${money(amt, currency)} total credit, ${money(
                   thousandthsToAmount(creditNoteBalance(creditNote).remainingCents),
