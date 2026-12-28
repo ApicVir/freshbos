@@ -5,7 +5,12 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { bankConnections } from "../../db/schema";
-import { AMOUNT_SIGNS } from "../services/bank-statement-csv";
+import { AMOUNT_FORMATS, CSV_DATE_FORMATS } from "../../shared/csv-amount";
+import {
+  AMOUNT_SIGNS,
+  MAX_STATEMENT_ROWS,
+  STATEMENT_CSV_FIELDS,
+} from "../../shared/bank-statement-csv";
 import { ROLE_DEFINITIONS } from "../services/auth-service";
 import {
   categorizeTransaction,
@@ -208,6 +213,13 @@ export const StatementInput = z.object({
   autoConvertExpenses: z.boolean().optional(),
   /** How to read a CSV's single signed Amount column; "auto" detects it. */
   amountSign: z.enum(AMOUNT_SIGNS).optional(),
+  /** How a file writes its amounts and dates; needed only when it can be read in more than one way. */
+  amountFormat: z.enum(AMOUNT_FORMATS).optional(),
+  dateFormat: z.enum(CSV_DATE_FORMATS).optional(),
+  /** Which column of a CSV holds what, by its header ("" for none); what is left out is found by name. */
+  columns: z
+    .partialRecord(z.enum(STATEMENT_CSV_FIELDS.map((f) => f.key)), z.string().max(2_000))
+    .optional(),
   /** Skip rows before this date; null imports all; omitted uses the account's start date. */
   importFrom: ImportFrom,
   /**
@@ -217,6 +229,8 @@ export const StatementInput = z.object({
    * `skippedPossibleDuplicatesCount` and `warning` say how many.
    */
   importPossibleDuplicates: z.boolean().optional(),
+  /** Import the transactions on these lines only (`line` in the preview). Omitted imports all. */
+  lines: z.array(z.number().int()).max(MAX_STATEMENT_ROWS).optional(),
 });
 export type StatementInput = z.infer<typeof StatementInput>;
 

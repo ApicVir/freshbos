@@ -5,6 +5,13 @@ import { APP_NAME, FEEDBACK_URL } from "../../shared/app-info";
 import { LogoMark } from "../components/Logo";
 import { ApiError, apiGet, apiSend, errorMessage } from "../lib/api";
 import { takeOidcError } from "../lib/oidc-error";
+import {
+  isPasskeyCancel,
+  passkeyAutofillAvailable,
+  passkeyErrorMessage,
+  passkeysSupported,
+  signInWithPasskey,
+} from "../lib/passkey";
 import { usePageTitle } from "../lib/page-title";
 import { passwordProblem, MIN_PASSWORD_LENGTH } from "../lib/session";
 
@@ -122,6 +129,57 @@ function LoginForm({
     enabled: false,
     providerName: null,
   });
+  const [passkeys, setPasskeys] = useState(false);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  /** The passkey sign-in waiting on the email field's autofill (conditional UI), if any. */
+  const autofill = useRef<AbortController | null>(null);
+
+  const finishPasskeySignIn = async (res: { switchBusiness?: string }) => {
+    // Signed in to the business they used last (they aren't a member of this one, #290).
+    if (res.switchBusiness) setTabBusiness(res.switchBusiness);
+    await onAuthenticated();
+  };
+
+  // Passkeys (#1495): offered in the email field's suggestions where the browser can, and with a
+  // button everywhere it can use them.
+  useEffect(() => {
+    if (!passkeysSupported()) return;
+    setPasskeys(true);
+    let live = true;
+    void passkeyAutofillAvailable().then((available) => {
+      if (!live || !available) return;
+      const controller = new AbortController();
+      autofill.current = controller;
+      signInWithPasskey({ autofill: true, signal: controller.signal })
+        .then(finishPasskeySignIn)
+        .catch((err) => {
+          if (live && !controller.signal.aborted && !isPasskeyCancel(err))
+            setError(passkeyErrorMessage(err, "Passkey sign-in failed. Try again."));
+        });
+    });
+    return () => {
+      live = false;
+      autofill.current?.abort();
+      autofill.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the form opens
+  }, []);
+
+  const passkeySignIn = async () => {
+    setError(null);
+    // A browser runs one passkey request at a time: stop waiting on the autofill first.
+    autofill.current?.abort();
+    autofill.current = null;
+    setPasskeyBusy(true);
+    try {
+      await finishPasskeySignIn(await signInWithPasskey());
+    } catch (err) {
+      if (!isPasskeyCancel(err))
+        setError(passkeyErrorMessage(err, "Passkey sign-in failed. Try again."));
+    } finally {
+      setPasskeyBusy(false);
+    }
+  };
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -224,7 +282,7 @@ function LoginForm({
           id="login-identifier"
           {...invalidProps(error, "login-error")}
           className="input"
-          autoComplete="username"
+          autoComplete="username webauthn"
           autoFocus
           placeholder="jane@example.com"
           value={identifier}
@@ -251,6 +309,16 @@ function LoginForm({
       <button type="submit" className="btn primary auth-submit" disabled={submitting}>
         {submitting ? "Signing in…" : "Sign in"}
       </button>
+      {passkeys ? (
+        <button
+          type="button"
+          className="btn auth-submit"
+          onClick={() => void passkeySignIn()}
+          disabled={passkeyBusy || submitting}
+        >
+          {passkeyBusy ? "Waiting for your passkey…" : "Sign in with a passkey"}
+        </button>
+      ) : null}
       <p className="auth-hint">New team members join by invitation from an owner or admin.</p>
       <p className="auth-hint">
         A client? <a href="/portal">Sign in to your client account</a>.

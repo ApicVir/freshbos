@@ -73,6 +73,42 @@ describe("Payments list on the server", () => {
     });
   });
 
+  it("marks credit applied to an invoice, and not the payment that funded a prepayment", async () => {
+    t = createTestApp();
+    await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
+    const app = t;
+    const add = async (kind: string, body: object) => {
+      const { status, json } = await app.request("POST", `/api/resources/${kind}`, body);
+      expect(status, JSON.stringify(json)).toBe(201);
+      return json.data;
+    };
+    const { sourceId: clientSourceId } = await add("clients", { organization: "Acme Inc." });
+    const lines = [{ name: "Work", qty: 1, unitCost: 100 }];
+    const document = { clientSourceId, createDate: "2025-03-01", lines };
+    const invoice = await add("invoices", { ...document, status: "sent" });
+    const credit = await add("creditNotes", document);
+    const pay = (fields: object) =>
+      add("payments", { invoiceSourceId: invoice.sourceId, date: "2025-03-10", ...fields });
+    const applied = await pay({
+      amount: 40,
+      type: "Credit",
+      creditNoteSourceId: credit.sourceId,
+      fromCredit: true,
+    });
+    const check = await pay({ amount: 60, type: "Check" });
+    // As FreshBooks sends the check a client paid in advance.
+    app.sqlite
+      .prepare(
+        "UPDATE payments SET invoice_source_id = NULL, credit_note_source_id = ? WHERE source_id = ?",
+      )
+      .run(credit.sourceId, check.sourceId);
+    const { rows } = (await app.request("GET", "/api/payments/list?all=1")).json.data;
+    const marked = Object.fromEntries(
+      rows.map((r: { sourceId: string; fromCredit: boolean }) => [r.sourceId, r.fromCredit]),
+    );
+    expect(marked).toEqual({ [applied.sourceId]: true, [check.sourceId]: false });
+  });
+
   it("accepts Other payments and lists stored older payment types for the filter", async () => {
     t = createTestApp();
     await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
