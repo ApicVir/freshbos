@@ -1223,20 +1223,26 @@ function estimateDeposit(ctx: OpContext, est: EstimateRow, limited = false) {
   // An invoice moved to another client is no longer this client's: shown as if staff deleted it.
   const moved = invoiceMovedAway(est, found);
   const inv = moved ? undefined : found;
+  // Once there is an invoice, its currency is charged (it can have been changed since).
   const currency = (
-    est.currencyCode ||
     inv?.currencyCode ||
+    est.currencyCode ||
     getBusinessProfile(ctx.db).currency
   ).toUpperCase();
   const stripeConfig = getStripeCheckoutConfig(ctx);
   const stripe = Boolean(stripeConfig) && stripeCanCharge(ctx.db, stripeConfig, currency);
+  /** What "Pay in full" charges. It is always by card here, whatever else the business takes. */
+  const inFull = (minor: number) =>
+    formatCurrencyMinor(stripeCardCharge(minor, 0, currency).chargeMinor, currency);
   if (inv) {
     // Converted: the invoice holds the deposit and its payments.
     const choices = invoicePaymentChoices(ctx, inv);
     const payable = stripe && isInvoicePayable(inv) && accepted;
     return {
-      amount: formatCurrencyMinor(choices.depositMinor || amountMinor, est.currencyCode),
-      due: formatCurrencyMinor(choices.depositDueMinor, est.currencyCode),
+      currencyCode: currency,
+      amount: formatCurrencyMinor(choices.depositMinor || amountMinor, currency),
+      due: formatCurrencyMinor(choices.depositDueMinor, currency),
+      full: inFull(choices.outstandingMinor),
       status: choices.depositStatus === "none" ? ("due" as const) : choices.depositStatus,
       payable: payable && choices.depositDueMinor > 0,
       // A draft invoice isn't the client's to see yet.
@@ -1254,8 +1260,10 @@ function estimateDeposit(ctx: OpContext, est: EstimateRow, limited = false) {
   );
   const contact = moved || clientContactsBusiness(ctx, est.sourceId);
   return {
+    currencyCode: currency,
     amount: formatCurrencyMinor(amountMinor, est.currencyCode),
     due: formatCurrencyMinor(offeredMinor, est.currencyCode),
+    full: inFull(currencyMinor(est.amount, est.currencyCode)),
     status,
     // Payable once accepted, while the estimate isn't archived or deleted and the client isn't asked
     // to contact the business.
@@ -1268,6 +1276,8 @@ function estimateDeposit(ctx: OpContext, est: EstimateRow, limited = false) {
 export const EstimateCheckoutInput = TokenInput.extend({
   /** "deposit" pays the deposit still due; "full" pays the whole balance. */
   pay: z.enum(["deposit", "full"]).optional(),
+  /** What the page's button says. Refused when it is no longer what would be charged. */
+  amount: z.string().max(40).optional(),
   email: z.unknown().optional(),
 });
 
@@ -1290,27 +1300,32 @@ export const estimateCheckout = defineOp({
         paymentInstructions: paymentInstructions(ctx, found.terms),
       });
     }
+    // What the share page shows the client: the charge must be exactly that.
+    const quote = () => {
+      const deposit = estimateDeposit(ctx, found, isLimitedEstimateToken(ctx.sqlite, input.token));
+      return deposit && { ...deposit, charge: input.pay === "full" ? deposit.full : deposit.due };
+    };
+    const changed = () =>
+      new OpError(409, "The amount due has changed. Reload the page to see it.", {
+        code: "deposit_changed",
+      });
+    const shown = quote();
+    if (shown && input.amount !== undefined && input.amount !== shown.charge) throw changed();
     // Before the estimate is converted: a currency Stripe can't charge is refused up front (#461).
-    assertStripeCurrency(ctx, stripe, found.currencyCode || getBusinessProfile(ctx.db).currency);
-    // The deposit the share page shows the client: the charge must be exactly that.
-    const shown = estimateDeposit(ctx, found, isLimitedEstimateToken(ctx.sqlite, input.token));
+    assertStripeCurrency(
+      ctx,
+      stripe,
+      shown?.currencyCode || found.currencyCode || getBusinessProfile(ctx.db).currency,
+    );
     const invoiceToken = await oneAtATime(ctx.db, `estimate:${found.sourceId}`, async () =>
       invoiceForEstimatePayment(ctx, input.token),
     );
     const inv = findInvoiceByToken(ctx, invoiceToken);
     if (!inv) throw new OpError(404, "Invoice not found");
     const choices = invoicePaymentChoices(ctx, inv);
-    if (
-      input.pay !== "full" &&
-      shown &&
-      shown.due !== formatCurrencyMinor(choices.depositDueMinor, inv.currencyCode)
-    ) {
-      // The invoice asks for a different deposit than the page showed (it was edited after the estimate
-      // was converted): don't charge an amount the client didn't see. The page shows the invoice's now.
-      throw new OpError(409, "The deposit has changed. Reload the page to see the amount due.", {
-        code: "deposit_changed",
-      });
-    }
+    // The invoice asks for another amount than the page showed: don't charge one the client didn't
+    // see. The page shows the invoice's now.
+    if (shown && shown.charge !== quote()?.charge) throw changed();
     const amount =
       input.pay === "full" || choices.depositDueMinor <= 0
         ? undefined

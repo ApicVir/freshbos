@@ -509,6 +509,8 @@ async function setup() {
     })
     .run();
   storeSavedCard(t.db, "c-acme", visa);
+  /** The balance a page shows for each invoice's token. */
+  const shown = new Map<string, string>();
   const invoice = (sourceId: string, amount: string, currencyCode = "USD") => {
     t.db
       .insert(schema.invoices)
@@ -525,7 +527,9 @@ async function setup() {
         rawJson: {},
       })
       .run();
-    return getOrCreatePublicToken(t.sqlite, "invoice", sourceId);
+    const token = getOrCreatePublicToken(t.sqlite, "invoice", sourceId);
+    shown.set(token, amount);
+    return token;
   };
   const tokens = { a1: invoice("a1", "100.00"), a2: invoice("a2", "250.50") };
   const portal = `${CLIENT_PORTAL_COOKIE_NAME}=${encodeURIComponent(
@@ -585,7 +589,7 @@ async function setup() {
   const shareCheckout = (token: string) =>
     call("POST", `/api/public/invoices/${token}/checkout`, {});
   /** The portal's Pay with the saved method, one invoice or several. */
-  const paySaved = (token: string, requestId: string, amount?: string) =>
+  const paySaved = (token: string, requestId: string, amount = shown.get(token)) =>
     call("POST", "/api/portal/pay-saved", { token, requestId, amount }, portal);
   /** The portal's Pay for several invoices in Stripe Checkout. */
   const portalCheckout = (tokens: string[]) =>
@@ -594,7 +598,7 @@ async function setup() {
     call(
       "POST",
       "/api/portal/pay-saved",
-      { invoices: tokens.map((token) => ({ token })), requestId },
+      { invoices: tokens.map((token) => ({ token, amount: shown.get(token) })), requestId },
       portal,
     );
   /** Remembers an open Checkout on the invoice, as the share page does. */

@@ -8,10 +8,10 @@
  * - GET /api/portal/pay-saved[?token=…]: the usable default (or null) and all usable methods.
  *   Signed-out visitors see none. With an invoice token, the invoice must be theirs and payable now.
  * - Both POST forms take an optional savedMethodId. Only its absence means "use the default".
- * - POST /api/portal/pay-saved { invoices: [{ token, amount? }], requestId }: several of them in one
+ * - POST /api/portal/pay-saved { invoices: [{ token, amount }], requestId }: several of them in one
  *   charge, recorded one payment per invoice (#604, ../payments/portal-saved-multi.ts). All in one
  *   currency; nothing is charged unless every invoice can be paid.
- * - POST /api/portal/pay-saved { token, amount?, requestId }: charges it for one invoice. The amount
+ * - POST /api/portal/pay-saved { token, amount, requestId }: charges it for one invoice. The amount
  *   follows the invoice's own rules (balance, deposit, installment, partial), checked like Checkout,
  *   and is charged in a step Stripe can charge (#523). A Checkout the client left open for the
  *   invoice is closed first, so it can't be paid as well (#344). The invoice is marked pending before
@@ -67,16 +67,14 @@ export const PortalSavedPayInfoInput = z.object({
   token: z.string().min(1).max(200).optional(),
 });
 
-const Amount = z
-  .union([z.number(), z.string().max(40)])
-  .optional()
-  .nullable();
+/** What the page shows. This charges straight away, so it never falls back to the balance as it is now. */
+const Amount = z.union([z.number(), z.string().min(1).max(40)]);
 
 export const PortalSavedPayInput = z
   .object({
     /** One invoice… */
     token: z.string().min(1).max(200).optional(),
-    amount: Amount,
+    amount: Amount.optional(),
     /** …or several, paid together in one charge (#604). */
     invoices: z
       .array(z.object({ token: z.string().min(1).max(200), amount: Amount }))
@@ -89,7 +87,8 @@ export const PortalSavedPayInput = z
   })
   .refine((v) => Boolean(v.token) !== Boolean(v.invoices), {
     message: "Send one invoice token or a list of invoices.",
-  });
+  })
+  .refine((v) => !v.token || v.amount !== undefined, { message: "Enter the amount to pay." });
 
 /** The one currency a saved bank debit takes (ACH in USD, PAD in CAD, SEPA in EUR); a card takes any. */
 const BANK_CURRENCY: Record<string, string> = {

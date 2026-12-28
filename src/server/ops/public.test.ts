@@ -1940,6 +1940,56 @@ describe("Stripe Checkout for an invoice", () => {
     expect(typeOf(page.deposit.invoiceUrl)).toBe("invoice_limited");
   });
 
+  it("charges an estimate's client what the page shows, or nothing", async () => {
+    const t = await setup({ stripeSecretKey: "sk_test_x", stripeWebhookSecret: "whsec_test" });
+    const paypal = { paypalClientId: "id", paypalClientSecret: "secret", paypalWebhookId: "hook" };
+    writeSettingsSection(t.db, "payments", {
+      stripe: true,
+      stripeWebhookSecret: "whsec_test",
+      paypal: true,
+      ...paypal,
+    });
+    const est = createTypedResource(t.db, "estimates", {
+      currencyCode: "HUF",
+      depositPercent: 50,
+      lines: [{ name: "Design", qty: 1, unitCost: "1234.56" }],
+    }) as Record<string, any>;
+    const estId = String(est.sourceId);
+    await executeResourceAction(t.db, "estimates", estId, "mark_sent");
+    await executeResourceAction(t.db, "estimates", estId, "accept");
+    const token = getOrCreatePublicToken(t.sqlite, "estimate", estId);
+    t.signOut();
+    const stripe = fakeStripe();
+    const path = `/api/public/estimates/${token}`;
+    const deposit = async () =>
+      data(await t.run("public.estimate", { token }, "GET", path)).data.deposit;
+    const pay = (which: "deposit" | "full", amount: string) =>
+      t.run("public.estimateCheckout", { token, pay: which, amount }, "POST", `${path}/checkout`);
+    const refused = { ok: false, status: 409, details: { code: "deposit_changed" } };
+
+    // PayPal takes whole forints, but only a card pays an estimate in full.
+    expect(await deposit()).toMatchObject({ due: "618.00", full: "1234.56", currencyCode: "HUF" });
+    expect(await pay("full", "1000.00")).toMatchObject(refused);
+    const invoice = () =>
+      t.db.select().from(invoices).where(eq(invoices.estimateSourceId, estId)).get();
+    expect(invoice()).toBeUndefined();
+    expect(data(await pay("full", "1234.56")).url).toBeTruthy();
+    expect(stripe.created).toEqual([123456]);
+
+    // Staff raise the invoice and change its currency while the client still has the estimate open.
+    t.db
+      .update(invoices)
+      .set({ amount: "1500.00", outstanding: "1500.00", currencyCode: "USD" })
+      .where(eq(invoices.estimateSourceId, estId))
+      .run();
+    expect(await pay("full", "1234.56")).toMatchObject(refused);
+    expect(await pay("deposit", "618.00")).toMatchObject(refused);
+    expect(stripe.created).toEqual([123456]);
+    expect(await deposit()).toMatchObject({ due: "617.28", full: "1500.00", currencyCode: "USD" });
+    expect(data(await pay("full", "1500.00")).url).toBeTruthy();
+    expect(stripe.created).toEqual([123456, 150000]);
+  });
+
   it("pays an accepted estimate's deposit on the invoice it becomes", async () => {
     const t = await setup({ stripeSecretKey: "sk_test_x", stripeWebhookSecret: "whsec_test" });
     writeSettingsSection(t.db, "payments", { stripe: true, stripeWebhookSecret: "whsec_test" });
