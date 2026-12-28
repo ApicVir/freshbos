@@ -19,7 +19,7 @@ import {
   normalizeUnitCost,
   roundedCurrencyMinor,
 } from "../../shared/money";
-import type { ClientRow } from "./api";
+import type { ClientRow, InvoiceRow } from "./api";
 
 export type InvoiceCsvField =
   | "number"
@@ -208,7 +208,7 @@ export type PlannedInvoice = {
   /** What BosBooks works out, as stored text, and what the file says ("" when it doesn't). */
   total: string;
   fileTotal: string;
-  /** Its number is already used, by an archived or deleted invoice too: skipped, not an error. */
+  /** It is in the books, maybe archived or deleted: skipped, not an error. */
   exists: boolean;
   /** Why it can't be imported. */
   problem?: string;
@@ -230,7 +230,11 @@ export type InvoiceImportOptions = {
   amountFormat: AmountFormat | "";
   /** Clients whose name or email is in the file, archived ones too. */
   clients: ClientRow[];
-  usedNumbers: ReadonlySet<string>;
+  /** The invoices that have the file's numbers, archived and deleted ones too. */
+  usedNumbers: ReadonlyMap<
+    string,
+    Pick<InvoiceRow, "clientSourceId" | "createDate" | "amount" | "currencyCode">
+  >;
   /** Books are locked through this day (YYYY-MM-DD), when the person may read it. */
   lockDate?: string | null;
   /** Dates in messages, in the business's format. */
@@ -443,6 +447,20 @@ export function planInvoiceImport(
       problems.push(`Invalid amount "${get(indexes[0], "amount") || get(indexes[0], "rate")}"`);
     else if (totalMinor < 0) problems.push("The total is less than zero: add it as a credit");
 
+    const used = number ? opts.usedNumbers.get(number) : undefined;
+    const isThatOne =
+      found.some((c) => c.sourceId === used?.clientSourceId) &&
+      used?.createDate?.slice(0, 10) === issueDate &&
+      used?.currencyCode === currency &&
+      // As worked out here, or as the file says: its app can round a tax another way.
+      [total, totals.length === 1 && fileTotal].some(
+        (t) => t && Number(t) === Number(used?.amount),
+      );
+    if (used && !isThatOne && !problems.length)
+      problems.push(
+        "BosBooks has an invoice with this number, but its client, date or total is different: change the number in the file",
+      );
+
     return {
       line: rows[indexes[0]].line,
       number,
@@ -456,7 +474,7 @@ export function planInvoiceImport(
       lines,
       total,
       fileTotal,
-      exists: Boolean(number) && opts.usedNumbers.has(number),
+      exists: Boolean(used) && isThatOne,
       problem: problems.length ? [...new Set(problems)].join("; ") : undefined,
       differs: differs.length ? differs.join("; ") : undefined,
     };

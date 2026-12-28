@@ -33,7 +33,7 @@ const plan = (
   return planInvoiceImport(rows, {
     ...file,
     clients: [],
-    usedNumbers: new Set(),
+    usedNumbers: new Map(),
     ...opts,
   });
 };
@@ -189,11 +189,48 @@ describe("rows to invoices", () => {
   });
 
   it("skips a used number and refuses locked books", () => {
+    const acme = {
+      clientSourceId: "1",
+      createDate: "2025-03-01",
+      amount: "1.00",
+      currencyCode: "USD",
+    };
+    const opts = { clients: [client("1", { organization: "Acme" })] };
     const p = plan(`${HEAD}\nA-1,2025-03-01,Acme,x,1,1,1,,,\nA-2,2025-03-31,Acme,x,1,1,1,,,\n`, {
-      usedNumbers: new Set(["A-1"]),
+      ...opts,
+      usedNumbers: new Map([["A-1", acme]]),
       lockDate: "2025-03-31",
     });
+    // The number of another invoice isn't this one being there already.
+    for (const other of [
+      { ...acme, clientSourceId: "2" },
+      { ...acme, createDate: "2025-02-01" },
+      { ...acme, amount: "9.00" },
+      { ...acme, currencyCode: "EUR" },
+    ])
+      expect(
+        plan(`${HEAD}\nA-1,2025-03-01,Acme,x,1,1,1,,,\n`, {
+          ...opts,
+          usedNumbers: new Map([["A-1", other]]),
+        })[0],
+      ).toMatchObject({
+        exists: false,
+        problem: expect.stringMatching(/an invoice with this number/),
+      });
     expect(p[0].exists).toBe(true);
+    // The app that made the file rounded the tax down: the invoice kept that total.
+    const rounded = `${HEAD}\nA-1,2025-03-01,Acme,x,1,10.05,10.05,Tax,10,11.05\n`;
+    const [r] = plan(rounded, {
+      ...opts,
+      usedNumbers: new Map([["A-1", { ...acme, amount: "11.05" }]]),
+    });
+    expect(r).toMatchObject({ total: "11.06", exists: true, problem: undefined });
+    // Two invoices with one number, in two months: the first one's total doesn't make both of them known.
+    const [two] = plan(
+      `${HEAD}\nA-1,2025-03-01,Acme,x,1,1,1,,,1\nA-1,2025-04-01,Acme,x,1,5,5,,,5\n`,
+      { ...opts, usedNumbers: new Map([["A-1", acme]]) },
+    );
+    expect(two).toMatchObject({ exists: false, problem: expect.stringMatching(/issue dates/) });
     expect(p[1].exists).toBe(false);
     expect(p[1].problem).toMatch(/locked through 2025-03-31/);
   });

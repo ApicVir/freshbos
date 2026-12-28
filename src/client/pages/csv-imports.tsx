@@ -106,10 +106,7 @@ export function ImportInvoicesWindow({ onClose }: WindowProps) {
     queryKey: ["resources", "invoices", "used-numbers", numbers],
     enabled: numbers.length > 0,
     staleTime: 0,
-    queryFn: async () =>
-      (await fetchInvoicesByNumbers(numbers, { anyStatus: true })).map((i) =>
-        (i.invoiceNumber ?? "").trim(),
-      ),
+    queryFn: () => fetchInvoicesByNumbers(numbers, { anyStatus: true }),
   });
   const lockDate = useSettingsSection<{ financialLockDate?: string | null }>("accounting").data
     ?.financialLockDate;
@@ -120,7 +117,7 @@ export function ImportInvoicesWindow({ onClose }: WindowProps) {
     columns,
     amountFormat: csv.answers.amountFormat,
     clients: clients.data ?? [],
-    usedNumbers: new Set(usedNumbers.data),
+    usedNumbers: new Map(usedNumbers.data?.map((i) => [(i.invoiceNumber ?? "").trim(), i])),
     lockDate,
     formatDate,
   }).sort(
@@ -131,33 +128,41 @@ export function ImportInvoicesWindow({ onClose }: WindowProps) {
       (a.number ? a.issueDate.localeCompare(b.issueDate) : 0) ||
       a.line - b.line,
   );
-  // A draft has no number to know it by, so its client, date and total say if it is there. The one in
-  // the books is the one that was ready, not one that can't be imported or was left to check.
-  const drafts = plan
-    .filter((i) => !i.number && i.client && i.issueDate && !i.problem)
+  // One without a number, or with one the books don't have (a spreadsheet makes 0000012 into 12), is
+  // known by its client, date and total. The one in the books is the one that was ready, not one that
+  // can't be imported or was left to check.
+  const unknown = plan
+    .filter((i) => !i.exists && i.client && i.issueDate && !i.problem)
     .sort((a, b) => Number(Boolean(a.differs)) - Number(Boolean(b.differs)));
-  const dates = drafts.map((i) => i.issueDate).sort();
+  const dates = unknown.map((i) => i.issueDate).sort();
   const recorded = useQuery({
     queryKey: ["resources", "invoices", "import-duplicates", dates[0], dates.at(-1)],
     enabled: dates.length > 0,
     staleTime: 0,
-    queryFn: async () =>
-      (await listed<InvoiceRow>("/api/invoices/list", { from: dates[0], to: dates.at(-1)! })).map(
-        (i): RecordKey => [
-          sameKey(
-            i.clientSourceId ?? "",
-            (i.createDate ?? "").slice(0, 10),
-            Number(i.amount),
-            i.currencyCode ?? "",
-          ),
-        ],
-      ),
+    queryFn: () => listed<InvoiceRow>("/api/invoices/list", { from: dates[0], to: dates.at(-1)! }),
   });
+  // One that a row is by its number isn't another row's.
+  const known = new Set(plan.filter((i) => i.exists).map((i) => i.number));
+  // Of two alike, it is the one whose number is the same without the zeros.
+  const withoutZeros = (number: string | null) => (number ?? "").trim().replace(/^0+/, "");
   const thereAt = alreadyInBooks(
-    drafts.map((i) => [sameKey(i.client!.sourceId, i.issueDate, Number(i.total), i.currency)]),
-    recorded.data ?? [],
+    unknown.map((i) => [
+      sameKey(i.client!.sourceId, i.issueDate, Number(i.total), i.currency),
+      withoutZeros(i.number),
+    ]),
+    (recorded.data ?? [])
+      .filter((i) => !known.has((i.invoiceNumber ?? "").trim()))
+      .map((i): RecordKey => [
+        sameKey(
+          i.clientSourceId ?? "",
+          (i.createDate ?? "").slice(0, 10),
+          Number(i.amount),
+          i.currencyCode ?? "",
+        ),
+        withoutZeros(i.invoiceNumber),
+      ]),
   );
-  const there = new Set(drafts.filter((_, at) => thereAt[at]));
+  const there = new Set(unknown.filter((_, at) => thereAt[at]));
   const rows = plan.map((i): Planned<PlannedInvoice> => ({
     record: i,
     line: i.line,

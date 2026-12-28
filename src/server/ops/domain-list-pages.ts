@@ -334,6 +334,7 @@ export const invoicesPage = defineOp({
           sourceId: invoices.sourceId,
           clientSourceId: invoices.clientSourceId,
           invoiceNumber: invoices.invoiceNumber,
+          createDate: invoices.createDate,
           currencyCode: invoices.currencyCode,
           visibilityState: invoices.visibilityState,
           outstanding: invoices.outstanding,

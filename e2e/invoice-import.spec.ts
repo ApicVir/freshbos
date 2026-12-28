@@ -245,6 +245,42 @@ test("a payment is told from credit and from another payment of the same amount"
   await expect(dialog.getByRole("button", { name: "Import 1 payment" })).toBeEnabled();
 });
 
+test("a number that another invoice has, or that lost its zeros, isn't imported unasked", async ({
+  page,
+}) => {
+  const { organization, sourceId: clientSourceId } = await createClient(page);
+  const digits = Number(String(Date.now()).slice(-6)) + 10;
+  const lines = [{ name: "Hosting", qty: 1, unitCost: 100 }];
+  const add = (invoiceNumber: string, createDate: string) =>
+    api(page, "POST", "/api/resources/invoices", {
+      clientSourceId,
+      invoiceNumber,
+      status: "sent",
+      createDate,
+      lines,
+    });
+  await add(`TAKEN-${digits}`, "2025-09-01");
+  await add(`000${digits}`, "2025-09-25");
+  // The one before it is another invoice of that day, and a wrong row with its number changes nothing.
+  const dialog = await openImport(
+    page,
+    `invoice number,issue date,client,amount
+TAKEN-${digits},2025-10-01,${organization},100.00
+000${digits},2025-09-25,${organization},125.00
+${digits - 1},2025-09-25,${organization},100.00
+${digits},2025-09-25,${organization},100.00
+`,
+  );
+  await expect(
+    dialog.getByText("1 ready, 1 to check, 2 can't be imported.", { exact: false }),
+  ).toBeVisible();
+  const row = (text: string) => dialog.getByRole("row").filter({ hasText: text });
+  await expect(row(`TAKEN-${digits}`)).toContainText("an invoice with this number");
+  await expect(row(`TAKEN-${digits}`).getByRole("checkbox")).toHaveCount(0);
+  await expect(row(IN_BOOKS)).toContainText(String(digits));
+  await expect(row(IN_BOOKS).getByRole("checkbox")).not.toBeChecked();
+});
+
 test("a draft and archived income that are in the books aren't added again", async ({ page }) => {
   const client = await createClient(page);
   const csv = `Date,Client,Amount\n2026-03-04,${client.organization},50`;

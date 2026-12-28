@@ -29,7 +29,7 @@ If the file separates its columns with commas, an amount with a comma needs
 quotes around it: `"1,250.00"`. BosBooks refuses a row where that is missing.
 
 What is in BosBooks already is recognized, so the same file can be imported
-again: invoices by their number, or without one by their client, date and total,
+again: invoices by their number, or else by their client, date and total,
 clients by email or name, items by name, payments and other income by their date
 and amount, bank transactions by the bank's id or their date, amount and payee.
 Expenses that look like one you have are shown, and you choose.
@@ -74,22 +74,24 @@ Harvest's invoice export.
 The window lists every invoice, with what needs attention first:
 
 - **Ready**: imported as shown.
-- **Already in BosBooks**: the number is used, by an archived or deleted invoice
-  too. It's skipped, so importing the same file again only adds what's missing.
-- **To check**: the total or the tax isn't the file's, a row without a number has
-  the client, date and total of an invoice you have, or the file has
+- **Already in BosBooks**: the number, client, date and total are those of an
+  invoice you have, maybe an archived or deleted one. It's skipped, so importing
+  the same file again only adds what's missing.
+- **To check**: the total or the tax isn't the file's, an invoice you have under
+  another number (or none) has the same client, date and total, or the file has
   something the import doesn't bring over, such as a discount. These are left
   out unless you tick the box to import them anyway.
 - **Can't be imported**: with the reason, such as a void invoice, a missing issue
-  date, or a date in a period your books are locked for.
+  date, a number that another invoice has, or a date in a period your books are
+  locked for.
 
 Numbered invoices come in as **Sent**, or as drafts if you choose that. Nobody is
 emailed: imported invoices send no payment reminders and gain no late fees, and
 your clients' own reminder and late fee settings stay as they are. If you set up
 [webhooks](webhooks.md), they do receive an event for each new invoice.
 
-After the import, new invoices continue from the imported numbers. To use another
-number, type it on your next invoice.
+Numbers are kept as they are in the file, gaps included. New invoices continue from
+the last one imported. To use another number, type it on your next invoice.
 
 You can stop a long import. What was imported stays, and importing the same file
 again adds the rest.

@@ -10,6 +10,7 @@ import {
   newClientBody,
   planInvoiceImport,
 } from "../client/lib/invoice-csv";
+import type { InvoiceRow } from "../client/lib/api";
 import { csvColumn } from "../shared/csv-import";
 import { readImport } from "../shared/csv-import-test-utils";
 import { addIsoDays } from "../shared/late-payments";
@@ -51,7 +52,7 @@ async function setup() {
       clients: await get(
         `/api/clients/pick?includeArchived=1&names=${encodeURIComponent(JSON.stringify(names))}`,
       ),
-      usedNumbers: new Set(used.rows.map((i: { invoiceNumber: string }) => i.invoiceNumber)),
+      usedNumbers: new Map(used.rows.map((i: InvoiceRow) => [i.invoiceNumber, i])),
     });
     const made = [];
     for (const inv of plan.filter((i) => !i.exists && !i.problem)) {
