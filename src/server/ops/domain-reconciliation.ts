@@ -30,6 +30,7 @@ import {
   updateReconciliation,
 } from "../services/reconciliation-service";
 import { recordTransfer, suggestTransfers, transferCandidates } from "../banking/transfers";
+import { MAX_SPLIT_PARTS, reclassifyBankTransaction } from "../banking/reclassify";
 import { aiCategoryForBankTransaction } from "../ai/bank-category";
 import { actorOf, asClientError, PathId } from "./domain-shared";
 import { assertClientRefsVisible, assertVisible, filterVisible } from "./record-scope";
@@ -393,6 +394,55 @@ export const unmatch = defineOp({
       ...(result.counterpartSourceId ? { counterpartSourceId: result.counterpartSourceId } : {}),
     });
     return withVisibleMatches(ctx, result);
+  },
+});
+
+const CategoryId = z.string().max(300).nullable().optional();
+
+export const ReclassifyBody = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("category"), categorySourceId: CategoryId }),
+  z.object({
+    type: z.literal("split"),
+    parts: z
+      .array(
+        z.object({
+          categorySourceId: CategoryId,
+          amount: z.union([z.string().max(32), z.number()]),
+        }),
+      )
+      .min(2)
+      .max(MAX_SPLIT_PARTS),
+  }),
+  z.object({
+    type: z.literal("transfer"),
+    counterpartSourceId: z.string().max(300).nullable().optional(),
+  }),
+  z.object({ type: z.literal("owner_equity") }),
+  z.object({ type: z.literal("loan") }),
+]);
+
+/**
+ * Reclassifies a bank line (#1523): another category, a split across categories, a transfer, owner's
+ * equity or a loan, also in a completed reconciliation. Its amount and date stay.
+ */
+export const reclassify = defineOp({
+  access: "session",
+  input: TransactionIdInput.extend({ body: ReclassifyBody }),
+  run: async (ctx, { transactionId, body }) => {
+    assertCurrentMatchVisible(ctx, transactionId);
+    if (body.type === "transfer" && body.counterpartSourceId)
+      assertCurrentMatchVisible(ctx, body.counterpartSourceId);
+    const result = await asClientError(() =>
+      reclassifyBankTransaction(ctx.db, transactionId, body),
+    );
+    ctx.services.recordEvent("banking.transaction.reclassify", "reconciliation", {
+      userSourceId: ctx.session?.userSourceId ?? null,
+      transactionId,
+      reconciled: result.reconciled,
+      before: result.before,
+      after: result.after,
+    });
+    return withVisibleMatches(ctx, { ok: true as const, ...result });
   },
 });
 

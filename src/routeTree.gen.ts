@@ -347,6 +347,7 @@ import { Route as ApiBankingTransactionsTransactionIdCreateExpenseRouteImport } 
 import { Route as ApiBankingTransactionsTransactionIdCreateIncomeRouteImport } from "./routes/api/banking/transactions/$transactionId/create-income"
 import { Route as ApiBankingTransactionsTransactionIdMatchRouteImport } from "./routes/api/banking/transactions/$transactionId/match"
 import { Route as ApiBankingTransactionsTransactionIdMatchSeveralRouteImport } from "./routes/api/banking/transactions/$transactionId/match-several"
+import { Route as ApiBankingTransactionsTransactionIdReclassifyRouteImport } from "./routes/api/banking/transactions/$transactionId/reclassify"
 import { Route as ApiBankingTransactionsTransactionIdTransferRouteImport } from "./routes/api/banking/transactions/$transactionId/transfer"
 import { Route as ApiBankingTransactionsTransactionIdUnmatchRouteImport } from "./routes/api/banking/transactions/$transactionId/unmatch"
 import { Route as ApiBillsSourceIdFilesFileSourceIdRouteImport } from "./routes/api/bills/$sourceId/files/$fileSourceId"
@@ -2209,6 +2210,12 @@ const ApiBankingTransactionsTransactionIdMatchSeveralRoute =
     path: "/api/banking/transactions/$transactionId/match-several",
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiBankingTransactionsTransactionIdReclassifyRoute =
+  ApiBankingTransactionsTransactionIdReclassifyRouteImport.update({
+    id: "/api/banking/transactions/$transactionId/reclassify",
+    path: "/api/banking/transactions/$transactionId/reclassify",
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiBankingTransactionsTransactionIdTransferRoute =
   ApiBankingTransactionsTransactionIdTransferRouteImport.update({
     id: "/api/banking/transactions/$transactionId/transfer",
@@ -2843,6 +2850,7 @@ export interface FileRoutesByFullPath {
   "/api/banking/transactions/$transactionId/create-income": typeof ApiBankingTransactionsTransactionIdCreateIncomeRoute
   "/api/banking/transactions/$transactionId/match": typeof ApiBankingTransactionsTransactionIdMatchRoute
   "/api/banking/transactions/$transactionId/match-several": typeof ApiBankingTransactionsTransactionIdMatchSeveralRoute
+  "/api/banking/transactions/$transactionId/reclassify": typeof ApiBankingTransactionsTransactionIdReclassifyRoute
   "/api/banking/transactions/$transactionId/transfer": typeof ApiBankingTransactionsTransactionIdTransferRoute
   "/api/banking/transactions/$transactionId/unmatch": typeof ApiBankingTransactionsTransactionIdUnmatchRoute
   "/api/bills/$sourceId/files/$fileSourceId": typeof ApiBillsSourceIdFilesFileSourceIdRoute
@@ -3232,6 +3240,7 @@ export interface FileRoutesByTo {
   "/api/banking/transactions/$transactionId/create-income": typeof ApiBankingTransactionsTransactionIdCreateIncomeRoute
   "/api/banking/transactions/$transactionId/match": typeof ApiBankingTransactionsTransactionIdMatchRoute
   "/api/banking/transactions/$transactionId/match-several": typeof ApiBankingTransactionsTransactionIdMatchSeveralRoute
+  "/api/banking/transactions/$transactionId/reclassify": typeof ApiBankingTransactionsTransactionIdReclassifyRoute
   "/api/banking/transactions/$transactionId/transfer": typeof ApiBankingTransactionsTransactionIdTransferRoute
   "/api/banking/transactions/$transactionId/unmatch": typeof ApiBankingTransactionsTransactionIdUnmatchRoute
   "/api/bills/$sourceId/files/$fileSourceId": typeof ApiBillsSourceIdFilesFileSourceIdRoute
@@ -3622,6 +3631,7 @@ export interface FileRoutesById {
   "/api/banking/transactions/$transactionId/create-income": typeof ApiBankingTransactionsTransactionIdCreateIncomeRoute
   "/api/banking/transactions/$transactionId/match": typeof ApiBankingTransactionsTransactionIdMatchRoute
   "/api/banking/transactions/$transactionId/match-several": typeof ApiBankingTransactionsTransactionIdMatchSeveralRoute
+  "/api/banking/transactions/$transactionId/reclassify": typeof ApiBankingTransactionsTransactionIdReclassifyRoute
   "/api/banking/transactions/$transactionId/transfer": typeof ApiBankingTransactionsTransactionIdTransferRoute
   "/api/banking/transactions/$transactionId/unmatch": typeof ApiBankingTransactionsTransactionIdUnmatchRoute
   "/api/bills/$sourceId/files/$fileSourceId": typeof ApiBillsSourceIdFilesFileSourceIdRoute
@@ -4013,6 +4023,7 @@ export interface FileRouteTypes {
     | "/api/banking/transactions/$transactionId/create-income"
     | "/api/banking/transactions/$transactionId/match"
     | "/api/banking/transactions/$transactionId/match-several"
+    | "/api/banking/transactions/$transactionId/reclassify"
     | "/api/banking/transactions/$transactionId/transfer"
     | "/api/banking/transactions/$transactionId/unmatch"
     | "/api/bills/$sourceId/files/$fileSourceId"
@@ -4402,6 +4413,7 @@ export interface FileRouteTypes {
     | "/api/banking/transactions/$transactionId/create-income"
     | "/api/banking/transactions/$transactionId/match"
     | "/api/banking/transactions/$transactionId/match-several"
+    | "/api/banking/transactions/$transactionId/reclassify"
     | "/api/banking/transactions/$transactionId/transfer"
     | "/api/banking/transactions/$transactionId/unmatch"
     | "/api/bills/$sourceId/files/$fileSourceId"
@@ -4791,6 +4803,7 @@ export interface FileRouteTypes {
     | "/api/banking/transactions/$transactionId/create-income"
     | "/api/banking/transactions/$transactionId/match"
     | "/api/banking/transactions/$transactionId/match-several"
+    | "/api/banking/transactions/$transactionId/reclassify"
     | "/api/banking/transactions/$transactionId/transfer"
     | "/api/banking/transactions/$transactionId/unmatch"
     | "/api/bills/$sourceId/files/$fileSourceId"
@@ -5067,6 +5080,7 @@ export interface RootRouteChildren {
   ApiBankingTransactionsTransactionIdCreateIncomeRoute: typeof ApiBankingTransactionsTransactionIdCreateIncomeRoute
   ApiBankingTransactionsTransactionIdMatchRoute: typeof ApiBankingTransactionsTransactionIdMatchRoute
   ApiBankingTransactionsTransactionIdMatchSeveralRoute: typeof ApiBankingTransactionsTransactionIdMatchSeveralRoute
+  ApiBankingTransactionsTransactionIdReclassifyRoute: typeof ApiBankingTransactionsTransactionIdReclassifyRoute
   ApiBankingTransactionsTransactionIdTransferRoute: typeof ApiBankingTransactionsTransactionIdTransferRoute
   ApiBankingTransactionsTransactionIdUnmatchRoute: typeof ApiBankingTransactionsTransactionIdUnmatchRoute
   ApiClientsSourceIdSavedCardsMethodIdRoute: typeof ApiClientsSourceIdSavedCardsMethodIdRouteWithChildren
@@ -7443,6 +7457,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiBankingTransactionsTransactionIdMatchSeveralRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/api/banking/transactions/$transactionId/reclassify": {
+      id: "/api/banking/transactions/$transactionId/reclassify"
+      path: "/api/banking/transactions/$transactionId/reclassify"
+      fullPath: "/api/banking/transactions/$transactionId/reclassify"
+      preLoaderRoute: typeof ApiBankingTransactionsTransactionIdReclassifyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/api/banking/transactions/$transactionId/transfer": {
       id: "/api/banking/transactions/$transactionId/transfer"
       path: "/api/banking/transactions/$transactionId/transfer"
@@ -9035,6 +9056,8 @@ const rootRouteChildren: RootRouteChildren = {
     ApiBankingTransactionsTransactionIdMatchRoute,
   ApiBankingTransactionsTransactionIdMatchSeveralRoute:
     ApiBankingTransactionsTransactionIdMatchSeveralRoute,
+  ApiBankingTransactionsTransactionIdReclassifyRoute:
+    ApiBankingTransactionsTransactionIdReclassifyRoute,
   ApiBankingTransactionsTransactionIdTransferRoute:
     ApiBankingTransactionsTransactionIdTransferRoute,
   ApiBankingTransactionsTransactionIdUnmatchRoute:

@@ -1092,6 +1092,48 @@ const TOOLS: ToolDef[] = [
     permission: () => ({ method: "POST", pathname: "/api/banking/transactions/id/unmatch" }),
     execute: (ctx, args) => runOp(ctx, reconciliation.unmatch, args),
   },
+  {
+    name: "reclassify_bank_transaction",
+    description:
+      "Reclassify a bank transaction, also one in a finished reconciliation: another expense category (or, for money in, the expense refund's category), a split across expense categories whose amounts add up to the transaction exactly, a transfer (optionally with the other side in another of your accounts), owner's equity or a loan. Its amount and date never change. Refused for a transaction matched to a record (expense entered by hand, payment, other income, bill payment), and in a locked period.",
+    readOnly: false,
+    inputSchema: {
+      type: "object",
+      properties: {
+        transactionId: { type: "string" },
+        type: { type: "string", enum: ["category", "split", "transfer", "owner_equity", "loan"] },
+        categorySourceId: {
+          type: ["string", "null"],
+          description: "For type category: the expense category; null for Uncategorized.",
+        },
+        parts: {
+          type: "array",
+          minItems: 2,
+          maxItems: 50,
+          description: "For type split: each part's category and positive amount.",
+          items: {
+            type: "object",
+            properties: {
+              categorySourceId: { type: ["string", "null"] },
+              amount: { type: "string" },
+            },
+            required: ["amount"],
+          },
+        },
+        counterpartSourceId: {
+          type: ["string", "null"],
+          description: "For type transfer: the other side's bank transaction, if any.",
+        },
+      },
+      required: ["transactionId", "type"],
+    },
+    staticPermission: { method: "POST", pathname: "/api/banking/transactions/id/reclassify" },
+    permission: () => ({ method: "POST", pathname: "/api/banking/transactions/id/reclassify" }),
+    execute: (ctx, args) => {
+      const { transactionId, ...body } = args;
+      return runOp(ctx, reconciliation.reclassify, { transactionId, body });
+    },
+  },
 
   // Projects & Time Tracking
   {

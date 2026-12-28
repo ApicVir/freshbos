@@ -709,7 +709,11 @@ describe("reconciling a statement period", () => {
     expectError(() => updateReconciliation(db, id, { endingBalance: "1" }), 409);
     expectError(() => deleteReconciliation(db, id), 409);
     expectError(() => unmatchBankTransaction(db, "tx-2"), 409, /completed bank reconciliation/);
-    expectError(() => matchBankTransaction(db, "tx-3", { type: "owner_equity" }), 409);
+    expectError(
+      () => matchBankTransaction(db, "tx-3", { type: "expense", sourceId: "exp-1" }),
+      409,
+      /completed bank reconciliation/,
+    );
     expectError(() => assertBankTransactionUnlocked(db, "tx-1"), 409);
     expect(isRecordReconciled(db, "payments", "pay-1")).toBe(true);
     expectError(() => deleteTypedResource(db, "expenses", "exp-1"), 409);

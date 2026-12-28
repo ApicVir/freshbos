@@ -118,8 +118,14 @@ it.each(["reconciled", "date"])("keeps both sides when the other is locked (%s)"
   }
   expect(planBankConnectionRemoval(app.db, checking).blockedReason).toMatch(/locked|completed/i);
   for (const method of ["PUT", "DELETE"]) expect((await edit(method)).status).toBe(409);
-  expect(() => matchBankTransaction(app.db, "out", { type: "loan" })).toThrow(/locked|completed/i);
-  expect(app.db.select().from(bankTransactionMatches).all()).toHaveLength(2);
+  if (lock === "date") {
+    expect(() => matchBankTransaction(app.db, "out", { type: "loan" })).toThrow(/locked/i);
+    expect(app.db.select().from(bankTransactionMatches).all()).toHaveLength(2);
+  } else {
+    // Reclassifying the open side (#1523) leaves the reconciled side's transfer as it was counted.
+    matchBankTransaction(app.db, "out", { type: "loan" });
+    expect(matchesOf("in")).toMatchObject([{ matchType: "transfer", matchSourceId: "out" }]);
+  }
   expect(await page()).toMatchObject({
     status: "matched",
     matchLabel: expect.stringContaining("Checking"),
