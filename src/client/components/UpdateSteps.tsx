@@ -99,8 +99,8 @@ export function UpdateStepsBanner({ role }: { role: string | undefined }) {
           }
         >
           <p className="update-panel-versions">
-            {APP_NAME} can&apos;t do {steps.length === 1 ? "this" : "these"} for you. Click Done
-            when you have, and this message goes away for everyone in the business.
+            {APP_NAME} can&apos;t do this part for you. When you&apos;re finished, click Done, and
+            this message goes away for everyone in the business.
           </p>
           <UpdateStepList steps={steps} />
         </Modal>

@@ -4,7 +4,7 @@
       "version": "0.8.54",
       "for": "stripe",
       "title": "Add three events to your Stripe webhook",
-      "text": "In Stripe, open your webhook endpoint and add `charge.dispute.created`, `charge.dispute.funds_withdrawn` and `charge.dispute.funds_reinstated`. Without them, BosBooks doesn't hear about a payment your client disputes, and its invoice stays paid.",
+      "text": "In Stripe, open your webhook endpoint and add `charge.dispute.created`, `charge.dispute.funds_withdrawn` and `charge.dispute.funds_reinstated`. Without them, BosBooks isn't told when a client disputes a payment, and the invoice stays marked as paid.",
       "doc": "docs/configuration.md#stripe"
     },
     {

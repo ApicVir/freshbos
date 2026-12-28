@@ -185,10 +185,7 @@ export function UpdateBanner({ role }: { role: string | undefined }) {
             {coming.length > 0 ? (
               <li>
                 <strong>Do {coming.length === 1 ? "this" : "these"} by hand</strong>
-                <p>
-                  {APP_NAME} can&apos;t do {coming.length === 1 ? "it" : "them"} for you, and shows
-                  you {coming.length === 1 ? "it" : "them"} again after the update.
-                </p>
+                <p>{APP_NAME} can&apos;t do this part. It reminds you after the update.</p>
                 <UpdateStepList steps={coming} />
               </li>
             ) : null}

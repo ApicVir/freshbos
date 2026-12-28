@@ -886,6 +886,10 @@ a {
 .update-todo p {
   margin: 4px 0 0;
 }
+.update-todo a {
+  color: var(--accent);
+  font-weight: 600;
+}
 .update-panel-help {
   margin-right: auto;
   align-self: center;
