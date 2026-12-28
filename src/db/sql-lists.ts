@@ -27,3 +27,13 @@ export const JSON_LIST_SQL = "(SELECT value FROM json_each(?))";
 export function jsonListParam(values: readonly unknown[]): string {
   return JSON.stringify(values);
 }
+
+/**
+ * Whether a text is one of `lowered`, in any case and without the spaces around it. SQLite's lower()
+ * only knows A to Z, so with an accent among them this also finds every text that has one: compare
+ * the rows again in code.
+ */
+export function mayBeInAnyCase(text: SQLWrapper, lowered: readonly string[]): SQL {
+  const known = inJsonArray(sql`lower(trim(coalesce(${text}, '')))`, lowered);
+  return lowered.some((t) => /[^ -~]/.test(t)) ? sql`(${known} or ${text} glob '*[^ -~]*')` : known;
+}

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import type { ImportContext } from "../../importers/context";
 import { importExpense } from "../../importers/expenses";
+import { startFetch } from "../start-test-harness";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
 let app: ReturnType<typeof createTestApp>;
@@ -51,44 +52,127 @@ describe("the dates of a statement", () => {
     ]);
   });
 
-  it("are month first when nothing says otherwise, or a date can only be read that way", async () => {
-    expect(await dates("05/06/2026", "06/13/2026")).toEqual(["2026-05-06", "2026-06-13"]);
-  });
-
-  it("follow the business's date format when they can all be read both ways", async () => {
-    const saved = await app.request("PUT", "/api/settings/business", { dateFormat: "dd/mm/yyyy" });
-    expect(saved.status, JSON.stringify(saved.json)).toBe(200);
-    expect(await dates("05/06/2026", "12/06/2026")).toEqual(["2026-06-05", "2026-06-12"]);
-    // A longer download over the same days brings in only what is new.
-    expect(await dates("05/06/2026", "12/06/2026", "13/06/2026")).toEqual([
-      "2026-06-05",
-      "2026-06-12",
-      "2026-06-13",
-    ]);
-  });
-
-  it("are month first in a US file, whatever the business's date format", async () => {
+  it("are month first when one of them can only be read that way, whatever the business's own format", async () => {
     await app.request("PUT", "/api/settings/business", { dateFormat: "dd/mm/yyyy" });
     expect(await dates("05/06/2026", "06/13/2026")).toEqual(["2026-05-06", "2026-06-13"]);
   });
 
-  it("are read one by one in a file that mixes both", async () => {
-    expect(await dates("05/06/2026", "13/06/2026", "06/14/2026")).toEqual([
-      "2026-05-06",
-      "2026-06-13",
-      "2026-06-14",
-    ]);
+  it.each([[["05/06/2026", "12/06/2026"]], [["05/06/2026", "13/06/2026", "06/14/2026"]]])(
+    "are asked for, and nothing is stored, when they can be read both ways or mix both: %s",
+    async (cells) => {
+      const content = HEADER + cells.map((cell) => `${cell},Shop,-1.00\n`).join("");
+      const res = await app.request("POST", "/api/banking/import-statement", {
+        filename: "statement.csv",
+        content,
+      });
+      expect(res.status).toBe(400);
+      expect(res.json.error).toContain("dateFormat");
+      expect(stored()).toEqual([]);
+      expect(account()).toBeUndefined();
+    },
+  );
+});
+
+describe("how a statement writes its amounts", () => {
+  const post = (content: string, extra: Record<string, unknown> = {}) =>
+    app.request("POST", "/api/banking/import-statement", {
+      content,
+      defaultCurrency: "EUR",
+      autoConvertExpenses: false,
+      ...extra,
+    });
+  const upload = async (content: string, extra: Record<string, string> = {}) => {
+    const form = new FormData();
+    form.set("file", new File([content], "statement.csv"));
+    for (const [key, value] of Object.entries({ defaultCurrency: "EUR", ...extra }))
+      form.set(key, value);
+    const res = await startFetch(
+      app.backend,
+      new Request("https://books.example.com/api/banking/import-statement", {
+        method: "POST",
+        headers: { Cookie: app.getCookie() },
+        body: form,
+      }),
+    );
+    return { status: res.status, json: (await res.json()) as Record<string, unknown> };
+  };
+
+  it("imports only the lines a form names", async () => {
+    const content = `${HEADER}2026-05-08,Paper,-45.00\n2026-05-09,Ink,-25.00`;
+    expect((await upload(content, { lines: "3" })).status).toBe(400);
+    expect(account()).toBeUndefined();
+    const res = await upload(content, { lines: "[3]" });
+    expect(res).toMatchObject({ status: 200, json: { importedTransactionsCount: 1 } });
+  });
+
+  it("is asked before anything is stored, and the same file again adds nothing", async () => {
+    const content = `${HEADER}2026-05-08,Paper,-1.250`;
+    for (const res of [await post(content), await upload(content)]) {
+      expect(res.status).toBe(400);
+      expect(res.json.error).toContain("amountFormat");
+      expect(account()).toBeUndefined();
+    }
+    const amountFormat = "123.456,00";
+    expect((await upload(content, { amountFormat })).json.importedTransactionsCount).toBe(1);
+    for (const res of [
+      await post(content, { amountFormat }),
+      await upload(content, { amountFormat }),
+    ])
+      expect(res.json).toMatchObject({ importedTransactionsCount: 0, skippedDuplicatesCount: 1 });
+    expect(stored()).toEqual([["2026-05-08", 1250, "EUR"]]);
+  });
+
+  it("isn't asked when it shows, also by a form that sends its empty fields", async () => {
+    const empty = { amountFormat: "", dateFormat: "", amountSign: "" };
+    const content = `${HEADER}2026-05-08,Paper,-12.50`;
+    expect((await upload(content, empty)).status).toBe(200);
+    expect((await post(content, empty)).json).toMatchObject({ skippedDuplicatesCount: 1 });
+  });
+
+  it("can't be given wrongly: a retry with another format would add the payment again", async () => {
+    const content = `${HEADER}2026-05-08,Paper,"-1.250,00"`;
+    expect((await post(content)).status).toBe(200);
+    const again = await post(content, { amountFormat: "123,456.00" });
+    expect([again.status, again.json.error]).toEqual([400, 'Line 2: Invalid amount "-1.250,00".']);
+    expect(stored()).toEqual([["2026-05-08", 1250, "EUR"]]);
+  });
+
+  it("comes with the columns in a form as in JSON", async () => {
+    const content = "Date,Description,Amount,Net\n2026-05-08,Paper,-100.00,-93.00";
+    const columns = JSON.stringify({ amount: "Net" });
+    expect((await upload(content, { columns })).status).toBe(200);
+    expect(stored()).toEqual([["2026-05-08", 93, "EUR"]]);
+    for (const wrong of ["Net", '{"amont":"Net"}', '["Net"]']) {
+      const res = await upload(content, { columns: wrong });
+      expect([res.status, res.json.error], wrong).toEqual([400, expect.stringMatching(/columns/)]);
+    }
+  });
+
+  it("counts the lines of the file, also the blank ones it starts with", async () => {
+    const res = await post(`\n\n${HEADER}2026-05-08,Paper,-12.50\n,Shop,-5.00`);
+    expect([res.status, res.json.error]).toEqual([400, expect.stringMatching(/^Line 5: /)]);
+  });
+
+  it("is an OFX file's own, whatever a caller sends with every file", async () => {
+    const res = await post(
+      "<OFX><CURDEF>USD<STMTTRN><DTPOSTED>20260508<TRNAMT>-12.50<FITID>a<NAME>Paper</STMTTRN></OFX>",
+      { amountFormat: "123.456,00" },
+    );
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(stored()).toEqual([["2026-05-08", 12.5, "USD"]]);
   });
 });
 
 describe("a row that is there with day and month swapped", () => {
   const row = (date: string, text = "Shop", amount = "-10.00") => `${date},${text},${amount}\n`;
+  const monthFirst = { dateFormat: "mm/dd/yyyy" };
   const preview = async (content: string) =>
     (
       await app.request("POST", "/api/banking/parse-preview", {
         filename: "statement.csv",
         institutionName: "Example Bank",
         content,
+        dateFormat: "dd/mm/yyyy",
       })
     ).json.transactions.map((tx: Record<string, unknown>) => [
       tx.date,
@@ -98,8 +182,7 @@ describe("a row that is there with day and month swapped", () => {
   const june = HEADER + row("05/06/2026") + row("12/06/2026", "Cafe") + row("13/06/2026", "Book");
 
   it("is left out of the import and named in the preview", async () => {
-    // Every date reads both ways, so a month-first business stores 6 May and 6 December.
-    await importCsv(HEADER + row("05/06/2026") + row("12/06/2026", "Cafe"));
+    await importCsv(HEADER + row("05/06/2026") + row("12/06/2026", "Cafe"), monthFirst);
     expect(await preview(june)).toEqual([
       ["2026-06-05", false, "2026-05-06"],
       ["2026-06-12", false, "2026-12-06"],
@@ -117,7 +200,7 @@ describe("a row that is there with day and month swapped", () => {
   });
 
   it("is imported like any other when the caller says so, and then is a plain duplicate", async () => {
-    await importCsv(HEADER + row("05/06/2026"));
+    await importCsv(HEADER + row("05/06/2026"), monthFirst);
     const all = { importPossibleDuplicates: true, autoConvertExpenses: true };
     const result = await importCsv(june, all);
     expect(result).toMatchObject({
@@ -133,8 +216,21 @@ describe("a row that is there with day and month swapped", () => {
     });
   });
 
+  it("imports only the lines it is given, and possible duplicates when told to", async () => {
+    await importCsv(HEADER + row("05/06/2026") + row("12/06/2026", "Cafe"), monthFirst);
+    expect(await importCsv(june, { lines: [2] })).toMatchObject({
+      importedTransactionsCount: 0,
+      skippedPossibleDuplicatesCount: 1,
+    });
+    expect(await importCsv(june, { lines: [3], importPossibleDuplicates: true })).toMatchObject({
+      importedTransactionsCount: 1,
+      skippedPossibleDuplicatesCount: 0,
+    });
+    expect(stored().map(([date]) => date)).toEqual(["2026-05-06", "2026-12-06", "2026-06-12"]);
+  });
+
   it("only counts with the same amount, direction and text, and a date that reads both ways", async () => {
-    await importCsv(HEADER + row("05/06/2026"));
+    await importCsv(HEADER + row("05/06/2026"), monthFirst);
     const others = [
       row("05/06/2026", "Shop", "-10.01"),
       row("05/06/2026", "Shop", "10.00"),
@@ -279,12 +375,13 @@ describe("an account from a FreshBooks import (#1272)", () => {
   it("doesn't reuse a charge when the file also contains the date with day and month swapped", async () => {
     importExpenses([1, "20.00", "2026-11-05"]);
     const file = "05/11/2026,Vendor 1,-20.00\n11/05/2026,Vendor 1,-20.00\n";
-    expect(await intoIt(file)).toMatchObject({
+    const intoItMonthFirst = () => intoIt(file, { dateFormat: "mm/dd/yyyy" });
+    expect(await intoItMonthFirst()).toMatchObject({
       skippedDuplicatesCount: 1,
       skippedPossibleDuplicatesCount: 0,
       createdExpensesCount: 1,
     });
-    expect(await intoIt(file)).toMatchObject({ importedTransactionsCount: 0 });
+    expect(await intoItMonthFirst()).toMatchObject({ importedTransactionsCount: 0 });
   });
 
   it("keeps a different currency even when the vendor, date and number match", async () => {

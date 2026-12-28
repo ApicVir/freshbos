@@ -3,12 +3,11 @@
  * survives the round trip, and editing a client keeps its shipping address and tax ID.
  */
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import {
-  clientCsvRow,
-  clientCsvRowToBody,
-  unknownClientCsvHeaders,
-} from "../client/lib/client-csv";
-import { parseCsv, toCsv } from "../client/lib/csv";
+import type { ClientRow } from "../client/lib/api";
+import { CLIENT_CSV_FIELDS, clientCsvRow, planClientImport } from "../client/lib/client-csv";
+import { toCsv } from "../client/lib/csv";
+import { csvQuestions } from "../shared/csv-import";
+import { readImport } from "../shared/csv-import-test-utils";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
 
 let t: ReturnType<typeof createTestApp> | undefined;
@@ -18,6 +17,10 @@ afterEach(() => {
 });
 
 const any = (v: unknown) => v as Record<string, any>;
+
+/** The clients a file holds, as Import Clients reads them. */
+const plan = (csv: string, known: Array<Partial<ClientRow>> = []) =>
+  planClientImport(readImport(csv, CLIENT_CSV_FIELDS).rows, known as ClientRow[]);
 
 const FULL_CLIENT = {
   organization: "Acme Inc.",
@@ -65,10 +68,8 @@ describe("client CSV", () => {
     const created = any((await app.request("POST", "/api/resources/clients", FULL_CLIENT)).json);
     const original = await listed(app, created.data.sourceId);
 
-    const csv = toCsv([clientCsvRow(original)]);
-    const rows = parseCsv(csv);
-    expect(unknownClientCsvHeaders(Object.keys(rows[0]))).toEqual([]);
-    const body = clientCsvRowToBody(rows[0]);
+    const [{ body, problem }] = plan(toCsv([clientCsvRow(original)]));
+    expect(problem).toBeUndefined();
     expect(body).toEqual(FULL_CLIENT);
 
     // Imported into a second BosBooks, the client exports the same row.
@@ -77,22 +78,53 @@ describe("client CSV", () => {
     expect(clientCsvRow(await listed(app, again.data.sourceId))).toEqual(clientCsvRow(original));
   });
 
-  it("reads common header names and reports the columns it can't map", () => {
-    const rows = parseCsv(
+  it("reads common header names", () => {
+    const [{ body }] = plan(
       "Company,Email,Street,Town,Zip,Country,Tax Number,Favourite Colour\nAcme Inc.,jane@example.com,1 Example Street,Springfield,12345,United States,99-999,Blue\n",
     );
-    expect(clientCsvRowToBody(rows[0])).toEqual({
+    expect(body).toEqual({
       organization: "Acme Inc.",
       email: "jane@example.com",
+      currencyCode: "USD",
       p_street: "1 Example Street",
       p_city: "Springfield",
       p_code: "12345",
       p_country: "United States",
       vat_number: "99-999",
     });
-    expect(unknownClientCsvHeaders(Object.keys(rows[0]))).toEqual(["Favourite Colour"]);
-    // The balances Export Clients adds aren't reported as unknown.
-    expect(unknownClientCsvHeaders(["Organization", "Credit", "Outstanding"])).toEqual([]);
+  });
+
+  it("finds the currency however its header is written, and asks for the rows without one", () => {
+    const asks = (csv: string) => {
+      const { table, columns, rows } = readImport(csv, CLIENT_CSV_FIELDS, { currency: "EUR" });
+      return [
+        csvQuestions(table, CLIENT_CSV_FIELDS, columns).currency,
+        ...rows.map((r) => r.values.currencyCode),
+      ];
+    };
+    for (const header of ["Currency", "currencyCode", "currency_code", "CURRENCY CODE"])
+      expect(asks(`Company,${header}\nAcme Inc.,cad`), header).toEqual([false, "CAD"]);
+    expect(asks("Company,Money\nAcme Inc.,cad")).toEqual([true, "EUR"]);
+    expect(asks("Company,Currency\nAcme Inc.,cad\nGlobex,")).toEqual([true, "CAD", "EUR"]);
+  });
+
+  it("skips a client who is there, by email or else by name, and says what is wrong with a row", () => {
+    const rows = plan(
+      "Organization,First Name,Last Name,Email\nAcme Inc.,,,JANE@example.com\nACME INC.,,,\nAcme Inc.,,,other@example.com\n,Sam,Lee,\n,,,sam@example.com\nGlobex,,,not an address\n",
+      [
+        { organization: "Acme Inc.", email: "jane@example.com" },
+        { firstName: "Sam", lastName: "Lee" },
+      ],
+    );
+    expect(rows.map((c) => c.exists)).toEqual([true, true, false, true, false, false]);
+    expect(rows.map((c) => c.problem)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "Needs an organization or a name",
+      '"not an address" isn\'t an email address',
+    ]);
   });
 
   it("keeps the shipping address, tax ID and phones when a client is edited", async () => {
@@ -104,10 +136,10 @@ describe("client CSV", () => {
     const edit = { ...FULL_CLIENT };
     expect((await app.request("PUT", `/api/resources/clients/${id}`, edit)).status).toBe(200);
     const row = clientCsvRow(await listed(app, id));
-    expect(clientCsvRowToBody(parseCsv(toCsv([row]))[0])).toEqual(FULL_CLIENT);
+    expect(plan(toCsv([row]))[0].body).toEqual(FULL_CLIENT);
     // A partial edit leaves the rest alone.
     await app.request("PUT", `/api/resources/clients/${id}`, { note: "Changed" });
-    const after = clientCsvRowToBody(parseCsv(toCsv([clientCsvRow(await listed(app, id))]))[0]);
+    const after = plan(toCsv([clientCsvRow(await listed(app, id))]))[0].body;
     expect(after).toEqual({ ...FULL_CLIENT, note: "Changed" });
   });
 });
