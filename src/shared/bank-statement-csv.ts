@@ -516,3 +516,68 @@ export function parseCsvStatement(
   if (dateFormat === "ask") throw new Error(CHOOSE_DATES);
   return readStatementRows(table, chosen, { amountFormat, dateFormat, amountSign }, currency);
 }
+
+/**
+ * Text a card statement puts on a payment it received. The account holder paid the card: money in
+ * to the card account.
+ */
+const CARD_PAYMENT_TEXT =
+  /payment\s*-?\s*thank\s*you|payment received|thank you for your payment|paiement\s*-?\s*merci/i;
+/** OFX transaction types that say money in or money out, whatever the amount's sign. */
+const OFX_SAYS_IN = new Set(["CREDIT", "DEP", "DIRECTDEP"]);
+const OFX_SAYS_OUT = new Set(["DEBIT", "FEE", "SRVCHG", "POS"]);
+
+/**
+ * Which way an OFX row's type or text says it goes, or null when it doesn't say. PAYMENT and INT
+ * say nothing: a bank's bill payment is money out, a card's payment is money in, and interest is
+ * earned in one account and charged in another.
+ */
+export function ofxRowSays(trnType: string, text: string): Direction | null {
+  if (CARD_PAYMENT_TEXT.test(text)) return "in";
+  const type = trnType.trim().toUpperCase();
+  if (OFX_SAYS_IN.has(type)) return "in";
+  if (OFX_SAYS_OUT.has(type)) return "out";
+  return null;
+}
+
+export type OfxSign = {
+  /** How a signed amount is read; "unsigned" reads each row by its type and description. */
+  sign: Exclude<AmountSign, "auto"> | "unsigned";
+  /**
+   * Where it came from: the person's choice, the account's earlier imports, the file's own rows,
+   * or the OFX standard (negative is money out) when nothing settled it.
+   */
+  from: "chosen" | "account" | "file" | "standard";
+  /** The file's rows don't settle it, or contradict each other: ask before importing. */
+  asksSign: boolean;
+};
+
+/**
+ * How to read an OFX file's amounts (#1514). The standard is negative for money out, but some card
+ * issuers export charges as positive and payments as negative. A choice wins, then what the account
+ * used before; otherwise the rows that say their direction decide, when they agree.
+ */
+export function ofxAmountSign(
+  rows: Array<{ amount: number; trnType: string; text: string }>,
+  chosen: AmountSign | undefined,
+  remembered: Exclude<AmountSign, "auto"> | null,
+): OfxSign {
+  if (chosen === "positive-in" || chosen === "positive-out")
+    return { sign: chosen, from: "chosen", asksSign: false };
+  // A file with no negative amount was always read by each row's type and description.
+  if (!rows.some((r) => r.amount < 0))
+    return { sign: "unsigned", from: "standard", asksSign: false };
+  if (remembered) return { sign: remembered, from: "account", asksSign: false };
+  let standard = 0;
+  let reversed = 0;
+  for (const r of rows) {
+    const says = ofxRowSays(r.trnType, r.text);
+    if (!says || r.amount === 0) continue;
+    if (r.amount < 0 === (says === "out")) standard++;
+    else reversed++;
+  }
+  if (reversed > 0 && standard === 0)
+    return { sign: "positive-out", from: "file", asksSign: false };
+  if (standard > 0 && reversed === 0) return { sign: "positive-in", from: "file", asksSign: false };
+  return { sign: "positive-in", from: "standard", asksSign: true };
+}
