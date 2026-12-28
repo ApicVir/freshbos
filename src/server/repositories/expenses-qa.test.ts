@@ -330,6 +330,23 @@ describe("expense validation", () => {
 });
 
 describe("expense categories", () => {
+  it("removes the category from the expense and its raw record", () => {
+    const db = setup();
+    const cat = any(
+      createTypedResource(db, "expenseCategories", { category: "Print", isCogs: true }),
+    );
+    const expense = any(
+      createTypedResource(db, "expenses", { amount: 25, categorySourceId: cat.sourceId }),
+    );
+    expect(expense.isCogs).toBe(true);
+    updateTypedResource(db, "expenses", expense.sourceId, { categorySourceId: null });
+    expect(getResource(db, "expenses", expense.sourceId)).toMatchObject({
+      categorySourceId: null,
+      isCogs: false,
+      rawJson: { categoryid: null, is_cogs: false },
+    });
+  });
+
   it("refuses a second Uncategorized category under another spelling (#687)", () => {
     const db = setup();
     const canon = any(

@@ -165,7 +165,7 @@ import {
   invoiceDeposit,
   documentStyle,
 } from "./documents/line-taxes";
-import { storedDocumentTotals } from "./documents/totals";
+import { storedDocumentTotals } from "../../shared/stored-totals";
 import { RECURRING_FREQUENCIES, frequencyCode } from "./documents/recurring-template";
 import { useDeleteTemplates, useTemplateBulkActions } from "./documents/recurring-template-actions";
 import { frequencyLabel } from "./recurring-schedule";
@@ -1868,7 +1868,9 @@ export function InvoiceDetailPage() {
   const duplicating = useRef(false);
   // Mark as Paid in progress: a second click does nothing until it's done.
   const markingPaid = useRef(false);
-  const attachments = useDocumentAttachments("invoice", invoiceId);
+  // A deleted invoice has none: asking for them only shows an error.
+  const isOpenable = Boolean(data?.data) && Number(data?.data.visibilityState ?? 0) !== 1;
+  const attachments = useDocumentAttachments("invoice", isOpenable ? invoiceId : undefined);
 
   const [showPayment, setShowPayment] = useState(false);
   const [showChargeCard, setShowChargeCard] = useState(false);
@@ -1923,7 +1925,11 @@ export function InvoiceDetailPage() {
   const invPayments = (payments.data ?? []).filter((p) => p.invoiceSourceId === invoiceId);
 
   // Show the totals the server stored (same figures as the PDF and the client portal), never a recomputation.
-  const stored = storedDocumentTotals(inv.lines ?? rawLines, inv, taxNumbers);
+  const stored = storedDocumentTotals(
+    inv.lines ?? rawLines,
+    { ...inv, currencyCode: currency },
+    taxNumbers,
+  );
   const totalAmount = stored.total;
   // The server keeps paid/outstanding in sync with recorded payments; display what it says.
   const amountDue = inv.outstanding != null ? Number(inv.outstanding) : totalAmount;
@@ -2276,7 +2282,7 @@ export function InvoiceDetailPage() {
           text:
             h.kind === "payment"
               ? `Payment of ${moneyCode(h.amount, p.currencyCode ?? currency)} recorded (${h.detail ?? "Payment"})`
-              : `Refund of ${moneyCode(h.amount, p.currencyCode ?? currency)}${h.detail ? ` (${h.detail})` : ""}`,
+              : `${h.kind === "refund" ? "Refund of" : "Bank took back"} ${moneyCode(h.amount, p.currencyCode ?? currency)}${h.detail ? ` (${h.detail})` : ""}`,
         })),
       ),
       ...recordChangeEvents(recordChanges),
@@ -2629,11 +2635,15 @@ export function InvoiceDetailPage() {
           </button>
         </div>
 
-        <AutoPayBar
-          invoiceSourceId={inv.sourceId}
-          currency={inv.currencyCode ?? defaultCurrency()}
-        />
-        <PayPalHoldBar invoiceSourceId={inv.sourceId} />
+        {!isDeleted && (
+          <>
+            <AutoPayBar
+              invoiceSourceId={inv.sourceId}
+              currency={inv.currencyCode ?? defaultCurrency()}
+            />
+            <PayPalHoldBar invoiceSourceId={inv.sourceId} />
+          </>
+        )}
 
         {/* Client Outstanding Invoices Info Alert Banner */}
         {clientOutstandingInvoices.length > 0 && (
@@ -2735,8 +2745,12 @@ export function InvoiceDetailPage() {
                 : null
           }
         />
-        <DocumentAttachments kind="invoice" sourceId={inv.sourceId} />
-        <DocumentComments kind="invoice" sourceId={inv.sourceId} />
+        {!isDeleted && (
+          <>
+            <DocumentAttachments kind="invoice" sourceId={inv.sourceId} />
+            <DocumentComments kind="invoice" sourceId={inv.sourceId} />
+          </>
+        )}
 
         {overpaidBy > 0 ? (
           <div className="credit-notice" role="status">
@@ -3281,6 +3295,8 @@ interface RecurringProfileRow {
   autoBill?: boolean | null;
   /** Invoices it issued with an AutoPay retry still to run (#842). */
   pendingAutoPayRetries?: number | null;
+  /** Its own To and Cc addresses that aren't its client's (#1499). */
+  recipientsNotOnClient?: string[];
   /** Invoices issued so far, and how many in total (0 = until stopped). */
   occurrences?: number | null;
   totalOccurrences?: number | null;
@@ -3475,6 +3491,16 @@ export function RecurringTemplatesPage() {
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
             <div className="cell-main">{cName}</div>
             <div className="cell-sub">{r.sourceNumber ?? r.sourceId}</div>
+            {r.recipientsNotOnClient?.length ? (
+              // An older template can still email a previous client's addresses (#1499).
+              <div
+                className="cell-sub"
+                style={{ color: "var(--amber)" }}
+                title={`${r.recipientsNotOnClient.join(", ")} ${r.recipientsNotOnClient.length === 1 ? "isn't" : "aren't"} one of ${cName === "—" ? "the client" : cName}'s addresses`}
+              >
+                Emails an address that isn&apos;t {cName === "—" ? "the client" : cName}&apos;s
+              </div>
+            ) : null}
             <NarrowRowSummary>
               <span>{moneyCode(r.amount ?? 0, r.currencyCode ?? defaultCurrency())}</span>
               <StatusBadge status={clientDeleted(r) ? "Stopped" : templateStatusLabel(r.status)} />
@@ -3779,6 +3805,9 @@ interface RetainerRow {
   /** The period today falls in (else the latest), with the time drawn down in it. */
   currentPeriod?: RetainerPeriod | null;
   periods?: RetainerPeriod[];
+  /** Its client was deleted: it bills nothing until the client is restored (#342, #1471). */
+  billingStopped?: boolean;
+  stoppedReason?: string | null;
 }
 
 /** One retainer period and its drawdown (src/server/repositories/retainer-usage.ts). */
@@ -3914,8 +3943,13 @@ export function RetainersPage() {
             <div className="cell-main">{r.frequency || (raw.frequency as string) || "Monthly"}</div>
             <div className="cell-sub">
               Started {formatDate(r.startDate || (raw.startDate as string))}
-              {r.nextIssueDate ? ` · Next invoice ${formatDate(r.nextIssueDate)}` : ""}
+              {!r.billingStopped && r.nextIssueDate
+                ? ` · Next invoice ${formatDate(r.nextIssueDate)}`
+                : ""}
             </div>
+            {r.billingStopped ? (
+              <div className="cell-sub">{r.stoppedReason || "Stopped: the client was deleted"}</div>
+            ) : null}
           </div>
         );
       },
@@ -3965,7 +3999,7 @@ export function RetainersPage() {
             )}
           </div>
           <div className="cell-sub">
-            <StatusBadge status={templateStatusLabel(r.status)} />
+            <StatusBadge status={r.billingStopped ? "Stopped" : templateStatusLabel(r.status)} />
           </div>
         </div>
       ),
