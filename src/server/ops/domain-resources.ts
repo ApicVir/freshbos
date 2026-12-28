@@ -1915,7 +1915,7 @@ export const ACTION_RESOURCES: Record<string, readonly string[]> = {
   // Documents the app emails, as POST /api/emails/send does for them.
   send_by_email: ["invoices", "estimates", "creditNotes"],
   share_link: ["invoices", "estimates"],
-  mark_sent: ["invoices", "estimates"],
+  mark_sent: ["invoices", "estimates", "creditNotes"],
   accept: ["estimates"],
   decline: ["estimates"],
   convert_to_invoice: ["estimates"],
@@ -2326,12 +2326,17 @@ const anyAction = {
         (input.action === "resolve_duplicate" &&
           Boolean(body.archive ?? body.resolution === "archive"))) &&
       Number((existing as Record<string, unknown> | undefined)?.visibilityState ?? 0) === 1;
+    // Imported credits can have a display status different from the ledger's v3Status.
+    const doc = existing as Parameters<typeof isDraftInvoice>[0];
+    const postsDraft =
+      (resource === "invoices" && isDraftInvoice(doc)) ||
+      (resource === "creditNotes" &&
+        (doc.v3Status?.toLowerCase() === "draft" || doc.status?.toLowerCase() === "draft"));
+    const creditSent = resource === "creditNotes" && input.action === "mark_sent";
     if (
-      LOCKED_PERIOD_ACTIONS.has(input.action) ||
+      (LOCKED_PERIOD_ACTIONS.has(input.action) && !(creditSent && !postsDraft)) ||
       archivesDeleted ||
-      (DRAFT_POSTING_ACTIONS.has(input.action) &&
-        resource === "invoices" &&
-        isDraftInvoice(existing as Parameters<typeof isDraftInvoice>[0]))
+      (DRAFT_POSTING_ACTIONS.has(input.action) && postsDraft)
     )
       assertTransactionUnlocked(ctx.db, resource, input.sourceId);
     // The document's attachments go with the email, like FreshBooks includes them with the PDF.

@@ -5,6 +5,7 @@ import type { DatabaseClient } from "../../db/client";
 import {
   businessSettings,
   clients,
+  creditNoteLines,
   creditNotes,
   estimateLines,
   estimates,
@@ -26,6 +27,7 @@ import type { DocumentFont, DocumentTemplate } from "../../shared/document-style
 import { uniqueTaxesByName } from "../repositories/account-mapping";
 import { taxLabel, taxRegistrationNumbers } from "../../shared/document-style";
 import { rawLineMoney, storedDocumentTotals } from "../../shared/stored-totals";
+import type { StoredLine } from "../../shared/stored-totals";
 import { getBusinessProfile, logoUrlFor } from "../settings-store";
 import type { PdfImage } from "./pdf-image";
 import { richTextBlocks, sanitizeRichText } from "../../shared/rich-text";
@@ -59,6 +61,7 @@ import {
   resolveDocumentLocale,
 } from "../../shared/document-i18n";
 import type { DocumentStringKey, Translate } from "../../shared/document-i18n";
+import { creditTypeLabel } from "../../shared/credits";
 import { invoiceTermsDays } from "../../shared/invoice-terms";
 import { depositProgress, requestedDepositMinor } from "../../shared/deposit";
 import {
@@ -936,6 +939,177 @@ export function renderInvoicesPrintHtml(
     papers,
     autoPrint: opts?.print,
   });
+}
+
+/** Credits on one printable page, each on its own sheet (Credits → Bulk Actions → Print). */
+export function renderCreditNotesPrintHtml(
+  db: DatabaseClient,
+  sourceIds: string[],
+  opts?: { print?: boolean },
+): string | null {
+  R = freshRenderState();
+  const papers = sourceIds
+    .map((id) => creditPaperParts(db, id))
+    .filter((p): p is PaperParts => p !== null);
+  if (papers.length === 0) return null;
+  return buildPaperDocumentHtml({
+    ...papers[0],
+    title: papers.length === 1 ? papers[0].title : `${papers.length} credits`,
+    papers,
+    autoPrint: opts?.print,
+  });
+}
+
+function creditPaperParts(db: DatabaseClient, sourceId: string): PaperParts | null {
+  const credit = db.select().from(creditNotes).where(eq(creditNotes.sourceId, sourceId)).get();
+  if (!credit) return null;
+  const sender = getSenderInfo(db);
+  const client = credit.clientSourceId
+    ? db.select().from(clients).where(eq(clients.sourceId, credit.clientSourceId)).get()
+    : undefined;
+  applyClientLanguage(sender, client);
+  const currency = credit.currencyCode || sender.currency;
+  const total = num(credit.amount);
+  const type = creditTypeLabel(credit.creditType);
+  const number = credit.creditNumber || credit.sourceId;
+
+  const stored = db
+    .select()
+    .from(creditNoteLines)
+    .where(eq(creditNoteLines.creditNoteSourceId, sourceId))
+    .orderBy(asc(creditNoteLines.id))
+    .all()
+    .map((l) => {
+      // A credit's line rows keep the taxes, and the raw line their percents.
+      const { rate1, rate2 } = rawLineMoney((l.rawJson ?? {}) as Record<string, unknown>, currency);
+      return {
+        name: l.name || "",
+        description: l.description || "",
+        qty: num(l.quantity || 1),
+        unitCost: num(l.unitCostAmount),
+        amount: num(l.amount),
+        taxName1: l.taxName1,
+        taxRate1: rate1,
+        taxAmount1: num(l.taxAmount1),
+        taxName2: l.taxName2,
+        taxRate2: rate2,
+        taxAmount2: num(l.taxAmount2),
+      };
+    });
+  const totalsOf = (rows: StoredLine[]) =>
+    storedDocumentTotals(rows, { currencyCode: currency }, sender.taxNumbers, R.t("tax"));
+  // Lines that don't add up to the credit (an overpayment, some imports): one line for the whole.
+  const lines =
+    stored.length > 0 && fmtMoney(totalsOf(stored).total, currency) === fmtMoney(total, currency)
+      ? stored
+      : [
+          {
+            name: type,
+            description: credit.description || "",
+            qty: 1,
+            unitCost: total,
+            amount: total,
+            taxName1: null,
+            taxRate1: 0,
+            taxAmount1: 0,
+            taxName2: null,
+            taxRate2: 0,
+            taxAmount2: 0,
+          },
+        ];
+  const { subtotal, taxes } = totalsOf(lines);
+  const taxRows = taxes.map((t) => ({
+    label: taxLabel(t.name, t.percent, t.registrationNumber),
+    amount: t.amount,
+  }));
+
+  const clientPerson = [client?.firstName, client?.lastName].filter(Boolean).join(" ");
+  const clientTaxId = clientTaxIdLine({}, client);
+
+  const bodyHtml = `
+    ${senderBlockHtml(sender)}
+
+    <div class="meta-grid">
+      <div>
+        <div class="meta-label">${esc(R.t("billedTo"))}</div>
+        <div class="meta-value">
+          ${client?.organization ? `<div><strong>${esc(client.organization)}</strong></div>` : ""}
+          ${clientPerson ? `<div>${esc(clientPerson)}</div>` : ""}
+          ${client ? addressLinesHtml(addressLines(clientAddress(client), R.locale)) : ""}
+          ${clientTaxId ? `<div>${esc(clientTaxId)}</div>` : ""}
+          ${client?.phone ? `<div>${esc(client.phone)}</div>` : ""}
+          ${client?.email ? `<div class="line-desc">${esc(client.email)}</div>` : ""}
+        </div>
+      </div>
+      <div>
+        <div class="meta-label">${esc(R.t("dateOfIssue"))}</div>
+        <div class="meta-value">${esc(fmtDate(credit.date))}</div>
+      </div>
+      <div>
+        <div class="meta-label">${esc(R.t("creditNoteNumber"))}</div>
+        <div class="meta-value">${esc(number)}</div>
+      </div>
+      <div class="amount-due-box">
+        <div class="meta-label">${esc(R.t("availableCredit"))} (${esc(currency)})</div>
+        <div class="big-amount">${esc(fmtMoney(credit.remainingAmount ?? total, currency))}</div>
+      </div>
+    </div>
+
+    <div class="paper-body">
+    <hr class="accent-rule" />
+    <table class="line-table">
+      <thead>
+        <tr>
+          <th style="width: 52%;">${esc(R.t("description"))}</th>
+          <th class="num" style="width: 16%;">${esc(R.t("rate"))}</th>
+          <th class="num" style="width: 12%;">${esc(R.t("qty"))}</th>
+          <th class="num" style="width: 20%;">${esc(R.t("lineTotal"))}</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${lines
+          .map(
+            (l) => `
+          <tr>
+            <td>
+              ${l.name ? `<div class="line-name">${esc(l.name)}</div>` : ""}
+              ${l.description ? `<div class="line-desc">${esc(l.description)}</div>` : ""}
+              ${lineTaxText(l) ? `<div class="line-taxes">${esc(lineTaxText(l))}</div>` : ""}
+            </td>
+            <td class="num">${esc(fmtRate(l.unitCost, currency))}</td>
+            <td class="num">${esc(shownQty(l.qty))}</td>
+            <td class="num">${esc(fmtMoney(l.amount, currency))}</td>
+          </tr>`,
+          )
+          .join("")}
+      </tbody>
+    </table>
+
+    <div class="totals-wrap">
+      <table class="totals-table">
+        <tr>
+          <td class="label">${esc(R.t("subtotal"))}</td>
+          <td class="val">${esc(fmtMoney(subtotal, currency))}</td>
+        </tr>
+        ${taxRowsHtml(taxRows, currency)}
+        <tr class="total-row">
+          <td class="label">${esc(R.t("total"))}</td>
+          <td class="val">${esc(fmtMoney(total, currency))}</td>
+        </tr>
+      </table>
+    </div>
+
+    ${notesAndTermsHtml(credit.notes, credit.terms)}
+    </div>
+  `;
+
+  return {
+    title: `${type} #${number}${sender.companyName ? ` — ${sender.companyName}` : ""}`,
+    accentColor: sender.primaryColor,
+    font: sender.font,
+    template: sender.template,
+    bodyHtml,
+  };
 }
 
 function invoicePaperParts(db: DatabaseClient, sourceId: string): PaperParts | null {

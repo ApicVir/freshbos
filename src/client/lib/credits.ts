@@ -3,9 +3,14 @@ import type { GenericRow } from "./api";
 import { apiSend } from "./api";
 import { fromThousandths, toThousandths } from "../../shared/money";
 import { creditRemainingThousandths } from "../pages/ops/clients";
-import { creditRefunds, creditTypeLabel, overpaymentInvoiceSourceId } from "../../shared/credits";
+import {
+  creditRefunds,
+  creditSentStatus,
+  creditTypeLabel,
+  overpaymentInvoiceSourceId,
+} from "../../shared/credits";
 
-export { creditTypeLabel, overpaymentInvoiceSourceId };
+export { creditSentStatus, creditTypeLabel, overpaymentInvoiceSourceId };
 
 /** A refund reduces the credit left just like an application to an invoice. Amounts in thousandths. */
 export function creditFigures(total: number, remaining: number, rawJson: unknown) {
