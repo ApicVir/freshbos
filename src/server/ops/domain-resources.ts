@@ -1183,7 +1183,7 @@ function assertRecurringAutoBillAllowed(
     throw new OpError(403, billingError);
 }
 
-async function createResource(
+export async function createResource(
   ctx: OpContext,
   input: z.infer<typeof CreateResourceInput>,
   saveMoneyReceipt?: (result: unknown) => void,

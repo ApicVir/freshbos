@@ -1,5 +1,5 @@
 /**
- * The WHEREs of migration 70's partial indexes, on their own so ./schema.ts, ./migrations.ts and the
+ * The WHEREs of migration 72's partial indexes, on their own so ./schema.ts, ./migrations.ts and the
  * queries can all import them without an import cycle. The queries repeat them word for word, which is
  * how SQLite knows it can read the index: never change one here, add a migration with a new index.
  */

@@ -2298,6 +2298,30 @@ export const MIGRATIONS: Migration[] = [
   },
   {
     id: 70,
+    name: "time_intake_links",
+    // Which time entry came from which entry of another app (#1017, src/server/ops/time-intake.ts,
+    // the only code that reads or writes it).
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS time_intake_links (
+          user_source_id TEXT NOT NULL,
+          source TEXT NOT NULL,
+          external_id TEXT NOT NULL,
+          day TEXT NOT NULL,
+          time_entry_source_id TEXT NOT NULL,
+          sent_json TEXT NOT NULL,
+          PRIMARY KEY (user_source_id, source, external_id)
+        );
+        CREATE INDEX IF NOT EXISTS time_intake_links_day_idx
+          ON time_intake_links (user_source_id, source, day);
+        -- Runs again when a backup from before this table is restored. Its ids start over, so a link
+        -- kept from before the restore could point at someone's hand-logged time.
+        DELETE FROM time_intake_links;
+      `);
+    },
+  },
+  {
+    id: 72,
     name: "idle_read_indexes",
     // Every open tab asks for the timer every 15 seconds, and most of those requests start the idle
     // database again: what they look up comes from an index instead of the whole table, because
@@ -2308,7 +2332,7 @@ export const MIGRATIONS: Migration[] = [
   },
 ];
 
-/** Migration 70's indexes (also in ./schema.ts). */
+/** Migration 72's indexes (also in ./schema.ts). */
 export const IDLE_READ_INDEXES_SQL = `
   CREATE INDEX IF NOT EXISTS time_entries_active_idx ON time_entries (id)
     WHERE ${ACTIVE_TIMER_WHERE_SQL};

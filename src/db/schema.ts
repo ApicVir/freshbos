@@ -876,7 +876,7 @@ export const timeEntries = sqliteTable(
     clientIdx: index("time_entries_client_idx").on(table.clientSourceId),
     invoiceIdx: index("time_entries_invoice_idx").on(table.invoiceSourceId),
     startedIdx: index("time_entries_started_idx").on(table.startedAt),
-    // Keeps the timer check of every open tab off a full table scan (migration 70).
+    // Keeps the timer check of every open tab off a full table scan (migration 72).
     activeIdx: index("time_entries_active_idx").on(table.id).where(sql.raw(ACTIVE_TIMER_WHERE_SQL)),
   }),
 );
@@ -2437,3 +2437,20 @@ export const requestReceipts = sqliteTable("request_receipts", {
   resultJson: text("result_json").notNull(),
   createdAt: text("created_at").notNull(),
 });
+
+/** Which time entry came from which entry of another app (src/server/ops/time-intake.ts). */
+export const timeIntakeLinks = sqliteTable(
+  "time_intake_links",
+  {
+    userSourceId: text("user_source_id").notNull(),
+    source: text("source").notNull(),
+    externalId: text("external_id").notNull(),
+    day: text("day").notNull(),
+    timeEntrySourceId: text("time_entry_source_id").notNull(),
+    sentJson: text("sent_json").notNull(),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.userSourceId, table.source, table.externalId] }),
+    dayIdx: index("time_intake_links_day_idx").on(table.userSourceId, table.source, table.day),
+  }),
+);
