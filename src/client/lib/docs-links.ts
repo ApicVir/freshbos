@@ -14,3 +14,6 @@ export const WEBHOOKS_GUIDE_URL = `${REPO_URL}/blob/main/docs/webhooks.md`;
 
 /** Moving saved cards out of FreshBooks Payments' Stripe account (docs/moving-saved-cards-from-freshbooks.md). */
 export const MOVING_CARDS_GUIDE_URL = `${REPO_URL}/blob/main/docs/moving-saved-cards-from-freshbooks.md`;
+
+/** Connecting other apps with plugins, and turning plugins on (docs/plugins.md). */
+export const PLUGINS_GUIDE_URL = `${REPO_URL}/blob/main/docs/plugins.md`;

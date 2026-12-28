@@ -29,6 +29,7 @@ import { sealStoredSecrets } from "./settings-store";
 import { configureDocumentAssets } from "./services/document-assets";
 import { createIdentity } from "./directory/identity";
 import type { Identity } from "./directory/identity";
+import type { RunPlugin } from "./plugins/sandbox";
 import type { DirectoryClient } from "./directory/service";
 
 /** Prune `app_events` and expired auth rows every this many event inserts (and once at startup). */
@@ -115,6 +116,8 @@ export type AppDeps = {
    * Object. Tests pass an in-process one (src/server/directory/test-directory.ts).
    */
   directory: DirectoryClient;
+  /** Runs a plugin in its sandbox (src/server/plugins/sandbox.ts). Undefined: plugins are off. */
+  runPlugin?: RunPlugin;
   /** This business's Durable Object name, as the directory knows it (default "primary"). */
   businessDoName?: string;
   /** stopPush (./notifications/push.ts) in another business, by its Durable Object's name. */

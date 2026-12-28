@@ -31,6 +31,7 @@ import * as setup from "./setup";
 import { feeExpensesPreview } from "./fee-expenses-preview";
 import { stripeCardLinkOps } from "./stripe-card-link";
 import * as system from "./system";
+import * as plugins from "./plugins";
 import * as timeIntake from "./time-intake";
 import { webhookOps } from "./webhooks";
 import type { OpDefinition } from "./types";
@@ -96,6 +97,10 @@ export const ops = {
   ...stripeCardLinkOps,
   "settings.feeExpensesPreview": feeExpensesPreview,
   "timeIntake.putDay": timeIntake.putDay,
+  "plugins.list": plugins.listPlugins,
+  "plugins.save": plugins.save,
+  "plugins.sync": plugins.sync,
+  "plugins.disconnect": plugins.disconnect,
 } satisfies Record<string, OpDefinition<any, any>>;
 
 export type Ops = typeof ops;

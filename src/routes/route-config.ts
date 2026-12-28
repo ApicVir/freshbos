@@ -82,6 +82,7 @@ export const routeConfig = rootRoute("__root.tsx", [
   route("/settings/import", "app/settings.import.tsx"),
   route("/settings/mcp", "app/settings.mcp.tsx"),
   route("/settings/webhooks", "app/settings.webhooks.tsx"),
+  route("/settings/plugins", "app/settings.plugins.tsx"),
   route("/settings/ai", "app/settings.ai.tsx"),
   route("/settings/backups", "app/settings.backups.tsx"),
   route("/settings/$section", "app/settings.$section.tsx"),
