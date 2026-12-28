@@ -35,6 +35,7 @@ import { noServiceLabel } from "../../pages/ops/project-services";
 import { NoteField } from "../form-bits";
 import { useToast } from "../toast";
 import { acceptsIncoming, newTabId, readTimerStamp, stampTimer } from "./timer-tab-sync";
+import type { TimerStamp } from "./timer-tab-sync";
 
 export type { TimerPreset } from "../../../shared/timer";
 
@@ -131,10 +132,17 @@ function parseTimerState(raw: string | null, userId?: string): StoredTimerState 
       serviceName?: string;
       rev?: unknown;
       tabId?: unknown;
+      sync?: unknown;
     };
     if (parsed.ownerUserId && userId && parsed.ownerUserId !== userId) return DEFAULT_STATE;
-    // rev and tabId stamp the stored copy (#1245); they aren't part of the timer.
-    const { serviceName: _legacyServiceName, rev: _rev, tabId: _tabId, ...rest } = parsed;
+    // rev, tabId and sync stamp the stored copy (#1245); they aren't part of the timer.
+    const {
+      serviceName: _legacyServiceName,
+      rev: _rev,
+      tabId: _tabId,
+      sync: _sync,
+      ...rest
+    } = parsed;
     return { ...DEFAULT_STATE, ...rest };
   } catch {
     return DEFAULT_STATE;
@@ -157,6 +165,17 @@ function toServerPayload(state: StoredTimerState): Omit<ServerTimerState, "updat
     resumeLabel: state.resumeLabel,
     resumedAs: state.resumedAs,
   };
+}
+
+/** Whether two copies are the same timer, apart from how it stands on the server. */
+function sameTimer(a: StoredTimerState, b: StoredTimerState): boolean {
+  const timer = ({
+    serverUpdatedAtMs: _at,
+    syncedToServer: _synced,
+    ownerUserId: _owner,
+    ...rest
+  }: StoredTimerState) => JSON.stringify(rest);
+  return timer(a) === timer(b);
 }
 
 function isActiveTimer(state: Pick<StoredTimerState, "running" | "elapsedSec">): boolean {
@@ -604,7 +623,13 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
   useEffect(() => {
     if (inStorageRef.current.has(state)) return;
     inStorageRef.current.add(state);
-    const stamp = { rev: winnerRef.current.stamp.rev + 1, tabId };
+    // Only the server's answer changed (a save or clear went through): that loses a tie (#1446).
+    const sync = sameTimer(state, winnerRef.current.state);
+    const stamp: TimerStamp = {
+      rev: winnerRef.current.stamp.rev + 1,
+      tabId,
+      ...(sync ? { sync } : {}),
+    };
     winnerRef.current = { state, stamp };
     writeStorage(storageKey(), stampTimer(state, stamp));
   }, [state, tabId]);
@@ -670,6 +695,17 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
         }
         return;
       }
+      const next = parseTimerState(e.newValue, userId);
+      // Another tab's note that its save or clear reached the server, about a timer this tab has
+      // since changed (it started the entry whose ▶ was pressed, say): the note mustn't undo that
+      // change (#1446). Keep this tab's timer and write it again, after the note.
+      if (incoming?.sync && !sameTimer(next, stateRef.current)) {
+        const stamp: TimerStamp = { rev: incoming.rev + 1, tabId };
+        winnerRef.current = { state: stateRef.current, stamp };
+        inStorageRef.current.add(stateRef.current);
+        writeStorage(e.key, stampTimer(stateRef.current, stamp));
+        return;
+      }
       // A server sync this tab started no longer applies: its result mustn't change the new state.
       localSeqRef.current += 1;
       if (syncDebounceRef.current !== null) {
@@ -678,7 +714,6 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
       }
       pendingSyncRef.current = null;
       // Keep the note paired with its stamp even if another tab has written again.
-      const next = parseTimerState(e.newValue, userId);
       winnerRef.current = { state: next, stamp: incoming ?? winner.stamp };
       inStorageRef.current.add(next);
       stateRef.current = next;
@@ -688,7 +723,7 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, [qc, takeOverSync, userId]);
+  }, [qc, tabId, takeOverSync, userId]);
 
   /** ▶ on a logged entry while the timer holds time that isn't logged: waits for Log or Discard. */
   const [pending, setPending] = useState<{ autoStart?: boolean; preset: TimerPreset } | null>(null);

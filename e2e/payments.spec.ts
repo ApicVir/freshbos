@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import { enableStripe, MOCK_STRIPE, NO_MOCK_STRIPE, payOnline } from "./stripe-helpers";
 import { api, create, createClient, createInvoice, expect, test, today, uniq } from "./helpers";
@@ -107,6 +108,7 @@ test("credit note applied to an invoice", async ({ page }) => {
   await page.getByText("Credits", { exact: true }).first().click();
   await page.getByTitle("New Credit").click();
   const newCredit = page.getByRole("dialog", { name: /^New Credit for / });
+  await newCredit.getByLabel("Credit Type").selectOption("Credit Note");
   await newCredit.getByLabel("Amount", { exact: true }).fill("50");
   await newCredit.getByRole("button", { name: "Save Credit" }).click();
   await expect(newCredit).toBeHidden();
@@ -122,6 +124,45 @@ test("credit note applied to an invoice", async ({ page }) => {
   await expect
     .poll(async () => (await invoiceRow(page, invoice.sourceId)).outstanding)
     .toBe("30.00");
+});
+
+test("a new credit on the client's page counts as money received only as a prepayment", async ({
+  page,
+}) => {
+  const client = await createClient(page);
+  const received = async () =>
+    (
+      await api(
+        page,
+        "GET",
+        `/api/reports/payments-collected?start=${today()}&end=${today()}&currency=USD&clients=${client.sourceId}`,
+      )
+    ).summaryCards[0].value;
+  const dialog = page.getByRole("dialog", { name: /^New Credit for / });
+  const open = async () => {
+    await page.goto(`/clients/${client.sourceId}`);
+    await page.getByText("Credits", { exact: true }).first().click();
+    await page.getByRole("button", { name: "+ New Credit" }).click();
+  };
+
+  await open();
+  await dialog.getByLabel("Amount", { exact: true }).fill("135");
+  await dialog.getByRole("button", { name: "Save Credit" }).click();
+  await expect(dialog.getByLabel("Credit Type")).toBeFocused();
+  await dialog.getByLabel("Credit Type").selectOption("Credit Note");
+  await dialog.getByLabel("Description / Notes").fill("Goodwill for late delivery");
+  await dialog.getByRole("button", { name: "Save Credit" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("main")).toContainText("$135.00");
+  expect(await received()).toBe(0);
+
+  await open();
+  await dialog.getByLabel("Credit Type").selectOption("Prepayment");
+  await dialog.getByLabel("Amount", { exact: true }).fill("50");
+  await dialog.getByRole("button", { name: "Save Credit" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("main")).toContainText("$185.00");
+  expect(await received()).toBe(50);
 });
 
 test("editing a credit note shows a saved tax missing from Settings", async ({ page }) => {
@@ -276,19 +317,21 @@ test("the refund form says when its amounts may be old, and why a refund was ref
   await expect(notice).toBeHidden();
 });
 
-test("an other income entry's tax follows a new amount, unless it was typed by hand", async ({
+test("an other income entry's tax follows a new amount and currency, unless typed by hand", async ({
   page,
 }) => {
   const tax = uniq("Sales Tax");
   await create(page, "taxes", { name: tax, amount: "10" });
-  for (const [recorded, saved] of [
-    ["10.00", "20.00"],
-    ["7.25", "7.25"],
+  for (const [amount, recorded, currency, changed, saved] of [
+    ["110.00", "10.00", "USD", "220.00", "20.00"],
+    ["110.00", "7.25", "USD", "220.00", "7.25"],
+    // The tax rounds differently in the new currency, which is chosen first.
+    ["13.57", "1.23", "JPY", "1357.00", "123.00"],
   ]) {
     const source = uniq("Example Shop");
     const entry = await create(page, "otherIncomes", {
       sourceName: source,
-      amount: "110.00",
+      amount,
       currencyCode: "USD",
       date: today(),
       taxes: [{ name: tax, percent: "10", amount: recorded }],
@@ -299,11 +342,14 @@ test("an other income entry's tax follows a new amount, unless it was typed by h
     await row.hover();
     await row.getByRole("button", { name: "Edit" }).click();
     const form = page.locator(".card", { hasText: "Edit Other Income" }).last();
-    await form.getByRole("textbox", { name: "Amount (USD)", exact: true }).fill("220");
+    if (currency !== "USD") await form.getByLabel("Currency").selectOption(currency);
+    await form
+      .getByRole("textbox", { name: `Amount (${currency})`, exact: true })
+      .fill(String(Number(changed)));
     await form.getByRole("button", { name: "Save", exact: true }).click();
     await expect(form).toBeHidden();
     const { data } = await api(page, "GET", `/api/resources/otherIncomes/${entry.sourceId}`);
-    expect(data.amount).toBe("220.00");
+    expect(data.amount).toBe(changed);
     expect(data.taxesJson[0].amount).toBe(saved);
   }
 });
@@ -354,4 +400,54 @@ test("every Payments list opens sorted by date, newest first (#1382)", async ({ 
   await sortedBy("Issued Date / Type");
   expect(creditUrl.searchParams.get("sort")).toBe("date_type");
   expect(creditUrl.searchParams.get("dir")).toBe("desc");
+});
+
+test("an exported payments file imports back, except credit that was applied to an invoice", async ({
+  page,
+}) => {
+  const client = await createClient(page);
+  const invoice = await createInvoice(page, client.sourceId, 100);
+  const { invoiceNumber } = await invoiceRow(page, invoice.sourceId);
+  const credit = await create(page, "creditNotes", {
+    clientSourceId: client.sourceId,
+    lines: [{ name: "Return", qty: 1, unitCost: 75 }],
+  });
+  const applied = await create(page, "payments", {
+    invoiceSourceId: invoice.sourceId,
+    creditNoteSourceId: credit.sourceId,
+    fromCredit: true,
+    amount: 75,
+    date: today(),
+    type: "Credit",
+  });
+  await api(page, "PUT", `/api/resources/payments/${applied.sourceId}`, { type: "Other" });
+  await page.goto("/payments");
+  const more = page.getByRole("button", { name: "More Actions" }).first();
+  await more.click();
+  const downloading = page.waitForEvent("download");
+  await page.getByRole("menuitem", { name: "Export Invoice Payments (CSV)" }).click();
+  const file = await (await downloading).path();
+  expect(await readFile(file, "utf-8")).toContain(`${invoiceNumber},Credit,`);
+  await api(page, "DELETE", `/api/resources/payments/${applied.sourceId}`);
+  await more.click();
+  await page.getByRole("menuitem", { name: "Import Payments (CSV)" }).click();
+  const dialog = page.getByRole("dialog", { name: "Import Invoice Payments (CSV)" });
+  const input = dialog.locator('input[type="file"]');
+  await input.setInputFiles(file);
+  await expect(
+    dialog.getByRole("cell", { name: /^"Credit" is credit applied to an invoice/ }).first(),
+  ).toBeVisible();
+  await input.setInputFiles({
+    name: "invoice-payments.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      `date,client,invoiceNumber,method,gateway,notes,amount,currency\n${today()},Acme,${invoiceNumber},Check,,,75.00,USD\n`,
+    ),
+  });
+  // Whose invoice it is, whatever name the file has.
+  await expect(dialog.getByRole("cell", { name: client.organization })).toBeVisible();
+  await dialog.getByRole("button", { name: "Import 1 payment", exact: true }).click();
+  await expect
+    .poll(async () => (await invoiceRow(page, invoice.sourceId)).outstanding)
+    .toBe("25.00");
 });

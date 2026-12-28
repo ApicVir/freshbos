@@ -136,6 +136,8 @@ export const DuplicateCheckInput = ExpenseWriteSchema.extend({
    * line yet (those are what the line can be matched to instead).
    */
   onlyUnmatchedManual: FlagField.optional(),
+  /** Also check an expense originally made from this line and since unmatched. */
+  bankTransactionSourceId: PathId.optional(),
 });
 
 /**
@@ -146,7 +148,10 @@ export const DuplicateCheckInput = ExpenseWriteSchema.extend({
 export const duplicateCheck = defineOp({
   access: "session",
   input: DuplicateCheckInput,
-  run: (ctx, { excludeSourceId, draftSourceId, onlyUnmatchedManual, ...body }) => {
+  run: (
+    ctx,
+    { excludeSourceId, draftSourceId, onlyUnmatchedManual, bankTransactionSourceId, ...body },
+  ) => {
     const preview = previewExpenseTotal(ctx.db, body);
     const draftFile = draftSourceId
       ? (
@@ -172,6 +177,7 @@ export const duplicateCheck = defineOp({
         excludeSourceId: excludeSourceId ?? null,
         excludeDraftSourceId: draftSourceId ?? null,
         onlyUnmatchedManual: Boolean(onlyUnmatchedManual),
+        bankTransactionSourceId,
       },
     );
     return { data: matches.slice(0, 5), sensitivity: duplicateSettings(ctx.db).sensitivity };
@@ -394,6 +400,8 @@ const STAFF_NAME_SQL = `COALESCE(NULLIF(TRIM(COALESCE(u.first_name, '') || ' ' |
 const EXPENSE_LIST_SELECT = `SELECT
           e.*,
           c.category AS category_name,
+          (SELECT sum(round(cast(t.tax_amount AS real) * 1000)) / 1000 FROM expense_taxes t
+            WHERE t.expense_source_id = e.source_id) AS tax_total,
           ea.source_id AS attachment_source_id,
           ea.file_source_id AS file_source_id,
           f.original_filename,

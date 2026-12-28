@@ -2,10 +2,11 @@
 import { splitExpenseTotal } from "../../shared/expense-tax";
 import {
   fromThousandths,
+  moneyAmountProblem,
   storedMoney,
   toThousandths,
-  withoutThousandsCommas,
 } from "../../shared/money";
+import type { CsvField, CsvRow } from "../../shared/csv-import";
 
 /**
  * FreshBooks' income types: "choose from these income types: Advertising & Affiliate Income,
@@ -78,6 +79,11 @@ export function categoryForSource(
 
 export type OtherIncomeTax = { name: string; percent: string | null; amount: string };
 
+/** A 0% tax, not one without a rate. It is kept with no amount: the Sales Tax Summary counts it. */
+export function isZeroRate(percent: unknown): boolean {
+  return percent != null && String(percent).trim() !== "" && Number(percent) === 0;
+}
+
 /** The taxes stored on an entry (`taxesJson`, or FreshBooks' `taxes`), as the form edits them. */
 export function otherIncomeTaxesOf(value: unknown): OtherIncomeTax[] {
   let list = value;
@@ -98,8 +104,8 @@ export function otherIncomeTaxesOf(value: unknown): OtherIncomeTax[] {
         ? (rawAmount as { amount?: unknown }).amount
         : rawAmount,
     );
-    if (!Number.isFinite(amount) || amount === 0) return [];
     const percent = r.percent ?? r.rate ?? r.taxPercent;
+    if (!Number.isFinite(amount) || (amount === 0 && !isZeroRate(percent))) return [];
     return [
       {
         name: String(r.name ?? r.taxName ?? "Tax").trim() || "Tax",
@@ -115,24 +121,37 @@ export function otherIncomeTaxesOf(value: unknown): OtherIncomeTax[] {
 /**
  * The tax each of an entry's (up to two) taxes gives on its amount, which includes them: the
  * taxes are taken out of it as an expense's are (taxesInsideTotalMinor), so a 114.45
- * entry at 5% GST plus 9% compound QST gives 5.00 and 9.45. Null for a slot with no rate.
+ * entry at 5% GST plus 9% compound QST gives 5.00 and 9.45. A tax typed by hand, or without a rate,
+ * comes out of the amount first. Null for a slot with no rate.
  */
 export function otherIncomeSuggestedTaxes(
   amount: number | null,
-  slots: ReadonlyArray<{ name: string; percent: string | null }>,
+  slots: ReadonlyArray<{ name: string; percent: string | null; amount?: string }>,
   isCompound: (taxName: string) => boolean,
   currency?: string | null,
 ): Array<string | null> {
+  if (amount === null || amount <= 0) return slots.map(() => null);
   const used = slots.filter((s) => s.name);
-  if (amount === null || amount <= 0 || used.length === 0) return slots.map(() => null);
-  const rated = used.map((s) => ({ name: s.name, percent: s.percent, amount: 0 }));
-  // In the currency's decimals: 3 for KWD and the other three-decimal currencies (#481).
-  const split = splitExpenseTotal(amount, rated, isCompound, currency).taxes;
-  let i = 0;
+  const hasRate = (s: (typeof slots)[number]) => Number(s.percent) > 0;
+  /** What a slot's rate gives; `typed` keeps the amounts in the other slots as they are. */
+  const given = (own: (typeof slots)[number], typed: boolean) =>
+    // In the currency's decimals: 3 for KWD and the other three-decimal currencies (#481).
+    splitExpenseTotal(
+      amount,
+      used.map((s) =>
+        s !== own && s.amount?.trim() && (typed || !hasRate(s))
+          ? { name: s.name, percent: null, amount: s.amount }
+          : { name: s.name, percent: s.percent, amount: 0 },
+      ),
+      isCompound,
+      currency,
+    ).taxes[used.indexOf(own)].amount;
   return slots.map((s) => {
-    if (!s.name) return null;
-    const t = split[i++];
-    return Number(s.percent) > 0 ? t.amount : null;
+    if (s.name && isZeroRate(s.percent)) return storedMoney(0, currency);
+    if (!s.name || !hasRate(s)) return null;
+    // Two saved taxes that both follow their rates are worked out together, so each still matches.
+    const together = given(s, false);
+    return s.amount?.trim() && Number(s.amount) === Number(together) ? together : given(s, true);
   });
 }
 
@@ -155,6 +174,20 @@ export function taxSlotsForNewAmount<S extends { amount: string; manual?: boolea
   });
 }
 
+export type TaxSlot = { name: string; percent: string | null; amount: string; manual?: boolean };
+
+export function editIncomeTax(
+  slots: TaxSlot[],
+  suggested: ReadonlyArray<string | null>,
+  index: number,
+  patch: Partial<TaxSlot>,
+) {
+  // Identify the automatic tax before the edit changes what its rate would give.
+  const next = taxSlotsForNewAmount(slots, suggested);
+  next[index] = { ...slots[index], ...patch };
+  return next;
+}
+
 /** The columns Payments → Other Income exports, and the import reads back (with a few aliases). */
 export const OTHER_INCOME_CSV_COLUMNS = [
   "date",
@@ -170,95 +203,125 @@ export const OTHER_INCOME_CSV_COLUMNS = [
   "currency",
 ] as const;
 
-export type OtherIncomeImportRow = {
-  sourceName: string;
-  categoryName: string;
-  clientSourceId: string | null;
-  paymentType: string;
-  date: string;
-  amount: string;
-  currencyCode: string;
-  taxes: OtherIncomeTax[];
-  note: string;
+type OtherIncomeCsvField = (typeof OTHER_INCOME_CSV_COLUMNS)[number];
+
+export const OTHER_INCOME_CSV_FIELDS: Array<CsvField<OtherIncomeCsvField>> = [
+  { key: "date", label: "Date", aliases: ["date", "date received"], type: "date", required: true },
+  {
+    key: "source",
+    label: "Source",
+    aliases: ["source", "source name", "income source"],
+    required: true,
+  },
+  { key: "amount", label: "Amount", aliases: ["amount", "total"], type: "amount", required: true },
+  { key: "category", label: "Category", aliases: ["category", "income type"] },
+  { key: "client", label: "Client", aliases: ["client", "client name"] },
+  { key: "method", label: "Method", aliases: ["method", "payment method", "payment type"] },
+  { key: "notes", label: "Notes", aliases: ["notes", "note", "description"] },
+  // Two taxes stand in one cell: "Tax A; Tax B", "5; 10" and "5.00; 10.00".
+  { key: "taxName", label: "Tax name", aliases: ["tax name"] },
+  {
+    key: "taxPercent",
+    label: "Tax percent",
+    aliases: ["tax percent", "tax rate"],
+    type: "percent",
+    list: true,
+  },
+  {
+    key: "taxAmount",
+    label: "Tax amount",
+    aliases: ["tax amount", "tax"],
+    type: "amount",
+    list: true,
+  },
+  {
+    key: "currency",
+    label: "Currency",
+    aliases: ["currency", "currency code"],
+    type: "currency",
+    required: true,
+  },
+];
+
+export type PlannedOtherIncome = {
+  line: number;
+  problem?: string;
+  /** For POST /api/resources/otherIncomes. */
+  body: {
+    sourceName: string;
+    categoryName: string;
+    clientSourceId: string | null;
+    paymentType: string;
+    date: string;
+    amount: string;
+    currencyCode: string;
+    taxes: OtherIncomeTax[];
+    note: string;
+  };
 };
 
 /**
- * Reads other income from CSV rows (FreshBooks points to CSV import for bulk entries). Every row is
- * checked before anything is imported: a date (YYYY-MM-DD), a source, an amount above zero, a
- * known client when one is named, and tax no larger than the amount.
+ * Other income from a file (FreshBooks points to CSV import for bulk entries): an amount above zero,
+ * a known client when one is named, and an amount for every tax, together no larger than the entry's.
  */
-export function parseOtherIncomeCsv(
-  parsed: Array<Record<string, string>>,
-  opts: { baseCurrency: string; clients: Array<{ sourceId: string; name: string }> },
-): { rows: OtherIncomeImportRow[]; problems: string[] } {
-  const col = (r: Record<string, string>, ...names: string[]) => {
-    for (const k of Object.keys(r)) {
+export function planOtherIncomeImport(
+  rows: Array<CsvRow<OtherIncomeCsvField>>,
+  clients: Array<{ sourceId: string; name: string }>,
+): PlannedOtherIncome[] {
+  const clientsNamed = (name: string) =>
+    clients.filter((c) => c.name.trim().toLowerCase() === name.toLowerCase());
+  const list = (text: string) => (text ? text.split(";").map((part) => part.trim()) : []);
+  return rows.map(({ line, values: v, problems }) => {
+    const why = [...problems];
+    const { currency } = v;
+    const amount = Number(v.amount);
+    if (v.amount && amount <= 0) why.push("The amount must be more than zero");
+    const amountProblem = v.amount && currency ? moneyAmountProblem(amount, currency) : null;
+    if (amountProblem) why.push(amountProblem);
+    const named = v.client ? clientsNamed(v.client) : [];
+    const clientSourceId = named[0]?.sourceId ?? null;
+    if (v.client && !clientSourceId) why.push(`No client named "${v.client}"`);
+    if (named.length > 1)
+      why.push(
+        `More than one client is named "${v.client}": in BosBooks, give each its own name, then import again`,
+      );
+
+    const [names, percents, amounts] = [v.taxName, v.taxPercent, v.taxAmount].map(list);
+    const taxes: OtherIncomeTax[] = [];
+    // A list with a part that can't be read is said already, and leaves that part empty.
+    if (!problems.length) {
       if (
-        names.includes(
-          k
-            .trim()
-            .toLowerCase()
-            .replaceAll(/[\s_]+/g, " "),
-        )
+        Math.max(names.length, percents.length) > amounts.length ||
+        (amounts.length > 1 && amounts.includes(""))
       )
-        return String(r[k] ?? "").trim();
+        why.push("Give an amount for each tax, like 5.00; 10.00");
+      amounts.forEach((text, i) => {
+        const tax = Number(text);
+        const percent = percents[i] || null;
+        const taxProblem = moneyAmountProblem(tax, currency);
+        if (taxProblem) why.push(`Tax: ${taxProblem}`);
+        if (tax < 0) why.push("A tax can't be less than zero");
+        if (tax > 0 || (names[i] && isZeroRate(percent)))
+          taxes.push({ name: names[i] || "Tax", percent, amount: storedMoney(tax, currency) });
+      });
+      const total = amounts.reduce((sum, text) => sum + toThousandths(Number(text)), 0);
+      if (total > toThousandths(amount))
+        why.push("The tax can't be more than the amount, which includes it");
     }
-    return "";
-  };
-  const money = (text: string): number | null => {
-    const digits = withoutThousandsCommas(text.replaceAll(/[$€£\s]/g, ""));
-    if (!digits) return null;
-    const v = Number(digits);
-    return Number.isFinite(v) ? v : null;
-  };
-  const clientByName = new Map(opts.clients.map((c) => [c.name.trim().toLowerCase(), c.sourceId]));
-  const rows: OtherIncomeImportRow[] = [];
-  const problems: string[] = [];
-  parsed.forEach((r, idx) => {
-    const line = idx + 2;
-    const date = col(r, "date", "date received");
-    const source = col(r, "source", "source name", "income source");
-    const amountText = col(r, "amount", "total");
-    if (!date && !source && !amountText) return; // blank line
-    const before = problems.length;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) problems.push(`Line ${line}: date must be YYYY-MM-DD`);
-    if (!source) problems.push(`Line ${line}: missing source`);
-    const amount = money(amountText);
-    if (amount === null || amount <= 0)
-      problems.push(`Line ${line}: amount must be a number greater than zero`);
-    const clientName = col(r, "client", "client name");
-    const clientSourceId = clientName ? (clientByName.get(clientName.toLowerCase()) ?? null) : null;
-    if (clientName && !clientSourceId)
-      problems.push(`Line ${line}: no client named "${clientName}"`);
-    const currency = (col(r, "currency", "currency code") || opts.baseCurrency).toUpperCase();
-    if (!/^[A-Z]{3}$/.test(currency))
-      problems.push(`Line ${line}: currency must be a three-letter code, such as USD`);
-    const taxText = col(r, "taxamount", "tax amount", "tax");
-    const taxAmount = money(taxText);
-    if (taxText && taxAmount === null) problems.push(`Line ${line}: tax amount must be a number`);
-    const taxName = col(r, "taxname", "tax name") || (taxAmount ? "Tax" : "");
-    const taxPercent = col(r, "taxpercent", "tax percent", "tax rate") || null;
-    const taxes: OtherIncomeTax[] =
-      taxAmount && taxAmount > 0
-        ? [{ name: taxName, percent: taxPercent, amount: storedMoney(taxAmount, currency) }]
-        : [];
-    if (taxAmount !== null && taxAmount < 0)
-      problems.push(`Line ${line}: tax amount must be zero or more`);
-    if (amount !== null && taxAmount && taxAmount > amount)
-      problems.push(`Line ${line}: the tax can't be more than the amount, which includes it`);
-    if (problems.length > before || amount === null) return;
-    rows.push({
-      sourceName: source,
-      categoryName: col(r, "category", "income type") || DEFAULT_OTHER_INCOME_CATEGORY,
-      clientSourceId,
-      paymentType: col(r, "method", "payment method", "payment type") || "Bank Transfer",
-      date,
-      amount: storedMoney(amount, currency),
-      currencyCode: currency,
-      taxes,
-      note: col(r, "notes", "note", "description"),
-    });
+    return {
+      line,
+      problem: why.join("; ") || undefined,
+      body: {
+        sourceName: v.source,
+        categoryName: v.category || DEFAULT_OTHER_INCOME_CATEGORY,
+        clientSourceId,
+        paymentType: v.method || "Bank Transfer",
+        date: v.date,
+        amount: v.amount && currency ? storedMoney(amount, currency) : "",
+        currencyCode: currency,
+        taxes,
+        note: v.notes,
+      },
+    };
   });
-  if (parsed.length === 0) problems.push("No rows found in the CSV");
-  return { rows, problems };
 }

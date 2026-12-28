@@ -351,7 +351,7 @@ describe("over-precision amounts (#717)", () => {
       organization: "Dune Studio",
       currencyCode: "KWD",
     }) as { sourceId: string };
-    const change = (currencyCode: string) =>
+    const change = (currencyCode: string | null) =>
       updateTypedResource(db, "clients", client.sourceId, { currencyCode });
     for (const field of ["fixedPriceAmount", "rateAmount"]) {
       const project = createTypedResource(db, "projects", {
@@ -364,6 +364,7 @@ describe("over-precision amounts (#717)", () => {
       updateTypedResource(db, "projects", project.sourceId, { [field]: "12" });
     }
     expect(change("JPY")).toMatchObject({ currencyCode: "JPY" });
+    expect(change(null)).toMatchObject({ currencyCode: null, rawJson: { currency_code: "KWD" } });
   });
 
   it("refuses fractional whole-unit rates and currency changes on items, services, serviceRates, tasks, projects and clients", () => {

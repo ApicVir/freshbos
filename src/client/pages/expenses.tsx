@@ -72,7 +72,7 @@ import { CameraCaptureButton } from "../components/camera-capture";
 import { useToast } from "../components/toast";
 import { useCanRequest } from "../lib/can";
 import { useMediaQuery } from "../lib/use-media-query";
-import { exportCsv, parseCsv, readFileText } from "../lib/csv";
+import { exportCsv } from "../lib/csv";
 import { defaultCurrency, formatDate, money, moneyWithCode } from "../lib/format";
 import { validateExpenseListSearch } from "../lib/expense-search";
 import type { ExpenseListSearch } from "../lib/expense-search";
@@ -82,19 +82,8 @@ import { billListStatus } from "../../shared/bill-list";
 import type { BillLike } from "../../shared/bill-list";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { fromMinor, toMinor } from "../../shared/business";
-import {
-  currencyMinor,
-  formatCurrencyMinor,
-  moneyText,
-  roundMinorToCurrency,
-  settleAmountText,
-  storedMoney,
-} from "../../shared/money";
-import {
-  canonicalUncategorized,
-  isUncategorizedName,
-  UNCATEGORIZED_LABEL,
-} from "../../shared/uncategorized";
+import { formatCurrencyMinor, moneyText, settleAmountText, storedMoney } from "../../shared/money";
+import { isUncategorizedName, UNCATEGORIZED_LABEL } from "../../shared/uncategorized";
 import {
   COGS_GROUP,
   FRESHBOOKS_EXPENSE_CATEGORIES,
@@ -108,7 +97,6 @@ import {
 } from "../components/expense-category-picker";
 import type { RawExpenseCategoryRow } from "../components/expense-category-picker";
 import { expenseTaxesForEntry, splitExpenseTotal } from "../../shared/expense-tax";
-import { invalidDateMessage, isRealIsoDate } from "../../shared/iso-date";
 import { compoundTaxLookup } from "../../shared/document-math";
 import {
   clientForProject,
@@ -153,8 +141,6 @@ import {
   SENSITIVITY_RULES,
 } from "../../shared/expense-duplicates";
 import type { DuplicateSensitivity } from "../../shared/expense-duplicates";
-import { checkImportRows } from "./expense-import-duplicates";
-import type { ImportRowCheck } from "./expense-import-duplicates";
 import { BulkEditExpensesModal, bulkUpdateExpenses, MAX_BULK_EXPENSES } from "./expense-bulk-edit";
 import type { BulkEditMode } from "./expense-bulk-edit";
 import { MarkAsBillPaymentModal } from "./expense-bill-payment";
@@ -174,6 +160,7 @@ import { inlineExpenseBody } from "./expense-inline-body";
 import { DecimalInput } from "../components/decimal-input";
 import { DialogBox, ModalBackdrop } from "../components/form-bits";
 import { DatePicker } from "../components/date-input";
+import { ImportExpensesWindow } from "./csv-imports";
 
 // ─── Local Types & Hooks for Expenses / Files ────────────────────────────────
 
@@ -356,7 +343,9 @@ function categoryIconProps(items: ExpenseCategoryItem[], id: string) {
   };
 }
 
-function expTaxAmount(e: ExpenseRow): number {
+/** The tax saved with the expense. Its raw copy can have only the rates (a FreshBooks import). */
+export function expTaxAmount(e: ExpenseRow): number {
+  if (e.tax_total != null) return e.tax_total;
   const raw = parseRaw(e);
   let total = 0;
   const t1 = raw.taxAmount1 as { amount?: string | number } | undefined;
@@ -2493,17 +2482,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
       )}
 
       {/* Import CSV Modal */}
-      {showImportModal && (
-        <ImportExpensesCsvModal
-          onClose={() => setShowImportModal(false)}
-          onImported={async (count) => {
-            await qc.invalidateQueries({ queryKey: ["expenses"] });
-            await invalidateFinancialViews(qc);
-            toast(`Imported ${count} expense(s) from CSV`, "success");
-            setShowImportModal(false);
-          }}
-        />
-      )}
+      {showImportModal && <ImportExpensesWindow onClose={() => setShowImportModal(false)} />}
 
       {/* Review an emailed receipt (a draft, not yet in the books) */}
       {reviewDraft && (
@@ -3488,416 +3467,6 @@ function DuplicateExpensesModal({
             </div>
           ))
         )}
-      </div>
-    </LocalModal>
-  );
-}
-
-// ─── Import Expenses CSV Modal ───────────────────────────────────────────────
-
-function ImportExpensesCsvModal({
-  onClose,
-  onImported,
-}: {
-  onClose: () => void;
-  onImported: (count: number) => void;
-}) {
-  const createExpense = useCreateResource("expenses");
-  const categoriesQuery = useResourceList<GenericRow>("expenseCategories");
-  const today = useToday();
-  const baseCurrency = useBaseCurrency();
-  const [csvText, setCsvText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [errors, setErrors] = useState<string[]>([]);
-
-  const categoryIdByName = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const c of categoriesQuery.data ?? []) {
-      const raw = parseRaw(c);
-      const name = String(c.title ?? raw.category ?? raw.name ?? "")
-        .trim()
-        .toLowerCase();
-      if (name && c.sourceId) m.set(name, String(c.sourceId));
-    }
-    return m;
-  }, [categoriesQuery.data]);
-  const categoryNameById = useMemo(
-    () =>
-      new Map(
-        (categoriesQuery.data ?? []).map((c) => {
-          const raw = parseRaw(c);
-          return [String(c.sourceId), String(c.title ?? raw.category ?? raw.name ?? "").trim()];
-        }),
-      ),
-    [categoriesQuery.data],
-  );
-  const uncategorizedId = useMemo(() => {
-    const canonical = canonicalUncategorized(
-      (categoriesQuery.data ?? []).map((c) => ({
-        sourceId: String(c.sourceId ?? ""),
-        category: String(c.title ?? parseRaw(c).category ?? parseRaw(c).name ?? ""),
-        visibilityState: (c as { visibilityState?: number | null }).visibilityState ?? 0,
-      })),
-    );
-    return canonical?.sourceId || null;
-  }, [categoriesQuery.data]);
-
-  // Step 2: the rows to import, each with its duplicate check and whether it is ticked.
-  const [preview, setPreview] = useState<{
-    rows: Array<Record<string, unknown>>;
-    checks: ImportRowCheck[] | null;
-    include: boolean[];
-    sensitivity: DuplicateSensitivity | null;
-    checkFailed: boolean;
-  } | null>(null);
-
-  async function handlePreview() {
-    // Columns are matched by header name, and quoted values may contain commas.
-    let rows: Array<Record<string, string>>;
-    try {
-      rows = parseCsv(csvText).map((r) => {
-        const lower: Record<string, string> = {};
-        for (const [k, v] of Object.entries(r)) lower[k.trim().toLowerCase()] = v;
-        return lower;
-      });
-    } catch (e) {
-      setErrors([`Couldn't read the CSV: ${e instanceof Error ? e.message : String(e)}`]);
-      return;
-    }
-    if (rows.length === 0) {
-      setErrors(["Add a header row and at least one expense row."]);
-      return;
-    }
-    // Validate everything before creating anything.
-    const problems: string[] = [];
-    const valid: Array<Record<string, unknown>> = [];
-    rows.forEach((r, i) => {
-      const line = i + 2;
-      const vendor = (r.vendor ?? r.merchant ?? "").trim();
-      const date = (r.date ?? "").trim() || today;
-      const currency = (r.currency ?? "").trim().toUpperCase() || baseCurrency;
-      // Rounded to what the currency holds before the "positive" check (#687): 0.01 JPY is ¥0.
-      const parsedAmount = parseAmount(r.amount);
-      const amount =
-        parsedAmount === null
-          ? null
-          : Number(
-              formatCurrencyMinor(
-                roundMinorToCurrency(currencyMinor(parsedAmount, currency), currency),
-                currency,
-              ),
-            );
-      if (!vendor) problems.push(`Line ${line}: missing vendor`);
-      if (amount === null || amount <= 0)
-        problems.push(`Line ${line}: amount must be a positive number`);
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) problems.push(`Line ${line}: date must be YYYY-MM-DD`);
-      else if (!isRealIsoDate(date)) problems.push(`Line ${line}: ${invalidDateMessage(date)}`);
-      if (!/^[A-Z]{3}$/.test(currency))
-        problems.push(`Line ${line}: currency must be a 3-letter code`);
-      const catName = (r.category ?? "").trim();
-      // Every Uncategorized spelling is the one Uncategorized Expenses category (#687), or none.
-      const catId = !catName
-        ? undefined
-        : isUncategorizedName(catName)
-          ? (uncategorizedId ?? "")
-          : categoryIdByName.get(catName.toLowerCase());
-      if (catName && catId === undefined)
-        problems.push(`Line ${line}: unknown category "${catName}"`);
-      valid.push({
-        date,
-        vendor,
-        title: vendor,
-        ...(catId
-          ? {
-              categorySourceId: catId,
-              category_source_id: catId,
-              category_name: categoryNameById.get(catId) ?? catName,
-            }
-          : {}),
-        amount,
-        currency_code: currency,
-        currencyCode: currency,
-        notes: (r.notes ?? r.description ?? "").trim(),
-        from_bulk_import: 1,
-        // The row's own, so it stays with the row whichever others are ticked.
-        [CLIENT_REQUEST_ID_KEY]: newRequestId(),
-      });
-    });
-    if (problems.length > 0) {
-      setErrors(problems);
-      return;
-    }
-    setErrors([]);
-    setBusy(true);
-    // The same duplicate check as every other way of adding an expense (#301, #338): against the
-    // books and against the rows above in this file. A failed check never blocks the import.
-    try {
-      const { checks, sensitivity } = await checkImportRows(
-        valid.map((b) => ({
-          date: String(b.date),
-          amount: Number(b.amount),
-          amountMinor: toMinor(Number(b.amount), 3),
-          currency: String(b.currencyCode),
-          vendor: String(b.vendor),
-        })),
-      );
-      setPreview({
-        rows: valid,
-        checks,
-        include: checks.map((c) => !c.skipByDefault),
-        sensitivity,
-        checkFailed: false,
-      });
-    } catch {
-      setPreview({
-        rows: valid,
-        checks: null,
-        include: valid.map(() => true),
-        sensitivity: null,
-        checkFailed: true,
-      });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleImport() {
-    if (!preview) return;
-    const chosen = preview.rows.filter((_, i) => preview.include[i]);
-    if (chosen.length === 0) {
-      setErrors(["Tick at least one row to import."]);
-      return;
-    }
-    setErrors([]);
-    setBusy(true);
-    let count = 0;
-    try {
-      for (const body of chosen) {
-        await createExpense.mutateAsync(body);
-        count++;
-      }
-      onImported(count);
-    } catch (err) {
-      setErrors([
-        `Stopped after importing ${count} of ${chosen.length} rows: ${(err as Error).message}`,
-        "Press Import to try again: rows already imported aren't added twice.",
-      ]);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const flagged = preview?.checks?.filter((c) => c.score > 0).length ?? 0;
-  const chosenCount = preview?.include.filter(Boolean).length ?? 0;
-  const setIncluded = (pick: (check: ImportRowCheck | null, i: number) => boolean) =>
-    setPreview((p) =>
-      p ? { ...p, include: p.rows.map((_, i) => pick(p.checks?.[i] ?? null, i)) } : p,
-    );
-
-  const errorList = errors.length > 0 && (
-    <ul
-      style={{
-        color: "var(--danger)",
-        fontSize: 12.5,
-        margin: "8px 0 0",
-        paddingLeft: 18,
-      }}
-    >
-      {errors.slice(0, 20).map((er) => (
-        <li key={er}>{er}</li>
-      ))}
-      {errors.length > 20 && <li>…and {errors.length - 20} more</li>}
-    </ul>
-  );
-
-  if (preview) {
-    return (
-      <LocalModal
-        title="Import Expenses from CSV"
-        onClose={onClose}
-        wide
-        footer={
-          <>
-            <button className="btn" disabled={busy} onClick={() => setPreview(null)}>
-              Back
-            </button>
-            <button
-              className="btn primary"
-              disabled={busy || chosenCount === 0}
-              onClick={handleImport}
-            >
-              {busy
-                ? "Importing..."
-                : `Import ${chosenCount} Expense${chosenCount === 1 ? "" : "s"}`}
-            </button>
-          </>
-        }
-      >
-        <div style={{ fontSize: 13, marginBottom: 10 }} role="status">
-          {preview.checkFailed ? (
-            <span style={{ color: "var(--danger)" }}>
-              Couldn&apos;t check these rows for duplicates. Look them over before importing.
-            </span>
-          ) : preview.sensitivity === "off" ? (
-            <span className="muted">
-              Duplicate detection is off (Settings → Expenses), so rows aren&apos;t checked.
-            </span>
-          ) : flagged === 0 ? (
-            <span>
-              {preview.rows.length} row{preview.rows.length === 1 ? "" : "s"}. None look like
-              expenses you already have.
-            </span>
-          ) : (
-            <span>
-              {preview.rows.length} rows. <strong>{flagged}</strong> look like duplicates; the ones
-              that almost certainly are start unticked, so they&apos;re skipped. Tick a row to
-              import it anyway.
-            </span>
-          )}
-        </div>
-        {flagged > 0 && (
-          <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
-            <button
-              type="button"
-              className="btn sm"
-              onClick={() => setIncluded((c) => !(c && c.score > 0))}
-            >
-              Skip all likely duplicates
-            </button>
-            <button type="button" className="btn sm" onClick={() => setIncluded(() => true)}>
-              Import all rows
-            </button>
-          </div>
-        )}
-        <div style={{ maxHeight: 420, overflow: "auto" }}>
-          <table className="table" style={{ width: "100%", fontSize: 12.5 }}>
-            <thead>
-              <tr>
-                <th style={{ width: 60 }}>Import</th>
-                <th>Line</th>
-                <th>Date</th>
-                <th>Vendor</th>
-                <th style={{ textAlign: "right" }}>Amount</th>
-                <th>Possible duplicate</th>
-              </tr>
-            </thead>
-            <tbody>
-              {preview.rows.map((row, i) => {
-                const check = preview.checks?.[i] ?? null;
-                const hit = check?.book[0];
-                const useFile = check?.inFile && (!hit || check.inFile.score > (hit.score ?? 0));
-                return (
-                  <tr
-                    key={i}
-                    style={check?.score ? { background: "var(--warning-bg)" } : undefined}
-                  >
-                    <td>
-                      <input
-                        type="checkbox"
-                        aria-label={`Import line ${i + 2}`}
-                        checked={preview.include[i]}
-                        onChange={(e) => {
-                          const on = e.target.checked;
-                          setPreview((p) =>
-                            p ? { ...p, include: p.include.map((v, j) => (j === i ? on : v)) } : p,
-                          );
-                        }}
-                      />
-                    </td>
-                    <td>{i + 2}</td>
-                    <td>{formatDate(String(row.date))}</td>
-                    <td>{String(row.vendor)}</td>
-                    <td style={{ textAlign: "right" }}>
-                      {money(Number(row.amount), String(row.currencyCode))}
-                    </td>
-                    <td>
-                      {!check || check.score === 0 ? (
-                        <span className="muted">—</span>
-                      ) : useFile && check.inFile ? (
-                        <>
-                          <strong>Same as line {check.inFile.index + 2} in this file</strong>
-                          <div className="muted">
-                            {duplicateReasonsText(check.inFile.reasons)} ({check.inFile.score}%
-                            match)
-                          </div>
-                        </>
-                      ) : hit ? (
-                        <>
-                          <strong>{duplicateHitHeadline(hit)}</strong>
-                          <div className="muted">
-                            {hit.kind === "draft" ? "A receipt waiting for review · " : ""}
-                            {duplicateReasonsText(hit.reasons)} ({hit.score}% match)
-                          </div>
-                        </>
-                      ) : null}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-        {errorList}
-      </LocalModal>
-    );
-  }
-
-  return (
-    <LocalModal
-      title="Import Expenses from CSV"
-      onClose={onClose}
-      wide
-      footer={
-        <>
-          <button className="btn" onClick={onClose}>
-            Cancel
-          </button>
-          <button
-            className="btn primary"
-            disabled={busy || !csvText.trim()}
-            onClick={handlePreview}
-          >
-            {busy ? "Checking..." : "Preview Import"}
-          </button>
-        </>
-      }
-    >
-      <div className="field">
-        <label htmlFor="expense-import-csv">
-          Upload CSV File or Paste Rows (columns: date, vendor, category, amount, currency, notes)
-        </label>
-        <FileButton
-          accept=".csv,text/csv"
-          text="Choose CSV file"
-          onFile={async (f) => {
-            if (!f) return;
-            try {
-              setCsvText(await readFileText(f));
-            } catch (err) {
-              setErrors([
-                `Couldn't read "${f.name}": ${err instanceof Error ? err.message : String(err)}`,
-              ]);
-            }
-          }}
-        />
-        <textarea
-          id="expense-import-csv"
-          className="textarea"
-          rows={7}
-          value={csvText}
-          placeholder={
-            "date,vendor,category,amount,currency,notes\nYYYY-MM-DD,Acme Inc.,Office Expenses,25.00," +
-            baseCurrency +
-            ",Monthly plan"
-          }
-          onChange={(e) => setCsvText(e.target.value)}
-          style={{ fontFamily: "monospace", fontSize: 12.5, marginTop: 10 }}
-        />
-        <p className="muted" style={{ fontSize: 12, margin: "6px 0 0" }}>
-          Before anything is imported, each row is checked against your expenses and the rows above
-          it, and likely duplicates are marked.
-        </p>
-        {errorList}
       </div>
     </LocalModal>
   );

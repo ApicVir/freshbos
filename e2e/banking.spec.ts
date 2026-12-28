@@ -104,7 +104,7 @@ test("a statement CSV is imported into a bank account, and importing it again sk
     `${today(-1)},${charge},-105.25`,
   ].join("\n");
 
-  const importCsv = async () => {
+  const importCsv = async (sign: string) => {
     await page.goto("/banking");
     await page.getByRole("button", { name: "Import Statement" }).first().click();
     const dialog = page.getByRole("dialog", { name: "Import Bank Statement" });
@@ -116,18 +116,21 @@ test("a statement CSV is imported into a bank account, and importing it again sk
       mimeType: "text/csv",
       buffer: Buffer.from(csv),
     });
-    await expect(dialog).toContainText("statement.csv");
-    await dialog.getByRole("button", { name: "Preview" }).click();
+    // Nothing in the file says which way a positive amount goes.
+    await expect(dialog.getByRole("alert")).toHaveText(
+      "Still to choose: whether a positive amount is money in or money out.",
+    );
+    await expect(dialog.getByRole("button", { name: /^Import \d/ })).toBeDisabled();
+    await dialog.getByLabel("A positive amount is").selectOption(sign);
     return dialog;
   };
 
-  const dialog = await importCsv();
-  // A signed Amount column: positive is money in.
-  await expect(dialog.getByRole("row").filter({ hasText: deposit })).toContainText("Money in");
-  await expect(dialog.getByRole("row").filter({ hasText: charge })).toContainText("Money out");
-  await dialog.getByRole("button", { name: "Import 2 transaction(s)" }).click();
-  await expect(dialog).toBeHidden();
-  await expect(page.getByText("Imported 2 transaction(s)").first()).toBeVisible();
+  const dialog = await importCsv("positive-in");
+  await expect(dialog.getByRole("row").filter({ hasText: deposit })).toContainText("Money in $660");
+  await expect(dialog.getByRole("row").filter({ hasText: charge })).toContainText("Money out $105");
+  await dialog.getByRole("button", { name: "Import 2 transactions" }).click();
+  await expect(dialog.getByText("Imported 2 transactions.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Done" }).click();
 
   const lines = async () =>
     (
@@ -141,20 +144,66 @@ test("a statement CSV is imported into a bank account, and importing it again sk
   expect(Object.values(byMerchant).sort((a, b) => a - b)).toEqual([-660, 105.25]);
 
   // The same file again: both rows are already there, so there's nothing to import.
-  const again = await importCsv();
-  await expect(again.getByRole("button", { name: "Import 0 transaction(s)" })).toBeDisabled();
+  const again = await importCsv("positive-in");
+  await expect(again.getByText("0 ready, 2 already in BosBooks.")).toBeVisible();
+  await expect(again.getByRole("button", { name: "Import 0 transactions" })).toBeDisabled();
 
   // Read with the other plus/minus choice, both rows count as new: say what importing them does.
   const warning = again.getByText(
     /matches a transaction already on this account with money in and money out the other way around/,
   );
   await expect(warning).toBeHidden();
-  await again.getByRole("button", { name: /Detect automatically/ }).click();
-  await page.getByRole("option", { name: "Positive is money out (some cards)" }).click();
-  await expect(again.getByRole("button", { name: "Import 2 transaction(s)" })).toBeEnabled();
+  await again.getByLabel("A positive amount is").selectOption("positive-out");
+  await expect(again.getByRole("button", { name: "Import 2 transactions" })).toBeEnabled();
   await expect(warning).toBeVisible();
   await again.getByRole("button", { name: "Cancel" }).click();
   expect(await lines()).toHaveLength(2);
+});
+
+test("a charge whose expense was deleted can be booked again on the Banking page", async ({
+  page,
+}) => {
+  const accountName = uniq("Released Checking");
+  const bank = await create(page, "bankConnections", {
+    institutionName: "Example Bank",
+    accountName,
+  });
+  const charge = uniq("Northwind Supplies");
+  const line = async () =>
+    (
+      (await api(page, "GET", "/api/resources/bankTransactions")).data as Array<Record<string, any>>
+    ).find((t) => t.bankConnectionSourceId === bank.sourceId);
+  // The import books the charge as an expense.
+  await api(page, "POST", "/api/banking/import-statement", {
+    bankConnectionSourceId: bank.sourceId,
+    filename: "statement.csv",
+    content: `Date,Description,Amount\n${today()},${charge},-105.25`,
+  });
+  const { sourceId, matchedExpenseSourceId: expenseSourceId } = (await line())!;
+  expect(expenseSourceId).toBeTruthy();
+  await page.goto("/banking");
+  const card = page.locator("section.card").filter({ hasText: accountName });
+  await card.getByRole("button", { name: "Show transactions" }).click();
+  const row = card.getByRole("row", { name: new RegExp(charge) });
+  await expect(row.getByRole("link", { name: "Matched" })).toBeVisible();
+
+  // Unmatch keeps the original expense. Offer to match it again before booking a second one.
+  await api(page, "POST", `/api/banking/transactions/${encodeURIComponent(sourceId)}/unmatch`);
+  await page.reload();
+  await card.getByRole("button", { name: "Show transactions" }).click();
+  await expect(row).toContainText("No longer matched");
+  await row.getByRole("button", { name: /^Create expense/ }).click();
+  await page.getByRole("button", { name: "Match to it" }).click();
+  await expect(row.getByRole("link", { name: "Matched" })).toBeVisible();
+  expect((await line())!.matchedExpenseSourceId).toBe(expenseSourceId);
+
+  await api(page, "DELETE", `/api/expenses/${expenseSourceId}`);
+  await page.reload();
+  await card.getByRole("button", { name: "Show transactions" }).click();
+  await expect(row.getByRole("button", { name: /^Create expense/ })).toBeVisible();
+  await expect(row.getByRole("link", { name: "Matched" })).toBeHidden();
+  await row.getByRole("button", { name: /^Create expense/ }).click();
+  await expect(page.getByRole("dialog", { name: "Create expense" })).toBeVisible();
 });
 
 test("a row that is there with day and month swapped is imported only when its switch is on", async ({
@@ -165,6 +214,12 @@ test("a row that is there with day and month swapped is imported only when its s
     institutionName: "Example Bank",
     accountName,
     accountType: "checking",
+    status: "manual",
+    provider: "manual",
+  });
+  await create(page, "bankConnections", {
+    institutionName: "Example Bank",
+    accountName: `Second ${accountName}`,
     status: "manual",
     provider: "manual",
   });
@@ -182,17 +237,143 @@ test("a row that is there with day and month swapped is imported only when its s
   await dialog.getByRole("button", { name: /^Account \*/ }).click();
   await page.getByRole("option", { name: `Example Bank — ${accountName}` }).click();
   await dialog
-    .getByPlaceholder("Paste OFX/QFX or CSV statement contents here")
+    .getByLabel("Statement Content")
     .fill(`Date,Description,Amount\n05/06/2026,${shop},-10.00\n13/06/2026,${shop},-20.00\n`);
-  await dialog.getByRole("button", { name: "Preview" }).click();
-  await expect(dialog.getByRole("row").filter({ hasText: "2026-06-05" })).toContainText(
-    "Possible duplicate of 2026-05-06",
+  // 13/06 says how 05/06 is meant.
+  await expect(dialog.getByLabel("Dates are written")).toHaveValue("dd/mm/yyyy");
+  await dialog.getByLabel("A positive amount is").selectOption("positive-in");
+  await expect(dialog.getByText("1 ready, 1 to check.")).toBeVisible();
+  const row = dialog.getByRole("row").filter({ hasText: "Possible duplicate of" });
+  await expect(row).toContainText("Money out $10.00");
+  await dialog.getByRole("button", { name: "Import 1 transaction" }).click();
+  await expect(dialog.getByText("Imported 1 transaction.")).toBeVisible();
+  // Back reads the file again, also with another choice.
+  await dialog.getByRole("button", { name: "Back" }).click();
+  await dialog.getByLabel("A positive amount is").selectOption("positive-out");
+  await expect(dialog.getByRole("row").filter({ hasText: "Money in $10.00" })).toBeVisible();
+  // The row that is in the books isn't offered again as money in.
+  await expect(dialog.getByRole("button", { name: "Import 1 transaction" })).toBeEnabled();
+  await dialog.getByLabel("A positive amount is").selectOption("positive-in");
+  await expect(row).toContainText("Money out $10.00");
+  // Another account has none of them.
+  await dialog.getByRole("button", { name: /^Account \*/ }).click();
+  await page.getByRole("option", { name: `Example Bank — Second ${accountName}` }).click();
+  await expect(dialog.getByText("2 ready.")).toBeVisible();
+  await dialog.getByRole("button", { name: /^Account \*/ }).click();
+  await page.getByRole("option", { name: `Example Bank — ${accountName}` }).click();
+  await row.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: "Import 1 transaction" }).click();
+  await expect(dialog.getByText("Imported 1 transaction.")).toBeVisible();
+});
+
+test("a statement asks for a new account's currency and how 1.250 is written, and a late preview doesn't count", async ({
+  page,
+}) => {
+  const accountName = uniq("Euro Account");
+  await page.goto("/banking");
+  await page.getByRole("button", { name: "Import Statement" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Import Bank Statement" });
+  await dialog.getByRole("button", { name: /^Account \*/ }).click();
+  await page.getByRole("option", { name: "+ New manual account…" }).click();
+  await dialog.getByLabel("Bank / Institution").fill("Example Bank");
+  await dialog.getByLabel("Account Name").fill(accountName);
+  await dialog
+    .getByLabel("Statement Content")
+    .fill("Date,Description,Debit,Credit\n2026-01-05,Example Shop,1.250,\nTotal,,1.250,");
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Still to choose: the account's currency, how amounts are written.",
   );
-  await expect(dialog.getByRole("button", { name: "Import 1 transaction(s)" })).toBeEnabled();
-  await dialog.getByText(/Also import 1 possible duplicate /).click();
-  await dialog.getByRole("button", { name: "Import 2 transaction(s)" }).click();
-  await expect(dialog).toBeHidden();
-  await expect(page.getByText("Imported 2 transaction(s)").first()).toBeVisible();
+  await dialog.getByRole("button", { name: /^Currency \*/ }).click();
+  await page.getByRole("option", { name: /^EUR/ }).click();
+
+  // The answer to the first choice comes after the answer to the second.
+  await page.route("**/api/banking/parse-preview", async (route) => {
+    if (route.request().postDataJSON().amountFormat === "123,456.00")
+      await new Promise((r) => setTimeout(r, 1500));
+    await route.continue().catch(() => {});
+  });
+  const late = page.waitForResponse(
+    (r) => r.request().postDataJSON()?.amountFormat === "123,456.00",
+  );
+  await dialog.getByLabel("Amounts are written").selectOption("123,456.00");
+  await dialog.getByLabel("Amounts are written").selectOption("123.456,00");
+  await expect(dialog.getByRole("cell", { name: /€1,250\.00/ })).toBeVisible();
+  await late;
+  await expect(dialog.getByRole("cell", { name: /€1,250\.00/ })).toBeVisible();
+  await expect(dialog.getByText("1 line left out")).toBeVisible();
+
+  await dialog.getByRole("button", { name: "Import 1 transaction" }).click();
+  await expect(dialog.getByText("Imported 1 transaction.")).toBeVisible();
+  const { data } = await api(page, "GET", "/api/resources/bankTransactions?limit=5000");
+  const { data: accounts } = await api(page, "GET", "/api/resources/bankConnections");
+  const account = accounts.find((a: { accountName: string }) => a.accountName === accountName);
+  expect(account.currencyCode).toBe("EUR");
+  expect(
+    data
+      .filter((t: Record<string, unknown>) => t.bankConnectionSourceId === account.sourceId)
+      .map((t: Record<string, unknown>) => [Number(t.amount), t.currencyCode]),
+  ).toEqual([[1250, "EUR"]]);
+});
+
+test("a new account's preview compares with no other account, and a column can answer for the plus or minus", async ({
+  page,
+}) => {
+  const shop = uniq("Example Shop");
+  const row = `2026-02-01,${shop},100.00`;
+  // What a statement without an account is compared with has this row already.
+  await api(page, "POST", "/api/banking/import-statement", {
+    content: `Date,Description,Amount\n${row}`,
+    amountSign: "positive-out",
+    autoConvertExpenses: false,
+  });
+  await page.goto("/banking");
+  await page.getByRole("button", { name: "Import Statement" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Import Bank Statement" });
+  await dialog.getByRole("button", { name: /^Account \*/ }).click();
+  await page.getByRole("option", { name: "+ New manual account…" }).click();
+  await dialog.getByLabel("Bank / Institution").fill("Example Bank");
+  await dialog.getByLabel("Account Name").fill(uniq("Shop Account"));
+  await dialog.getByRole("button", { name: /^Currency \*/ }).click();
+  await page.getByRole("option", { name: /^USD/ }).click();
+  await dialog
+    .getByLabel("Statement Content")
+    .fill(`Date,Description,Amount,Flow\n${row},DR\n2026-02-02,${shop},25.00,CR`);
+  await dialog.getByLabel("A positive amount is").selectOption("positive-in");
+  await expect(dialog.getByRole("cell", { name: "Money in $100.00" })).toBeVisible();
+  // The column says it, so what was chosen before doesn't count.
+  await dialog.locator("#statement-type").selectOption("Flow");
+  await expect(dialog.getByLabel("A positive amount is")).toHaveCount(0);
+  await expect(dialog.getByRole("cell", { name: "Money out $100.00" })).toBeVisible();
+  await expect(dialog.getByRole("cell", { name: "Money in $25.00" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Import 2 transactions" }).click();
+  await expect(dialog.getByText("Imported 2 transactions.")).toBeVisible();
+});
+
+test("an OFX statement asks nothing about how it is written", async ({ page }) => {
+  const accountName = uniq("OFX Checking");
+  await create(page, "bankConnections", {
+    institutionName: "Example Bank",
+    accountName,
+    status: "manual",
+    provider: "manual",
+  });
+  await page.goto("/banking");
+  await page.getByRole("button", { name: "Import Statement" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Import Bank Statement" });
+  await dialog.getByRole("button", { name: /^Account \*/ }).click();
+  await page.getByRole("option", { name: `Example Bank — ${accountName}` }).click();
+  await dialog.locator('input[type="file"]').setInputFiles({
+    name: "statement.ofx",
+    mimeType: "application/x-ofx",
+    buffer: Buffer.from(
+      "OFXHEADER:100\n<OFX><BANKTRANLIST><STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20260105120000<TRNAMT>-45.10<FITID>a1<NAME>Example Shop</STMTTRN><STMTTRN><TRNTYPE>CREDIT<DTPOSTED>20260106<TRNAMT>660<FITID>a2<NAME>Acme Inc.</STMTTRN></BANKTRANLIST></OFX>",
+    ),
+  });
+  await expect(dialog.getByText("2 ready.")).toBeVisible();
+  await expect(dialog.getByLabel("Amounts are written")).toHaveCount(0);
+  await expect(dialog.getByRole("cell", { name: /Money out \$45\.10/ })).toBeVisible();
+  await dialog.getByRole("button", { name: "Import 2 transactions" }).click();
+  await expect(dialog.getByText("Imported 2 transactions.")).toBeVisible();
 });
 
 test("an account from a FreshBooks import says why it has no deposits, until there is one", async ({
