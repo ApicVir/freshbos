@@ -65,6 +65,8 @@ import {
   assertBankTransactionUnlocked,
   bankMatchGroup,
   dropOneWayTransfer,
+  isBankTransactionLocked,
+  reconciledLockError,
   removeBankMatch,
   isBankTransactionReconciled,
 } from "../repositories/reconciliation-lock";
@@ -119,7 +121,7 @@ export type TransactionMatch = {
 export type ReconciliationActor = { userSourceId: string; name: string };
 
 type BankConnectionRow = typeof bankConnections.$inferSelect;
-type BankTransactionRow = typeof bankTransactions.$inferSelect;
+export type BankTransactionRow = typeof bankTransactions.$inferSelect;
 type ReconciliationRow = typeof bankReconciliations.$inferSelect;
 
 function fail(status: 400 | 404 | 409, message: string): Error {
@@ -236,7 +238,7 @@ function getConnection(db: DatabaseClient, sourceId: string): BankConnectionRow 
   return conn;
 }
 
-function getTransaction(db: DatabaseClient, sourceId: string): BankTransactionRow {
+export function getTransaction(db: DatabaseClient, sourceId: string): BankTransactionRow {
   const tx = db
     .select()
     .from(bankTransactions)
@@ -708,9 +710,12 @@ export function findMatchCandidates(
   const isOwn = new Set(ours.map((r) => `${r.type} ${r.sourceId}`));
   const rank = (c: (typeof out)[number]) => (isOwn.has(`${c.type} ${c.sourceId}`) ? 0 : 1);
   out.sort((a, b) => rank(a) - rank(b) || distance(a.date) - distance(b.date));
+  const transaction = describeTransaction(db, tx, baseCurrency);
   return {
-    transaction: describeTransaction(db, tx, baseCurrency),
+    transaction,
     candidates: out.slice(0, limit),
+    // What Reclassify starts from on a reconciled line (#1523).
+    ...(transaction.reclassifiable ? { classification: currentClassification(db, tx) } : {}),
     ...(group.length
       ? {
           groupSize: group.length,
@@ -819,7 +824,11 @@ function recordsNear(
 }
 
 /** True when an expense was created automatically from this bank transaction by the import. */
-function isAutoCreatedExpense(db: DatabaseClient, expenseSourceId: string, txSourceId: string) {
+export function isAutoCreatedExpense(
+  db: DatabaseClient,
+  expenseSourceId: string,
+  txSourceId: string,
+) {
   const e = db.select().from(expenses).where(eq(expenses.sourceId, expenseSourceId)).get();
   return Boolean(
     e &&
@@ -827,6 +836,92 @@ function isAutoCreatedExpense(db: DatabaseClient, expenseSourceId: string, txSou
     e.transactionSourceId === txSourceId &&
     e.sourceId.startsWith("local-bank-"),
   );
+}
+
+/**
+ * True when the line is accounted for without a record of its own, so it can be reclassified even
+ * in a completed reconciliation (#1523): marked as a transfer, owner's equity, a loan or an expense
+ * refund, or categorized (the expense created from it, or several, a split). A user's own expense,
+ * a payment, other income, a bill payment or several lines sharing one record carry their own lock.
+ */
+export function isReclassifiable(db: DatabaseClient, tx: BankTransactionRow): boolean {
+  if (bankMatchGroup(db, tx.sourceId).length) return false;
+  if (tx.matchedExpenseSourceId)
+    return isAutoCreatedExpense(db, tx.matchedExpenseSourceId, tx.sourceId);
+  const type = bankTransactionMatch(db, tx.sourceId)?.type;
+  // Not accounted for yet: classifying it moves nothing a reconciliation counted.
+  if (!type) return true;
+  if ((MARK_MATCH_TYPES as readonly string[]).includes(type)) return true;
+  if (type !== MULTIPLE_MATCH) return false;
+  const records = matchedRecords(db, tx.sourceId);
+  return (
+    records.length > 0 &&
+    records.every((r) => r.type === "expense" && isAutoCreatedExpense(db, r.sourceId, tx.sourceId))
+  );
+}
+
+/** How a line is classified, as Reclassify (src/server/banking/reclassify.ts) takes it. */
+export type Classification =
+  | { type: "category"; categorySourceId: string | null }
+  | { type: "split"; parts: Array<{ categorySourceId: string | null; amount: string }> }
+  | { type: "transfer"; counterpartSourceId: string | null }
+  | { type: "owner_equity" }
+  | { type: "loan" };
+
+function expenseCategoryOf(db: DatabaseClient, expenseSourceId: string) {
+  return db
+    .select({ categorySourceId: expenses.categorySourceId, amount: expenses.amount })
+    .from(expenses)
+    .where(eq(expenses.sourceId, expenseSourceId))
+    .get();
+}
+
+/**
+ * A reclassifiable line's classification: its expense's category (or, for money in, the expense
+ * refund's), its split, its transfer's other side, owner's equity or a loan. Null otherwise.
+ */
+export function currentClassification(
+  db: DatabaseClient,
+  tx: BankTransactionRow,
+): Classification | null {
+  if (!isReclassifiable(db, tx)) return null;
+  if (tx.matchedExpenseSourceId)
+    return {
+      type: "category",
+      categorySourceId: expenseCategoryOf(db, tx.matchedExpenseSourceId)?.categorySourceId ?? null,
+    };
+  const row = bankTransactionMatch(db, tx.sourceId);
+  if (row?.type === MULTIPLE_MATCH) {
+    const currency = (tx.currencyCode || getBusinessProfile(db).currency).toUpperCase();
+    const decimals = moneyDecimals(currency);
+    return {
+      type: "split",
+      parts: matchedRecords(db, tx.sourceId).map((r) => {
+        const e = expenseCategoryOf(db, r.sourceId);
+        return {
+          categorySourceId: e?.categorySourceId ?? null,
+          amount: formatMinor(parseMinor(e?.amount ?? "0", decimals), decimals),
+        };
+      }),
+    };
+  }
+  if (row?.type === "transfer") return { type: "transfer", counterpartSourceId: row.id ?? null };
+  if (row?.type === "expense_refund") return { type: "category", categorySourceId: row.id ?? null };
+  if (row?.type === "owner_equity" || row?.type === "loan") return { type: row.type };
+  return null;
+}
+
+/**
+ * Refuses a change to a locked line's match unless it only reclassifies it (`toRecord` false: a
+ * category, a transfer, owner's equity, a loan) and its current match is a classification too.
+ */
+export function assertMatchChangeable(
+  db: DatabaseClient,
+  tx: BankTransactionRow,
+  toRecord: boolean,
+): void {
+  if (!isBankTransactionLocked(db, tx.sourceId)) return;
+  if (toRecord || !isReclassifiable(db, tx)) throw reconciledLockError();
 }
 
 /**
@@ -842,13 +937,15 @@ export function matchBankTransaction(
 ) {
   return inTransaction(db, () => {
     const tx = getTransaction(db, txSourceId);
-    assertBankTransactionUnlocked(db, txSourceId);
+    const { type } = input;
+    if (!(MATCH_TYPES as readonly string[]).includes(type)) throw fail(400, "Unknown match type");
+    // In a completed reconciliation a mark may replace a mark or a category (#1523); a record may not.
+    const toRecord = (RECORD_MATCH_TYPES as readonly string[]).includes(type);
+    assertMatchChangeable(db, tx, toRecord);
     const baseCurrency = getBusinessProfile(db).currency;
     const currency = (tx.currencyCode || baseCurrency).toUpperCase();
     const decimals = moneyDecimals(currency);
     const txMinor = parseMinor(tx.amount, decimals);
-    const { type } = input;
-    if (!(MATCH_TYPES as readonly string[]).includes(type)) throw fail(400, "Unknown match type");
 
     let recordId: string | null = null;
     if ((RECORD_MATCH_TYPES as readonly string[]).includes(type)) {
@@ -912,6 +1009,7 @@ export function matchBankTransaction(
       db,
       tx,
       type === "expense" && recordId ? [recordId] : [],
+      !toRecord,
     );
     saveSingleMatch(db, tx, type, recordId);
     return {
@@ -953,7 +1051,13 @@ function saveSingleMatch(
  * Removes a transaction's match before another replaces it. An expense created automatically from the
  * transaction is deleted, unless the new match keeps it (`keepExpenses`); returns its id.
  */
-function dropCurrentMatch(db: DatabaseClient, tx: BankTransactionRow, keepExpenses: string[]) {
+export function dropCurrentMatch(
+  db: DatabaseClient,
+  tx: BankTransactionRow,
+  keepExpenses: string[],
+  /** Only reclassifying (#1523): a reconciled transfer counterpart keeps its side. */
+  reclassifying = false,
+) {
   if (bankMatchGroup(db, tx.sourceId).length)
     throw fail(409, "Unmatch the group before changing this transaction's match");
   // Lock Date (#211): marking a line as owner's equity or a loan posts it on its date, and
@@ -975,7 +1079,7 @@ function dropCurrentMatch(db: DatabaseClient, tx: BankTransactionRow, keepExpens
       .run();
     deletedExpenseSourceId = oldExpense;
   }
-  removeBankMatch(db, tx.sourceId);
+  removeBankMatch(db, tx.sourceId, { reclassifying });
   return deletedExpenseSourceId;
 }
 
@@ -1304,7 +1408,7 @@ export function unmatchBankTransaction(db: DatabaseClient, txSourceId: string) {
 // Reconciliations
 // ---------------------------------------------------------------------------
 
-function describeTransaction(
+export function describeTransaction(
   db: DatabaseClient,
   tx: BankTransactionRow,
   baseCurrency = getBusinessProfile(db).currency,
@@ -1320,8 +1424,17 @@ function describeTransaction(
     amount: formatMinor(parseMinor(tx.amount, decimals), decimals),
     currencyCode: currency,
     match: transactionMatch(db, tx, baseCurrency),
-    reconciled: isBankTransactionReconciled(db, tx.sourceId),
+    ...reconciledState(db, tx),
   };
+}
+
+/**
+ * Whether a line is in a completed reconciliation and, if so, whether it can still be reclassified
+ * (#1523): its category, split or transfer may change, its amount and date may not.
+ */
+function reconciledState(db: DatabaseClient, tx: BankTransactionRow) {
+  const reconciled = isBankTransactionReconciled(db, tx.sourceId);
+  return { reconciled, reclassifiable: reconciled && isReclassifiable(db, tx) };
 }
 
 function describeAccount(db: DatabaseClient, conn: BankConnectionRow) {
@@ -1460,6 +1573,7 @@ export function getReconciliation(db: DatabaseClient, sourceId: string) {
       currencyCode: rec.currencyCode,
       match: null,
       reconciled: rec.status === "completed",
+      reclassifiable: false,
       cleared: true,
     });
   }

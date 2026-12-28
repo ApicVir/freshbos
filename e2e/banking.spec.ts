@@ -485,6 +485,63 @@ test("one deposit matched to several payments posts them to the bank account's o
   await expect(rowNamed(page, accountName)).toContainText("$425.50");
 });
 
+test("a charge in a finished reconciliation is split across categories without moving the statement", async ({
+  page,
+}, testInfo) => {
+  const bank = await create(page, "bankConnections", {
+    institutionName: "Example Bank",
+    accountName: uniq("Reclassify Checking"),
+  });
+  const travel = await create(page, "expenseCategories", { category: uniq("Travel") });
+  const merchant = uniq("Acme Air");
+  const line = await create(page, "bankTransactions", {
+    bankConnectionSourceId: bank.sourceId,
+    date: today(),
+    amount: 120,
+    merchant,
+  });
+  await api(page, "POST", `/api/banking/transactions/${line.sourceId}/create-expense`, {
+    categorySourceId: travel.sourceId,
+  });
+  const { reconciliation } = await api(page, "POST", "/api/banking/reconciliations", {
+    bankConnectionSourceId: bank.sourceId,
+    statementStartDate: today(-1),
+    statementEndDate: today(),
+    openingBalance: "500.00",
+    endingBalance: "380.00",
+  });
+  const recUrl = `/api/banking/reconciliations/${reconciliation.sourceId}`;
+  await api(page, "POST", `${recUrl}/clear`, {
+    transactionSourceIds: [line.sourceId],
+    cleared: true,
+  });
+  await api(page, "POST", `${recUrl}/finish`, {});
+
+  await page.goto(`/banking/reconcile/${reconciliation.sourceId}`);
+  await page
+    .getByRole("row", { name: new RegExp(merchant) })
+    .getByRole("button", { name: "Reclassify" })
+    .click();
+  const dialog = page.getByRole("dialog", { name: `Reclassify ${merchant}` });
+  await expect(dialog).toContainText("amount and date can't change");
+  await dialog.getByRole("radio", { name: "Split" }).click();
+  await dialog.getByRole("textbox", { name: "Part 1 amount" }).fill("100.00");
+  await dialog.getByRole("textbox", { name: "Part 2 amount" }).fill("10.00");
+  const save = dialog.getByRole("button", { name: "Save" });
+  await expect(dialog).toContainText("$10.00 left to assign");
+  await expect(save).toBeDisabled();
+  await dialog.getByRole("textbox", { name: "Part 2 amount" }).fill("20.00");
+  await expect(dialog).toContainText("Adds up to $120.00");
+  await expectNoSeriousViolations(page, "Reclassify dialog", testInfo, '[role="dialog"]');
+  await save.click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("row", { name: new RegExp(merchant) })).toContainText("2 records");
+
+  const after = await api(page, "GET", recUrl);
+  expect(after.reconciliation.status).toBe("completed");
+  expect(after.summary.clearedBalance).toBe("380.00");
+});
+
 /** Opens a reconciliation in progress for a new bank account. */
 async function openReconciliation(page: Page, accountName: string) {
   const bank = await create(page, "bankConnections", {

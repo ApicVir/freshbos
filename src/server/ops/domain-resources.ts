@@ -11,7 +11,7 @@ import {
 } from "../banking/ledger-account";
 import { copyProjectTeam, takeDuplicateOf } from "./project-duplicate";
 import { invalidDateMessage, isRealIsoDate, isRealIsoDay } from "../../shared/iso-date";
-import { moneyAmountProblem, parseMinor, storedMoney } from "../../shared/money";
+import { moneyAmountProblem, moneyDecimals, parseMinor, storedMoney } from "../../shared/money";
 import {
   CLIENT_REQUEST_ID_KEY,
   EXPECTED_VERSION_KEY,
@@ -77,6 +77,8 @@ import { canSeeProject } from "../services/record-scope";
 import type { ListPageScope, ResourceLookupOptions, ResourceName } from "../repositories/resources";
 import {
   assertBankTransactionUnlocked,
+  isBankTransactionLocked,
+  reconciledLockError,
   forgetBankTransaction,
   removeBankMatch,
 } from "../repositories/reconciliation-lock";
@@ -1416,6 +1418,39 @@ async function closeBeforeMove(ctx: OpContext, sourceId: string, clientSourceId:
   });
 }
 
+/** The fields a reconciled bank line may still change: its words, not its money (#1523). */
+const RECONCILED_LINE_EDITABLE = new Set(["merchant", "description", "notes"]);
+
+/**
+ * Refuses an update to a reconciled bank line that changes anything but its merchant or description:
+ * its amount, date, currency, account, status or match stay as the reconciliation counted them.
+ */
+function assertOnlyLabelsChange(
+  db: DatabaseClient,
+  body: Record<string, unknown>,
+  existing: Record<string, unknown>,
+) {
+  const base = getBusinessProfile(db).currency.toUpperCase();
+  const currencyOf = (v: unknown) => (stringOrNull(v) || base).toUpperCase();
+  const decimals = moneyDecimals(currencyOf(existing.currencyCode));
+  const same: Record<string, (v: unknown) => boolean> = {
+    amount: (v) =>
+      v === undefined ||
+      parseMinor(String(v), decimals) === parseMinor(stringOrNull(existing.amount), decimals),
+    date: (v) => v === undefined || String(v).slice(0, 10) === String(existing.date).slice(0, 10),
+    currencyCode: (v) => v === undefined || currencyOf(v) === currencyOf(existing.currencyCode),
+    currency_code: (v) => v === undefined || currencyOf(v) === currencyOf(existing.currencyCode),
+    status: (v) => v === undefined || v === existing.status,
+    matchedExpenseSourceId: (v) =>
+      v === undefined || stringOrNull(v) === stringOrNull(existing.matchedExpenseSourceId),
+  };
+  for (const [key, value] of Object.entries(body)) {
+    if (RECONCILED_LINE_EDITABLE.has(key) || value === undefined) continue;
+    const check = same[key];
+    if (check ? !check(value) : value !== existing[key]) throw reconciledLockError();
+  }
+}
+
 async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResourceInput>) {
   const { db } = ctx;
   const resource = writableResource(ctx, "PUT", input);
@@ -1589,7 +1624,10 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
   }
 
   if (resource === "bankTransactions") {
-    assertBankTransactionUnlocked(db, sourceId);
+    // In a completed reconciliation only the merchant and description may change (#1523); the
+    // category, split or transfer change through …/reclassify.
+    if (isBankTransactionLocked(db, sourceId))
+      assertOnlyLabelsChange(db, body, existingRecord as Record<string, unknown>);
     for (const account of [body.bankConnectionSourceId, body.bank_connection_source_id]) {
       if (account !== undefined && stringOrNull(account) !== existingRecord.bankConnectionSourceId)
         throw new OpError(
@@ -1671,7 +1709,15 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
         .where(eq(bankTransactions.sourceId, sourceId))
         .run();
     });
-    return { ok: true as const, data: getResource(db, "bankTransactions", sourceId) };
+    const updatedLine = getResource(db, "bankTransactions", sourceId);
+    ctx.services.recordEvent("bankTransactions.update", "local-api", {
+      userSourceId: ctx.session?.userSourceId ?? null,
+      resource,
+      sourceId,
+      fields: Object.keys(body),
+      ...(isRecord(updatedLine) ? { changes: diffValues(existingRecord, updatedLine) } : {}),
+    });
+    return { ok: true as const, data: updatedLine };
   }
 
   if (isTypedResource(resource)) {
