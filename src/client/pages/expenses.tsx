@@ -78,6 +78,8 @@ import { validateExpenseListSearch } from "../lib/expense-search";
 import type { ExpenseListSearch } from "../lib/expense-search";
 import { AGING_RANGES } from "../lib/bill-search";
 import type { BillListSearch, BillStatusFilter } from "../lib/bill-search";
+import { billListStatus } from "../../shared/bill-list";
+import type { BillLike } from "../../shared/bill-list";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { fromMinor, toMinor } from "../../shared/business";
 import { formatCurrencyMinor, moneyText, settleAmountText, storedMoney } from "../../shared/money";
@@ -139,7 +141,15 @@ import {
   SENSITIVITY_RULES,
 } from "../../shared/expense-duplicates";
 import type { DuplicateSensitivity } from "../../shared/expense-duplicates";
-import { BulkEditExpensesModal, bulkUpdateExpenses, MAX_BULK_EXPENSES } from "./expense-bulk-edit";
+import {
+  expenseTableVisibility,
+  expenseTaxOptions,
+  expId,
+  useDeleteExpenseItem,
+  useExpenseBulkActions,
+  useUpdateExpenseItem,
+  VIS_ARCHIVED,
+} from "./expense-bulk-actions";
 import type { BulkEditMode } from "./expense-bulk-edit";
 import { MarkAsBillPaymentModal } from "./expense-bill-payment";
 import { bulkExpenseInvoice } from "./expense-bulk-invoice";
@@ -201,32 +211,6 @@ function useExpenseDetail(sourceId: string | null) {
       apiGet<ExpenseDetailResponse>(`/api/expenses/${encodeURIComponent(sourceId ?? "")}`).then(
         (r) => r.data,
       ),
-  });
-}
-
-function useUpdateExpenseItem() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ sourceId, patch }: { sourceId: string; patch: Record<string, unknown> }) =>
-      apiSend(`/api/expenses/${encodeURIComponent(sourceId)}`, "PUT", patch),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["expenses"] });
-      qc.invalidateQueries({ queryKey: ["expense-detail"] });
-      void invalidateFinancialViews(qc);
-    },
-  });
-}
-
-function useDeleteExpenseItem() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (sourceId: string) =>
-      apiSend(`/api/expenses/${encodeURIComponent(sourceId)}`, "DELETE"),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["expenses"] });
-      qc.invalidateQueries({ queryKey: ["expense-detail"] });
-      void invalidateFinancialViews(qc);
-    },
   });
 }
 
@@ -311,10 +295,6 @@ function parseRaw(row: unknown): Record<string, unknown> {
     }
   }
   return typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-}
-
-function expId(e: ExpenseRow): string {
-  return String(e.source_id ?? e.sourceId ?? e.id ?? "");
 }
 
 function expCurrency(e: ExpenseRow): string {
@@ -484,18 +464,6 @@ interface DuplicateGroup {
 
 // ─── 1. EXPENSES PAGE (/expenses) ──────────────────────────
 
-/** FreshBooks vis_state: 0 active, 1 deleted, 2 archived. */
-const VIS_DELETED = 1;
-const VIS_ARCHIVED = 2;
-
-/** The list table's view: 0 active, 1 archived, 2 deleted (the server's 1 and 2 are the other way round). */
-function expenseTableVisibility(e: ExpenseRow): number {
-  const v = Number(e.visibility_state ?? 0);
-  if (v === VIS_ARCHIVED) return 1;
-  if (v === VIS_DELETED) return 2;
-  return 0;
-}
-
 /** Advanced Search's merchant filter: part of the merchant name, any case. */
 export function expenseMerchantMatches(e: { vendor?: unknown }, query: string): boolean {
   const q = query.trim().toLowerCase();
@@ -609,6 +577,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
   );
   const createExpense = useCreateResource("expenses");
   const updateExpense = useUpdateExpenseItem();
+  const { bulkActions, bulkDialogs, markAsBillPayment } = useExpenseBulkActions();
   const duplicates = useDuplicateExpenseCheck();
 
   // UI State
@@ -646,15 +615,6 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
       new URLSearchParams(window.location.search).get("receipt") === "1",
   );
   const [reviewDraft, setReviewDraft] = useState<ExpenseDraft | null>(null);
-  const [bulkEdit, setBulkEdit] = useState<{
-    mode: BulkEditMode;
-    rows: ExpenseRow[];
-    clear: () => void;
-  } | null>(null);
-  // Bulk Actions → Mark as Bill Payment (#303): the expenses, and how to clear the selection.
-  const [billPayment, setBillPayment] = useState<{ rows: ExpenseRow[]; clear: () => void } | null>(
-    null,
-  );
   const canPayBills = useCanRequest()("POST", "/api/resources/billPayments");
   const [newCategoryName, setNewCategoryName] = useState("");
   const [newCategoryParent, setNewCategoryParent] = useState("");
@@ -794,17 +754,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
   );
 
   // The user's configured tax rates (Settings -> Taxes). Never assume a built-in rate.
-  const taxOptions = useMemo(
-    () =>
-      (taxesQuery.data ?? [])
-        .map((t) => ({
-          id: String(t.sourceId),
-          name: String(t.name ?? t.title ?? "").trim(),
-          percent: parseAmount(t.amount ?? (t as { rate?: string | null }).rate ?? null),
-        }))
-        .filter((t) => t.name),
-    [taxesQuery.data],
-  );
+  const taxOptions = useMemo(() => expenseTaxOptions(taxesQuery.data), [taxesQuery.data]);
 
   const listFilters = {
     category: filterCategory || undefined,
@@ -1027,15 +977,6 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     [projectsQuery.data, newClientId, newProjectId],
   );
 
-  /** Opens a bulk edit for the selected expenses (FreshBooks: up to 50 at a time). */
-  function openBulkEdit(mode: BulkEditMode, rows: ExpenseRow[], clear: () => void) {
-    if (rows.length > MAX_BULK_EXPENSES) {
-      toast(`Select up to ${MAX_BULK_EXPENSES} expenses at a time`, "error");
-      return;
-    }
-    setBulkEdit({ mode, rows, clear });
-  }
-
   // Hover → Attach Receipt: one hidden file input, aimed at the row it was opened from.
   const attachInputRef = useRef<HTMLInputElement>(null);
   const [attachTarget, setAttachTarget] = useState<string | null>(null);
@@ -1075,26 +1016,6 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     } catch (err) {
       toast(`Could not duplicate expense: ${(err as Error).message}`, "error");
     }
-  }
-
-  /** Bulk Archive, Restore or Delete: each selected expense, then one toast with the count. */
-  async function bulkEach(
-    rows: ExpenseRow[],
-    clear: () => void,
-    verb: string,
-    run: (row: ExpenseRow) => Promise<unknown>,
-  ) {
-    const results = await Promise.allSettled(rows.map(run));
-    const failed = results.filter((r) => r.status === "rejected");
-    clear();
-    await qc.invalidateQueries({ queryKey: ["expenses"] });
-    await invalidateFinancialViews(qc);
-    if (failed.length)
-      toast(
-        `${verb} ${rows.length - failed.length} expense(s); ${failed.length} failed: ${((failed[0] as PromiseRejectedResult).reason as Error)?.message ?? ""}`,
-        "error",
-      );
-    else toast(`${verb} ${rows.length} expense(s)`, "success");
   }
 
   // More Actions → Export Expenses / Export Expense Receipts: a dialog with range and currency.
@@ -1159,45 +1080,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     }
   }
 
-  const [invoiceOnce] = useState(oncePerRecord);
   const [copyOnce] = useState(oncePerRecord);
-  /** Bulk Generate Invoice: one new invoice for the selected expenses' client, then open it. */
-  async function bulkGenerateInvoice(rows: ExpenseRow[], clear: () => void) {
-    const plan = bulkExpenseInvoice(rows, defaultCurrency());
-    if ("error" in plan) {
-      toast(plan.error, "error");
-      return;
-    }
-    try {
-      const res = await invoiceOnce(rows.map(expId).sort().join(), (requestId) =>
-        apiSend<{ data?: { sourceId?: string } }>("/api/resources/invoices", "POST", {
-          ...plan.body,
-          createDate: today,
-          [CLIENT_REQUEST_ID_KEY]: requestId,
-        }),
-      );
-      clear();
-      invalidateResource(qc, "invoices");
-      const invoiceId = res.data?.sourceId;
-      toast(`Invoice created for ${rows.length} expense(s)`, "success");
-      if (invoiceId)
-        navigate({ to: "/invoices/$invoiceId", params: { invoiceId: String(invoiceId) } });
-    } catch (err) {
-      toast(`Could not generate the invoice: ${(err as Error).message}`, "error");
-    }
-  }
-
-  async function bulkSetBillable(rows: ExpenseRow[], clear: () => void, billable: boolean) {
-    try {
-      const n = await bulkUpdateExpenses(rows, { billable });
-      clear();
-      await qc.invalidateQueries({ queryKey: ["expenses"] });
-      await invalidateFinancialViews(qc);
-      toast(`Marked ${n} expense(s) ${billable ? "billable" : "not billable"}`, "success");
-    } catch (err) {
-      toast((err as Error).message, "error");
-    }
-  }
 
   // Table Columns
   const columns: ListColumn<ExpenseRow>[] = [
@@ -1916,85 +1799,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
         }}
         onRowClick={(e) => setActiveExpenseId(expId(e))}
         selectable
-        bulkActions={[
-          {
-            label: "Change Category",
-            icon: <Tag size={13} />,
-            onClick: (rows, clear) => openBulkEdit("category", rows, clear),
-          },
-          {
-            label: "Change Merchant",
-            onClick: (rows, clear) => openBulkEdit("merchant", rows, clear),
-          },
-          {
-            label: "Change Client/Project",
-            onClick: (rows, clear) => openBulkEdit("client", rows, clear),
-          },
-          {
-            label: "Change Taxes",
-            onClick: (rows, clear) => openBulkEdit("taxes", rows, clear),
-          },
-          {
-            label: "Mark Billable",
-            onClick: (rows, clear) => bulkSetBillable(rows, clear, true),
-          },
-          {
-            label: "Mark Not Billable",
-            onClick: (rows, clear) => bulkSetBillable(rows, clear, false),
-          },
-          {
-            label: "Generate Invoice",
-            icon: <FileText size={13} />,
-            onClick: (rows, clear) => void bulkGenerateInvoice(rows, clear),
-          },
-          {
-            label: "Mark as Bill Payment",
-            isVisible: (rows) => canPayBills && rows.every((r) => expenseTableVisibility(r) !== 1),
-            onClick: (rows, clear) => {
-              if (rows.length > MAX_BULK_EXPENSES) {
-                toast(`Select up to ${MAX_BULK_EXPENSES} expenses at a time`, "error");
-                return;
-              }
-              setBillPayment({ rows, clear });
-            },
-          },
-          // A custom bar replaces ListTable's default one, so Archive and Delete are listed here (#276).
-          {
-            label: "Archive",
-            icon: <Archive size={13} />,
-            isVisible: (rows) => rows.some((r) => expenseTableVisibility(r) === 0),
-            onClick: (rows, clear) =>
-              void bulkEach(
-                rows.filter((r) => expenseTableVisibility(r) === 0),
-                clear,
-                "Archived",
-                (r) =>
-                  updateExpense.mutateAsync({
-                    sourceId: expId(r),
-                    patch: { visibilityState: VIS_ARCHIVED },
-                  }),
-              ),
-          },
-          {
-            label: "Restore",
-            icon: <RotateCcw size={13} />,
-            isVisible: (rows) => rows.every((r) => expenseTableVisibility(r) !== 0),
-            onClick: (rows, clear) =>
-              void bulkEach(rows, clear, "Restored", (r) =>
-                updateExpense.mutateAsync({ sourceId: expId(r), patch: { visibilityState: 0 } }),
-              ),
-          },
-          {
-            label: "Delete",
-            icon: <Trash2 size={13} />,
-            danger: true,
-            onClick: (rows, clear) => {
-              if (!window.confirm(`Delete ${rows.length} expense(s)? You can restore them later.`))
-                return;
-              void bulkEach(rows, clear, "Deleted", (r) => deleteExpenseItem.mutateAsync(expId(r)));
-            },
-          },
-        ]}
+        bulkActions={bulkActions}
         searchPlaceholder="Search"
         advancedSearchContent={
           <div style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: 12 }}>
@@ -2175,7 +1980,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
           {
             label: "Mark as Bill Payment",
             isVisible: (e) => canPayBills && expenseTableVisibility(e) !== 1,
-            onClick: (e) => setBillPayment({ rows: [e], clear: () => {} }),
+            onClick: (e) => markAsBillPayment([e], () => {}),
           },
           {
             label: "Attach Receipt",
@@ -2452,32 +2257,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
         </LocalModal>
       )}
 
-      {billPayment && (
-        <MarkAsBillPaymentModal
-          rows={billPayment.rows}
-          onClose={() => setBillPayment(null)}
-          onDone={() => {
-            billPayment.clear();
-            setBillPayment(null);
-          }}
-        />
-      )}
-
-      {/* Bulk edit: category, merchant, client/project or taxes */}
-      {bulkEdit && (
-        <BulkEditExpensesModal
-          mode={bulkEdit.mode}
-          rows={bulkEdit.rows}
-          categories={categoryOptions}
-          projects={projectsQuery.data ?? []}
-          taxes={taxOptions}
-          onClose={() => setBulkEdit(null)}
-          onDone={() => {
-            bulkEdit.clear();
-            setBulkEdit(null);
-          }}
-        />
-      )}
+      {bulkDialogs}
 
       {/* Import CSV Modal */}
       {showImportModal && <ImportExpensesWindow onClose={() => setShowImportModal(false)} />}
@@ -4589,7 +4369,7 @@ export function BillsPage() {
             </div>
             <NarrowRowSummary>
               <span>{money(Number(b.amount ?? raw.amount ?? 0), billCurrency(b))}</span>
-              <StatusBadge status={String(b.status ?? "unpaid")} />
+              <StatusBadge status={billListStatus(b as BillLike, today)} />
             </NarrowRowSummary>
           </div>
         );
@@ -4651,7 +4431,7 @@ export function BillsPage() {
               {money(Number(b.amount ?? raw.amount ?? 0), cur)} {cur}
             </div>
             <div style={{ marginTop: 3 }}>
-              <StatusBadge status={String(b.status ?? "unpaid")} />
+              <StatusBadge status={billListStatus(b as BillLike, today)} />
             </div>
           </div>
         );

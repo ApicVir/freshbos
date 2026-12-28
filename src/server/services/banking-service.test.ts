@@ -685,6 +685,155 @@ describe("statement import", () => {
     ]);
   });
 
+  describe("OFX from a card that writes charges as positive (#1514)", () => {
+    const cardOfx = (
+      rows: Array<[fitId: string, type: string, date: string, amount: string, name: string]>,
+    ) =>
+      `OFXHEADER:100\n<OFX><CREDITCARDMSGSRSV1><CCSTMTTRNRS><CCSTMTRS><CURDEF>USD<CCACCTFROM><ACCTID>4444</CCACCTFROM><BANKTRANLIST>` +
+      rows
+        .map(
+          ([id, t, d, a, n]) =>
+            `<STMTTRN><TRNTYPE>${t}<DTPOSTED>${d}<TRNAMT>${a}<FITID>${id}<NAME>${n}</STMTTRN>`,
+        )
+        .join("") +
+      `</BANKTRANLIST></CCSTMTRS></CCSTMTTRNRS></CREDITCARDMSGSRSV1></OFX>`;
+    const purchase = cardOfx([["c-1", "DEBIT", "20260905", "2389.86", "NORTHWIND SUPPLIES"]]);
+    const payments = cardOfx([
+      ["c-2", "CREDIT", "20261110", "-240.00", "PAYMENT - THANK YOU"],
+      ["c-3", "DEBIT", "20261112", "45.10", "ACME COFFEE"],
+    ]);
+    const paymentAndFee = cardOfx([
+      ["c-4", "CREDIT", "20261210", "-300.00", "PAYMENT RECEIVED"],
+      ["c-5", "FEE", "20261215", "30.00", "LATE FEE"],
+    ]);
+    const onePayment = cardOfx([["c-6", "CREDIT", "20270110", "-125.00", "PAYMENT THANK YOU"]]);
+    const card = { bankConnectionSourceId: "card-1", filename: "card.ofx" };
+    const stored = () =>
+      sqlite
+        .prepare("SELECT description, amount FROM bank_transactions ORDER BY date")
+        .all() as Array<{ description: string; amount: string }>;
+    const remembered = () =>
+      JSON.parse(
+        (
+          sqlite
+            .prepare("SELECT raw_json FROM bank_connections WHERE source_id = 'card-1'")
+            .get() as { raw_json: string }
+        ).raw_json,
+      ).ofxAmountSign;
+
+    it("reads a file with charges and a payment as positive-out, keeping every sign", () => {
+      seedSettings();
+      const parsed = parseStatementRaw(db, { ...card, content: paymentAndFee });
+      expect(parsed.ofxSign).toEqual({ sign: "positive-out", from: "file", asksSign: false });
+      expect(directions(parsed.transactions)).toEqual([
+        ["in", 300],
+        ["out", 30],
+      ]);
+      expect(parsed.transactions.some((t) => t.signDisagrees)).toBe(false);
+    });
+
+    it("imports the card's files one after another the same way, and remembers it", () => {
+      seedSettings();
+      for (const content of [purchase, payments, paymentAndFee])
+        parseAndImportBankStatement(db, { ...card, content, autoConvertExpenses: false });
+      expect(remembered()).toBe("positive-out");
+      // Stored amounts are positive for money out.
+      expect(stored()).toEqual([
+        { description: "NORTHWIND SUPPLIES", amount: "2389.86" },
+        { description: "PAYMENT - THANK YOU", amount: "-240.00" },
+        { description: "ACME COFFEE", amount: "45.10" },
+        { description: "PAYMENT RECEIVED", amount: "-300.00" },
+        { description: "LATE FEE", amount: "30.00" },
+      ]);
+      // A file with one payment and nothing to tell by is read the way the account was.
+      const lone = cardOfx([["c-7", "OTHER", "20270115", "-80.00", "ADJUSTMENT"]]);
+      expect(parseStatementRaw(db, { ...card, content: lone }).ofxSign).toEqual({
+        sign: "positive-out",
+        from: "account",
+        asksSign: false,
+      });
+      expect(
+        directions(parseStatementRaw(db, { ...card, content: onePayment }).transactions),
+      ).toEqual([["in", 125]]);
+      // Importing a file again finds every row already there.
+      expect(parseAndImportBankStatement(db, { ...card, content: paymentAndFee })).toMatchObject({
+        importedTransactionsCount: 0,
+        skippedDuplicatesCount: 2,
+      });
+    });
+
+    it("imports the card's whole history in one file", () => {
+      seedSettings();
+      const all = cardOfx([
+        ["c-1", "DEBIT", "20260905", "2389.86", "NORTHWIND SUPPLIES"],
+        ["c-2", "CREDIT", "20261110", "-240.00", "PAYMENT - THANK YOU"],
+        ["c-5", "FEE", "20261215", "30.00", "LATE FEE"],
+      ]);
+      parseAndImportBankStatement(db, { ...card, content: all, autoConvertExpenses: false });
+      expect(stored().map((r) => r.amount)).toEqual(["2389.86", "-240.00", "30.00"]);
+      expect(remembered()).toBe("positive-out");
+    });
+
+    it("asks when the rows don't agree, and a choice wins and is remembered", () => {
+      seedSettings();
+      const mixed = cardOfx([
+        ["m-1", "DEBIT", "20261201", "12.00", "ACME COFFEE"],
+        ["m-2", "DEBIT", "20261202", "-8.00", "NORTHWIND SUPPLIES"],
+      ]);
+      const asked = parseStatementRaw(db, { ...card, content: mixed });
+      expect(asked.ofxSign).toEqual({ sign: "positive-in", from: "standard", asksSign: true });
+      // Read the standard way meanwhile, and the row its type contradicts is pointed out.
+      expect(directions(asked.transactions)).toEqual([
+        ["in", 12],
+        ["out", 8],
+      ]);
+      expect(asked.transactions.map((t) => Boolean(t.signDisagrees))).toEqual([true, false]);
+      const reversed = parseStatementRaw(db, {
+        ...card,
+        content: mixed,
+        amountSign: "positive-out",
+      });
+      expect(directions(reversed.transactions)).toEqual([
+        ["out", 12],
+        ["in", 8],
+      ]);
+      parseAndImportBankStatement(db, { ...card, content: mixed, amountSign: "positive-out" });
+      expect(remembered()).toBe("positive-out");
+    });
+
+    it("leaves a standard bank file as it was, and remembers that way", () => {
+      seedSettings();
+      const bank = typedOfx([
+        ["DEBIT", "-45.00", "ACME COFFEE"],
+        ["CREDIT", "660.00", "DEPOSIT ACME INC"],
+        ["PAYMENT", "-75.00", "NORTHWIND UTILITIES"],
+      ]);
+      const input = { content: bank, filename: "s.ofx", bankConnectionSourceId: "card-1" };
+      const parsed = parseStatementRaw(db, input);
+      expect(parsed.ofxSign).toEqual({ sign: "positive-in", from: "file", asksSign: false });
+      expect(directions(parsed.transactions)).toEqual([
+        ["out", 45],
+        ["in", 660],
+        ["out", 75],
+      ]);
+      parseAndImportBankStatement(db, { ...input, autoConvertExpenses: false });
+      expect(remembered()).toBe("positive-in");
+      expect(stored().map((r) => r.amount)).toEqual(["45.00", "-660.00", "75.00"]);
+    });
+
+    it("reads an all-positive file by type, as before, and remembers nothing", () => {
+      seedSettings();
+      const parsed = parseAndImportBankStatement(db, {
+        ...card,
+        content: purchase,
+        autoConvertExpenses: false,
+      });
+      expect(parsed.importedTransactionsCount).toBe(1);
+      expect(stored()).toEqual([{ description: "NORTHWIND SUPPLIES", amount: "2389.86" }]);
+      expect(remembered()).toBeUndefined();
+    });
+  });
+
   // The QA repro: a deposit in a signed Amount column was stored as money out.
   it("CSV: a positive amount imports as money in and doesn't become an expense", () => {
     seedSettings();
