@@ -1,0 +1,18 @@
+{
+  "steps": [
+    {
+      "version": "0.8.54",
+      "for": "stripe",
+      "title": "Add three events to your Stripe webhook",
+      "text": "In Stripe, open your webhook endpoint and add `charge.dispute.created`, `charge.dispute.funds_withdrawn` and `charge.dispute.funds_reinstated`. Without them, BosBooks doesn't hear about a payment your client disputes, and its invoice stays paid.",
+      "doc": "docs/configuration.md#stripe"
+    },
+    {
+      "version": "0.8.7",
+      "for": "paypal",
+      "title": "Add an event to your PayPal webhook",
+      "text": "In the PayPal Developer Dashboard, open your app's webhook and add `PAYMENT.REFUND.FAILED`. Without it, a PayPal refund that fails doesn't put the money back on the client's credit.",
+      "doc": "docs/configuration.md#paypal"
+    }
+  ]
+}

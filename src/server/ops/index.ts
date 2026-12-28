@@ -39,6 +39,7 @@ import type { OpDefinition } from "./types";
 export const ops = {
   "system.health": system.health,
   "system.updateCheck": system.updateCheck,
+  "system.updateStepsDone": system.updateStepsDone,
   "system.notFound": system.notFound,
   "system.errorTrackingTest": system.errorTrackingTest,
   "system.runAlarm": system.runAlarm,

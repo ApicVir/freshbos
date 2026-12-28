@@ -43,6 +43,7 @@ import { APP_COMMIT, APP_VERSION } from "../../shared/version";
 import { AccessReviewBanner } from "./AccessReviewBanner";
 import { DemoBanner } from "./DemoBanner";
 import { UpdateBanner } from "./UpdateBanner";
+import { UpdateStepsBanner } from "./UpdateSteps";
 import { OffsiteBackupBanner } from "./OffsiteBackupBanner";
 import { useToast } from "./toast";
 import { FloatingTimer, openFloatingTimer } from "./kit/FloatingTimer";
@@ -501,6 +502,7 @@ function AuthenticatedApp({ session, user }: { session: SessionHandle; user: Ses
           <AccessReviewBanner />
           {session.state?.demo ? <DemoBanner expiresAt={session.state.demo.expiresAt} /> : null}
           <UpdateBanner role={permissions.role} />
+          <UpdateStepsBanner role={permissions.role} />
           <OffsiteBackupBanner role={permissions.role} />
           {routeAllowed ? <Outlet /> : <NoAccessScreen homeTo={firstAllowedPath(permissions)} />}
         </main>

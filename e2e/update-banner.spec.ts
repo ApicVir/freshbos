@@ -77,6 +77,59 @@ test("the update banner has one Update button, which opens the two steps on GitH
   await expect(update).toBeFocused();
 });
 
+const step = (version: string, title: string) => ({
+  version,
+  title,
+  text: "In Stripe, add `charge.dispute.created` to your webhook.",
+  doc: "docs/configuration.md#stripe",
+});
+
+test("the Update panel lists what the coming releases need done by hand", async ({
+  page,
+}, testInfo) => {
+  await fakeUpdate(page, {
+    steps: [step("98.0.0", "Add an event"), step("99.0.0", "Add a secret")],
+  });
+  await page.goto("/");
+  await updateBanner(page).getByRole("button", { name: "Update" }).click();
+  await expect(page.locator(".update-banner", { hasText: "to do by hand" })).toHaveCount(0);
+  const panel = page.getByRole("dialog", { name: "Update BosBooks" });
+  await expect(panel.locator("ol > li")).toHaveCount(3);
+  await expect(panel.locator(".update-todo > li")).toHaveText([/^Add an event since 98/, /secret/]);
+  await expect(panel.locator(".update-todo code").first()).toHaveText("charge.dispute.created");
+  await expectNoSeriousViolations(page, "Update panel with steps", testInfo, '[role="dialog"]');
+});
+
+test("steps left after an update stay in a banner until someone clicks Done", async ({
+  page,
+}, testInfo) => {
+  const updated = { latest: null, updateAvailable: false };
+  await fakeUpdate(page, { ...updated, steps: [step("0.0.1", "Add an event")] });
+  await page.goto("/");
+  const banner = updateBanner(page);
+  await expect(banner).toContainText("One thing is left for you to do by hand.");
+  await banner.getByRole("button", { name: "Show it" }).click();
+  const panel = page.getByRole("dialog", { name: "Finish the update" });
+  await expect(panel.getByRole("link", { name: "How to do it" })).toHaveAttribute(
+    "href",
+    "https://github.com/wesbos/freshbos/blob/main/docs/configuration.md#stripe",
+  );
+  await expectNoSeriousViolations(page, "Steps after an update", testInfo, '[role="dialog"]');
+  await panel.getByRole("button", { name: "Not now" }).click();
+  await expect(banner).toBeVisible();
+
+  await banner.getByRole("button", { name: "Show it" }).click();
+  await page.unroute("**/api/system/update");
+  await fakeUpdate(page, { ...updated, steps: [] });
+  const saved = page.waitForRequest(
+    (r) => r.url().endsWith("/api/system/update") && r.method() === "POST",
+  );
+  await panel.getByRole("button", { name: "Done" }).click();
+  expect((await saved).postDataJSON()).toEqual({ stepsDone: running });
+  await expect(panel).toBeHidden();
+  await expect(banner).toBeHidden();
+});
+
 test("without the copy's repository, Update opens How to update instead of the panel", async ({
   page,
 }) => {
