@@ -32,7 +32,7 @@ async function businessWithLogin(
 async function signIn(page: Page, login: { email: string; password: string }) {
   await page.getByLabel("Email or username").fill(login.email);
   await page.getByLabel("Password").fill(login.password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
 }
 
 /** Types 05/01/2027 on the New Expense page that's open, saves, and returns the stored date. */

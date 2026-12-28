@@ -52,6 +52,7 @@
     "@better-auth/core": "1.7.30",
     "@better-auth/mcp": "1.7.30",
     "@better-auth/oauth-provider": "1.7.30",
+    "@better-auth/passkey": "1.7.30",
     "@sentry/cloudflare": "11.28.0",
     "@sentry/react": "11.28.0",
     "@tanstack/ai": "^1.15.0",

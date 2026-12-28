@@ -42,12 +42,12 @@ setup("first-run setup, sign out and sign in", async ({ page }) => {
   // A wrong password is refused.
   await page.getByLabel("Email or username").fill(OWNER.email);
   await page.getByLabel("Password").fill("not-the-password");
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("alert")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 
   await page.getByLabel("Password").fill(OWNER.password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
   // Settled defaults the specs rely on: the business is in UTC and US dollars.
   const profile = await api(page, "GET", "/api/business-profile");
