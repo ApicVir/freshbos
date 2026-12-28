@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { apiIn, createBusiness } from "./business-helpers";
 import { api, create, createClient, expect, test, today, uniq } from "./helpers";
 
 // Bulk actions FreshBooks has on its lists (#1391).
@@ -138,6 +139,60 @@ test("services: change billable for the ticked rows, and new time follows it", a
       expect.objectContaining({ duration: 1800, billable: false }),
     ]),
   );
+});
+
+test("services: add the ticked rows to all new projects", async ({ page }) => {
+  // Keep the new-project defaults out of the business shared by the other specs.
+  const business = await createBusiness(page, uniq("Studio"));
+  const names = [uniq("Strategy"), uniq("Support")];
+  for (const name of names)
+    await apiIn(page, business, "POST", "/api/resources/services", { name });
+  await page.goto(`/items?business=${business}`);
+  await page.getByRole("tab", { name: /^Services/ }).click();
+  const change = async (toast: string) => {
+    await tick(page, names);
+    await openMenu(page);
+    await item(page, "Change Add to Projects").click();
+    const dialog = page.getByRole("dialog", { name: "Change Add to Projects" });
+    await dialog.getByText("Automatically add these services to all new projects").click();
+    await dialog.getByRole("button", { name: "Update 2 Services" }).click();
+    await expect(page.getByText(toast)).toBeVisible();
+  };
+  await change("New projects will start with 2 service(s)");
+  for (const name of names)
+    await expect(page.getByRole("row").filter({ hasText: name })).toContainText("Always");
+
+  // New Project starts with them ticked, without a reload.
+  await page.locator('a[href$="/projects"]:visible').first().click();
+  await expect(page.getByRole("heading", { name: "Projects", level: 1 })).toBeVisible();
+  await page.getByRole("button", { name: "Create New…" }).click();
+  await page.getByText("Hourly Project", { exact: true }).click();
+  for (const name of names) await expect(page.getByLabel(name, { exact: true })).toBeChecked();
+
+  // Prime Settings, then turn one service off from its own form.
+  await page.goto("/settings/time-tracking");
+  const first = page.getByLabel(names[0], { exact: true });
+  await expect(first).toBeChecked();
+  const openServices = async () => {
+    await page.getByRole("link", { name: "Items and Services" }).click();
+    await page.getByRole("tab", { name: /^Services/ }).click();
+  };
+  await openServices();
+  await page.getByRole("cell", { name: names[0] }).click();
+  const form = page.getByRole("dialog");
+  await form.getByText("Automatically add this service to all new projects").click();
+  await form.getByRole("button", { name: "Save Service" }).click();
+  await expect(page.getByRole("row").filter({ hasText: names[0] })).not.toContainText("Always");
+  await expect(page.getByRole("row").filter({ hasText: names[1] })).toContainText("Always");
+
+  // Both screens must see the other's save without a reload.
+  await page.goBack();
+  await expect(first).not.toBeChecked();
+  await first.check();
+  await page.getByRole("button", { name: "Save Changes" }).click();
+  await expect(page.getByText("Time Tracking saved")).toBeVisible();
+  await openServices();
+  await expect(page.getByRole("row").filter({ hasText: names[0] })).toContainText("Always");
 });
 
 test("time: apply the ticked entries to the client's retainer", async ({ page }) => {

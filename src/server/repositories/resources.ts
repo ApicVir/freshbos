@@ -111,6 +111,7 @@ import {
   expenseAmountsIncludeTax,
   getBusinessProfile,
   readSettings,
+  writeSettingsSection,
 } from "../settings-store";
 import { normalizeDocumentLanguage } from "../../shared/document-i18n";
 import {
@@ -579,6 +580,23 @@ function serviceExtras(rawJson: unknown): {
     tax1: str(raw.tax1),
     tax2: str(raw.tax2),
   };
+}
+
+/** Settings → Time Tracking → Default services for new projects: the service ids. */
+function newProjectServiceIds(db: DatabaseClient): string[] {
+  const tt = (readSettings(db) as Record<string, unknown>)["time-tracking"];
+  return isRecord(tt) && Array.isArray(tt.defaultProjectServiceIds)
+    ? tt.defaultProjectServiceIds.map(String)
+    : [];
+}
+
+/** FreshBooks: a service's "Automatically add this service to all new projects", kept in that list. */
+function setAddToProjects(db: DatabaseClient, sourceId: string, on: unknown): void {
+  const ids = newProjectServiceIds(db);
+  if (on === undefined || Boolean(on) === ids.includes(sourceId)) return;
+  writeSettingsSection(db, "time-tracking", {
+    defaultProjectServiceIds: on ? [...ids, sourceId] : ids.filter((id) => id !== sourceId),
+  });
 }
 
 function withSafeRaw<T extends { rawJson?: unknown }>(row: T): T {
@@ -3396,12 +3414,14 @@ function listResourcesUnpaged(
       const rows = db.select().from(services).orderBy(asc(services.name), asc(services.id)).all();
       const rates = db.select().from(serviceRates).all();
       const rateBySvc = new Map(rates.map((rt) => [rt.serviceSourceId, rt]));
+      const addedToProjects = new Set(newProjectServiceIds(db));
       return applyCommonFilters(
         rows.map((r) => {
           const rt = rateBySvc.get(r.sourceId);
           return {
             ...r,
             ...serviceExtras(r.rawJson),
+            addToProjects: addedToProjects.has(r.sourceId),
             title: r.name,
             rate: rt?.amount ?? "0.00",
             amount: rt?.amount ?? "0.00",
@@ -4182,6 +4202,7 @@ export function getResource(
       return {
         ...svc,
         ...serviceExtras(svc.rawJson),
+        addToProjects: newProjectServiceIds(db).includes(sourceId),
         title: svc.name,
         rate: rateRow?.amount ?? "0.00",
         amount: rateRow?.amount ?? "0.00",
@@ -10860,6 +10881,7 @@ function createTypedResourceImpl(
           },
         })
         .run();
+      setAddToProjects(db, sourceId, body.addToProjects);
       return getResource(db, "services", sourceId);
     }
 
@@ -13969,6 +13991,11 @@ function updateTypedResourceImpl(
     }
 
     case "services": {
+      // Project defaults live in settings. Leave the service's imported fields untouched.
+      if (body.addToProjects !== undefined && Object.keys(body).length === 1) {
+        setAddToProjects(db, sourceId, body.addToProjects);
+        return getResource(db, resource, sourceId);
+      }
       const name =
         (body.name ?? body.title) !== undefined
           ? str(body.name ?? body.title)
@@ -14034,6 +14061,7 @@ function updateTypedResourceImpl(
           })
           .run();
       }
+      setAddToProjects(db, sourceId, body.addToProjects);
       return getResource(db, "services", sourceId);
     }
 

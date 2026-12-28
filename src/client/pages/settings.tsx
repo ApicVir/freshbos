@@ -1570,6 +1570,8 @@ export function SettingsDetailPage() {
     if (payload.smtpPort) payload.smtpPort = Number(payload.smtpPort);
     try {
       await save.mutateAsync(payload);
+      if (payload.defaultProjectServiceIds !== undefined)
+        void qc.invalidateQueries({ queryKey: ["resources", "services"] });
       await afterSaved();
       return true;
     } catch (e) {
