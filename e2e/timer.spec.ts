@@ -1260,7 +1260,7 @@ test("a running timer syncs across browsers for the same user and stays hidden f
   await device2.goto("/login");
   await device2.getByLabel("Email or username").fill(timerOwner.email);
   await device2.getByLabel("Password").fill(timerOwner.password);
-  await device2.getByRole("button", { name: "Sign in" }).click();
+  await device2.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(device2.getByRole("button", { name: "Account menu" })).toBeVisible();
 
   const timer2 = device2.getByRole("complementary", { name: "Time Tracking Timer" });

@@ -248,7 +248,16 @@ that must not come back from one op call:
 | Unknown `/api/*` paths: 401 without a session, JSON 404 with one                                                                         | `src/routes/api/$.ts` (op `system.notFound`)                                       |
 | Housekeeping: expired sessions/tokens and old `app_events` are pruned when the Durable Object starts and again every 500 recorded events | `prepareDatabase` / `createServices` in `src/server/app-context.ts`                |
 
-Better Auth's endpoints (`/api/auth/two-factor/*`, the OAuth consent) also check the `Origin` header of a cookie-authenticated `POST`: a script calling them must send `Origin: <your BosBooks address>`, as a browser does, or it gets a 403 that says so. Scripts and integrations should use a personal access token (`Authorization: Bearer fbos_…`, Settings → AI Assistants) with the REST API instead; push notification endpoints are for signed-in browsers only.
+<a id="sign-in-endpoints"></a>
+Better Auth's sign-in endpoints run in the directory Durable Object and are forwarded by `src/server/auth/forward.ts`. Only these are exposed:
+
+- Two-factor: `POST /api/auth/two-factor/{enable,disable,verify-totp,verify-backup-code,generate-backup-codes}`.
+- Passkeys ([docs](two-factor-and-passkeys.md)):
+  - Sign in: `GET /api/auth/passkey/generate-authenticate-options`, then `POST /api/auth/passkey/verify-authentication` with `{ response }`. A passkey sign-in doesn't ask for a two-factor code. It answers `switchBusiness` when the person belongs to a different business than the one the request reached, as `POST /api/auth/login` does.
+  - Your own passkeys: `GET /api/auth/passkey/list-user-passkeys`, and `POST /api/auth/passkey/update-passkey` with `{ id, name }` or `POST /api/auth/passkey/delete-passkey` with `{ id }`.
+  - Add one: `GET /api/auth/passkey/generate-register-options?name=…`, then `POST /api/auth/passkey/verify-registration` with `{ response, name, password, code? }`. BosBooks checks the password, and the two-factor code when two-factor is on, before the passkey is stored. A login without a password must have signed in within the last 10 minutes.
+
+These endpoints (`/api/auth/two-factor/*`, `/api/auth/passkey/*`, the OAuth consent) also check the `Origin` header of a cookie-authenticated `POST`: a script calling them must send `Origin: <your BosBooks address>`, as a browser does, or it gets a 403 that says so. Scripts and integrations should use a personal access token (`Authorization: Bearer fbos_…`, Settings → AI Assistants) with the REST API instead; push notification endpoints are for signed-in browsers only.
 
 Changes made with a personal access token or over MCP are marked in Reports → Audit Log (`Jane Doe (via API token "…")`, `(via MCP: <app>)`): `executeOp` adds `via` to the events an op records.
 

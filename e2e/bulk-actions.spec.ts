@@ -234,8 +234,10 @@ test("credits: print, mark as sent and email the ticked rows, on a client and in
 
   await page.goto("/payments");
   await page.getByRole("tab", { name: /^Credit Notes/ }).click();
+  const other = page.getByRole("row").filter({ hasText: names[0] });
+  await expect(other).toHaveCount(1);
   await page.getByPlaceholder("Search").last().fill(names[1]);
-  await expect(page.getByRole("row").filter({ hasText: names[0] })).toHaveCount(0);
+  await expect(other).toHaveCount(0);
   await tick(page, [names[1]]);
   await openMenu(page);
   await item(page, "Send by Email").click();
