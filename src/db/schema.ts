@@ -2425,3 +2425,20 @@ export const requestReceipts = sqliteTable("request_receipts", {
   resultJson: text("result_json").notNull(),
   createdAt: text("created_at").notNull(),
 });
+
+/** Which time entry came from which entry of another app (src/server/ops/time-intake.ts). */
+export const timeIntakeLinks = sqliteTable(
+  "time_intake_links",
+  {
+    userSourceId: text("user_source_id").notNull(),
+    source: text("source").notNull(),
+    externalId: text("external_id").notNull(),
+    day: text("day").notNull(),
+    timeEntrySourceId: text("time_entry_source_id").notNull(),
+    sentJson: text("sent_json").notNull(),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.userSourceId, table.source, table.externalId] }),
+    dayIdx: index("time_intake_links_day_idx").on(table.userSourceId, table.source, table.day),
+  }),
+);
