@@ -56,15 +56,29 @@ describe("steps to do by hand after an update", () => {
     t.close();
   });
 
-  it("lists importing again only for a business that imported from FreshBooks", async () => {
-    const t = await business();
+  function importClient(t: App) {
     t.sqlite.exec(`
       INSERT INTO source_exports (id, created_at, manifest_json) VALUES ('e1', '2026-12-01', '{}');
       INSERT INTO source_records (id, export_id, endpoint_id, source_id, raw_json, imported_at)
         VALUES ('r1', 'e1', 'clients', '1', '{}', '2026-12-01');
     `);
+  }
+
+  it("lists importing again only for a business that imported from FreshBooks", async () => {
+    const t = await business();
+    importClient(t);
     updateFromBeforeSteps(t);
     expect(await pending(t)).toEqual(["0.8.39"]);
+    t.close();
+  });
+
+  it("doesn't ask for a repeat import when the first import followed the update", async () => {
+    const t = await business();
+    useStripe(t);
+    updateFromBeforeSteps(t);
+    expect(await pending(t)).toEqual(["0.8.54"]);
+    importClient(t);
+    expect(await pending(t)).toEqual(["0.8.54"]);
     t.close();
   });
 

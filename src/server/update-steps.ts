@@ -44,7 +44,9 @@ export function parseUpdateSteps(json: unknown): UpdateStep[] {
   });
 }
 
-const SHIPPED_STEPS = parseUpdateSteps(shipped);
+const SHIPPED_STEPS = parseUpdateSteps(shipped).filter(
+  (s) => compareVersions(s.version, APP_VERSION) <= 0,
+);
 
 type Deps = { db: DatabaseClient; sqlite: SqliteDatabase; env: RuntimeEnv };
 
@@ -66,6 +68,7 @@ const USES: Record<string, (deps: Deps) => boolean> = {
 
 /** The release whose steps, and all before it, are done (app_meta). */
 const DONE_KEY = "update-steps-done";
+const skippedKey = (step: UpdateStep) => `update-steps-skipped:${step.version}:${step.for}`;
 
 /** This business's steps that aren't done, oldest first. `coming`: a newer release's file. */
 export function pendingUpdateSteps(
@@ -75,12 +78,16 @@ export function pendingUpdateSteps(
 ): UpdateStep[] {
   const done = getMeta(deps.sqlite, DONE_KEY) ?? "0.0.0";
   return [
-    ...SHIPPED_STEPS.filter((s) => compareVersions(s.version, APP_VERSION) <= 0),
+    ...SHIPPED_STEPS,
     ...coming.filter(
       (s) => compareVersions(s.version, APP_VERSION) > 0 && compareVersions(s.version, latest) <= 0,
     ),
   ]
-    .filter((s) => compareVersions(s.version, done) > 0 && (USES[s.for ?? ""]?.(deps) ?? true))
+    .filter(
+      (s) =>
+        compareVersions(s.version, done) > 0 &&
+        (!s.for || (!getMeta(deps.sqlite, skippedKey(s)) && (USES[s.for]?.(deps) ?? true))),
+    )
     .sort((a, b) => compareVersions(a.version, b.version));
 }
 
@@ -97,8 +104,14 @@ export function markUpdateStepsDone(sqlite: SqliteDatabase, version: string): vo
  */
 export function settleUpdateSteps(deps: Deps): void {
   try {
-    if (!hasAnyUser(deps) || pendingUpdateSteps(deps).length === 0)
-      markUpdateStepsDone(deps.sqlite, APP_VERSION);
+    const pending = hasAnyUser(deps) ? pendingUpdateSteps(deps) : [];
+    if (!pending.length) return markUpdateStepsDone(deps.sqlite, APP_VERSION);
+    // A first import after the update shouldn't trigger a re-import just because Stripe is pending.
+    const done = getMeta(deps.sqlite, DONE_KEY) ?? "0.0.0";
+    for (const s of SHIPPED_STEPS) {
+      if (!s.for || compareVersions(s.version, done) <= 0 || pending.includes(s)) continue;
+      if (!getMeta(deps.sqlite, skippedKey(s))) setMeta(deps.sqlite, skippedKey(s), "1");
+    }
   } catch (err) {
     console.warn(
       `[${APP_NAME}] Checking the update steps failed:`,
