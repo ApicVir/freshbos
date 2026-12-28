@@ -69,7 +69,12 @@ import type { AppServices } from "../app-context";
 import { freshbooksHosts } from "../freshbooks/client";
 import { pendingAlarmAt, runImportStep } from "../freshbooks/import-job";
 import { directoryStub } from "../directory/directory-do";
-import { forwardAuthRequest, PRIMARY_DO_NAME, recordMemberAuthEvent } from "../directory/identity";
+import {
+  forwardAuthRequest,
+  PRIMARY_DO_NAME,
+  recordMemberAuthEvent,
+  UNKNOWN_BUSINESS_RESPONSE,
+} from "../directory/identity";
 import type { DirectoryClient } from "../directory/service";
 import {
   enterRecovery,
@@ -109,6 +114,7 @@ import { runTypedChargeStep, typedChargesPendingAt } from "../payments/virtual-t
 import { prepareSetupCode } from "../ops/setup";
 import { ingestReceiptEmail } from "../receipts/inbox";
 import type { InboundReceiptEmail, IngestResult } from "../receipts/types";
+import { OpError } from "../ops/types";
 import type { OpResult, RequestMeta } from "../ops/types";
 import { configureSecretKey, isEncryptionEnabled } from "../security/secret-box";
 import {
@@ -124,6 +130,8 @@ import { configurePdfFontAssets } from "../services/pdf-font";
 import { configurePdfShaper } from "../services/pdf-shaper";
 import { loadRuntimeConfig } from "./env";
 import type { RuntimeConfig, WorkerEnv } from "./env";
+import { Deletion } from "./deletion";
+import { resumeBusiness } from "../recurring/resume-business";
 import { DEMO_MAX_DATABASE_BYTES } from "../demo/uploads";
 import { demoBackgroundRoom } from "../demo/limits";
 import { demoOff } from "../demo/policy";
@@ -164,6 +172,8 @@ export async function readStorageKey<T>(
 const DEMO_WIPE_RETRY_MS = 60_000;
 /** Demo mode: how long a wipe waits for work still running before it leaves it to the next try. */
 const DEMO_WIPE_WAIT_MS = 20_000;
+/** How long Delete waits for background work under way (it may be charging a card). */
+const DELETE_WAIT_MS = 20_000;
 
 export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   private db!: DatabaseClient;
@@ -177,6 +187,18 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   private demoEnds: number | "ended" | null = null;
   /** A demo's calls and background work that haven't finished: its wipe waits for them. */
   private readonly demoRunning = new Set<Promise<unknown>>();
+  /** Whether this business is deleted: it then answers and does nothing (./deletion.ts). */
+  private readonly deletion = new Deletion({
+    storage: this.ctx.storage,
+    ask: () => this.directory().deletionOf(this.doName),
+    tellOpen: () => this.directory().businessOpened(this.doName),
+    resume: (deleted) =>
+      this.sqlite!.transaction(() => resumeBusiness({ ...this.services, ...deleted }))(),
+    armAlarm: () => this.armAlarm(true),
+    askLater: () => this.scheduleAlarm(Date.now() + 60 * 60_000, true),
+  });
+  /** The alarm's work under way. */
+  private alarmRun: Promise<void> | null = null;
 
   constructor(ctx: DurableObjectState, env: WorkerEnv) {
     super(ctx, env);
@@ -213,8 +235,11 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   private async start(): Promise<void> {
     try {
       // Which business this object is, as the Worker first named it (see checkRoute).
-      this.storedDoName =
-        (await readStorageKey<string>(this.ctx.storage, STORED_DO_NAME_KEY)) ?? null;
+      const [name] = await Promise.all([
+        readStorageKey<string>(this.ctx.storage, STORED_DO_NAME_KEY),
+        this.deletion.load(),
+      ]);
+      this.storedDoName = name ?? null;
       if (this.config.runtimeEnv.demo && !(await this.openDemo())) return;
       const database = createWorkerSqliteDatabase(this.ctx.storage);
       this.db = database.db;
@@ -323,11 +348,21 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
         const businesses = exports.FreshbosDatabaseDO;
         await businesses.get(businesses.idFromName(doName)).recordAuthEvent(event);
       },
+      isDeleted: () => this.deletion.since !== null,
+      closeBusiness: (tellDirectory) => this.closeBusiness(tellDirectory),
+      reopenIn: async (doName) => {
+        const businesses = exports.FreshbosDatabaseDO;
+        await businesses.get(businesses.idFromName(doName)).reopen();
+      },
     });
 
     // The demo's own alarm (openDemo) does its background work.
-    if (this.config.runtimeEnv.demo) return;
-    // Resume background work after a restart or deploy: re-arm the alarm if a job is still active.
+    if (!this.config.runtimeEnv.demo) this.ctx.waitUntil(this.armAlarm());
+  }
+
+  /** Resumes background work after a restart, a deploy or a restore of the deleted business. */
+  private armAlarm(reopening = false): Promise<void> {
+    const sqlite = this.sqlite!;
     let pending = earliest(
       earliest(pendingAlarmAt(sqlite), this.aiPendingAt()),
       earliest(this.recurringAt(), earliest(this.notificationsAt(), this.remindersAt())),
@@ -344,7 +379,34 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       pending,
       securityAlertsPendingAt({ db: this.db, sqlite }, this.config.runtimeEnv.vars),
     );
-    if (pending !== null) this.ctx.waitUntil(this.scheduleAlarm(pending));
+    return pending === null ? Promise.resolve() : this.scheduleAlarm(pending, reopening);
+  }
+
+  /**
+   * Deletes the business: waits for the alarm's work, so no charge or email is cut off or sent
+   * after it, then marks this object and tells the directory. Requests under way finish normally.
+   */
+  private async closeBusiness(tellDirectory: () => Promise<void>): Promise<void> {
+    const until = Date.now() + DELETE_WAIT_MS;
+    while (this.alarmRun) {
+      if (Date.now() >= until)
+        throw new OpError(
+          503,
+          "BosBooks is still sending or charging something for this business. Try again in a minute.",
+        );
+      await Promise.race([
+        this.alarmRun.catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, until - Date.now())),
+      ]);
+    }
+    await this.deletion.close(tellDirectory);
+  }
+
+  /** Workers RPC from another business's object: a restore was asked for. Throws until it's open. */
+  async reopen(): Promise<void> {
+    const recovery = await this.inRecovery();
+    if (recovery) throw new Error(recoveryMessage(recovery));
+    await this.deletion.open();
   }
 
   /** The object name the Worker first routed to this object, kept in its own storage. */
@@ -556,7 +618,8 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   }
 
   /** Sets the alarm to `atMs` unless one is already set to fire sooner. */
-  private async scheduleAlarm(atMs: number): Promise<void> {
+  private async scheduleAlarm(atMs: number, reopening = false): Promise<void> {
+    if (this.deletion.since && !reopening) return;
     // The demo's front door has no work of its own, and an ended demo only its wipe.
     if (this.config.runtimeEnv.demo && (this.demoEnds === null || this.demoOver())) return;
     const current = await this.ctx.storage.getAlarm();
@@ -725,7 +788,13 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   /** Durable Object alarm: one step of the in-app FreshBooks import, one AI batch, any due recurring invoices and expenses, reminders and late fees, and queued notification emails, then the next alarm. */
   async alarm(): Promise<void> {
     if (this.config.runtimeEnv.demo) return this.runDemoAlarm();
-    if (await this.inRecovery()) return;
+    if ((await this.inRecovery()) || (await this.deletion.closed())) return;
+    if (this.deletion.since) return; // Deleted while this waited.
+    this.alarmRun = this.runAlarm().finally(() => (this.alarmRun = null));
+    return this.alarmRun;
+  }
+
+  private async runAlarm(): Promise<void> {
     tagErrors({ op: "alarm" });
     // Background work may change the books (recurring invoices, late fees, an import step).
     booksChanged(this.db);
@@ -998,6 +1067,8 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     if (recovery) return recoveryOpResult(recovery);
     const misrouted = await this.checkRoute(meta.doName);
     if (misrouted) return misrouted;
+    const deleted = await this.deletion.refuses(op);
+    if (deleted) return deleted;
     if (
       this.demoEnds !== null &&
       meta.method !== "GET" &&
@@ -1073,6 +1144,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
         headers: [["content-type", "application/json; charset=utf-8"]],
         body: JSON.stringify({ ok: false, recovery: true, error: recoveryMessage(recovery) }),
       };
+    if (await this.deletion.closed()) return UNKNOWN_BUSINESS_RESPONSE;
     // The demo has no passwords, two-factor or connected apps: only "who am I" is answered.
     if (this.config.runtimeEnv.demo && new URL(request.url).pathname !== "/api/auth/get-session")
       return {
@@ -1092,6 +1164,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       return { ok: false, reason: "The demo doesn't receive email." };
     const recovery = await this.inRecovery();
     if (recovery) return { ok: false, reason: recoveryMessage(recovery) };
+    if (await this.deletion.closed()) return { ok: false, reason: "Unknown recipient." };
     return ingestReceiptEmail(this.services, email);
   }
 
@@ -1113,7 +1186,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     source: string;
     payload: Record<string, unknown>;
   }): Promise<void> {
-    if (this.recovery) return;
+    if (this.recovery || (await this.deletion.closed())) return;
     recordMemberAuthEvent(this.services, event);
   }
 

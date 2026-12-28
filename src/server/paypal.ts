@@ -8,7 +8,7 @@
  * creates, captures or refunds twice. Payments are recorded from PayPal's own answers (the capture
  * BosBooks made) or verified webhooks, never from what the browser says.
  */
-import { gatewayFetch } from "./gateway-fetch";
+import { BUSINESS_DELETED, gatewayFetch } from "./gateway-fetch";
 import { sha256Hex } from "./security/passwords";
 import { parseMinor } from "../shared/money";
 import { toPayPalValue } from "../shared/gateway-amounts";
@@ -19,6 +19,8 @@ export type PayPalConfig = {
   /** The ID PayPal gives the webhook (Developer Dashboard → your app → Webhooks). */
   webhookId: string | null;
   sandbox: boolean;
+  /** As in StripeConfig: no order is made or captured once the business is deleted. */
+  closed?: () => boolean;
 };
 
 // PayPal's decimals per currency (HUF, JPY and TWD take none) live in shared/gateway-amounts.ts.
@@ -102,6 +104,8 @@ async function paypalCall(
     headers.Prefer = "return=representation";
   }
   if (requestId) headers["PayPal-Request-Id"] = requestId.slice(0, 108);
+  if (method === "POST" && path.startsWith("/v2/checkout/orders") && config.closed?.())
+    throw new PayPalError(BUSINESS_DELETED, 403);
   const resp = await gatewayFetch("PayPal", `${paypalApiBase(config)}${path}`, {
     method,
     headers,

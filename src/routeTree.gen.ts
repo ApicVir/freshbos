@@ -259,7 +259,9 @@ import { Route as ApiBankingTransactionsListRouteImport } from "./routes/api/ban
 import { Route as ApiBillsSourceIdFilesRouteImport } from "./routes/api/bills/$sourceId/files"
 import { Route as ApiBusinessesBusinessIdAcceptRouteImport } from "./routes/api/businesses/$businessId/accept"
 import { Route as ApiBusinessesBusinessIdDeclineRouteImport } from "./routes/api/businesses/$businessId/decline"
+import { Route as ApiBusinessesBusinessIdDeleteRouteImport } from "./routes/api/businesses/$businessId/delete"
 import { Route as ApiBusinessesBusinessIdLeaveRouteImport } from "./routes/api/businesses/$businessId/leave"
+import { Route as ApiBusinessesBusinessIdRestoreRouteImport } from "./routes/api/businesses/$businessId/restore"
 import { Route as ApiCheckoutLinksSourceIdShareLinkRouteImport } from "./routes/api/checkout-links/$sourceId/share-link"
 import { Route as ApiClientsSourceIdCardRequestRouteImport } from "./routes/api/clients/$sourceId/card-request"
 import { Route as ApiClientsSourceIdDismissDuplicatesRouteImport } from "./routes/api/clients/$sourceId/dismiss-duplicates"
@@ -1700,10 +1702,22 @@ const ApiBusinessesBusinessIdDeclineRoute =
     path: "/$businessId/decline",
     getParentRoute: () => ApiBusinessesRoute,
   } as any)
+const ApiBusinessesBusinessIdDeleteRoute =
+  ApiBusinessesBusinessIdDeleteRouteImport.update({
+    id: "/$businessId/delete",
+    path: "/$businessId/delete",
+    getParentRoute: () => ApiBusinessesRoute,
+  } as any)
 const ApiBusinessesBusinessIdLeaveRoute =
   ApiBusinessesBusinessIdLeaveRouteImport.update({
     id: "/$businessId/leave",
     path: "/$businessId/leave",
+    getParentRoute: () => ApiBusinessesRoute,
+  } as any)
+const ApiBusinessesBusinessIdRestoreRoute =
+  ApiBusinessesBusinessIdRestoreRouteImport.update({
+    id: "/$businessId/restore",
+    path: "/$businessId/restore",
     getParentRoute: () => ApiBusinessesRoute,
   } as any)
 const ApiCheckoutLinksSourceIdShareLinkRoute =
@@ -2762,7 +2776,9 @@ export interface FileRoutesByFullPath {
   "/api/bills/$sourceId/files": typeof ApiBillsSourceIdFilesRouteWithChildren
   "/api/businesses/$businessId/accept": typeof ApiBusinessesBusinessIdAcceptRoute
   "/api/businesses/$businessId/decline": typeof ApiBusinessesBusinessIdDeclineRoute
+  "/api/businesses/$businessId/delete": typeof ApiBusinessesBusinessIdDeleteRoute
   "/api/businesses/$businessId/leave": typeof ApiBusinessesBusinessIdLeaveRoute
+  "/api/businesses/$businessId/restore": typeof ApiBusinessesBusinessIdRestoreRoute
   "/api/checkout-links/$sourceId/share-link": typeof ApiCheckoutLinksSourceIdShareLinkRoute
   "/api/clients/$sourceId/card-request": typeof ApiClientsSourceIdCardRequestRoute
   "/api/clients/$sourceId/dismiss-duplicates": typeof ApiClientsSourceIdDismissDuplicatesRoute
@@ -3152,7 +3168,9 @@ export interface FileRoutesByTo {
   "/api/bills/$sourceId/files": typeof ApiBillsSourceIdFilesRouteWithChildren
   "/api/businesses/$businessId/accept": typeof ApiBusinessesBusinessIdAcceptRoute
   "/api/businesses/$businessId/decline": typeof ApiBusinessesBusinessIdDeclineRoute
+  "/api/businesses/$businessId/delete": typeof ApiBusinessesBusinessIdDeleteRoute
   "/api/businesses/$businessId/leave": typeof ApiBusinessesBusinessIdLeaveRoute
+  "/api/businesses/$businessId/restore": typeof ApiBusinessesBusinessIdRestoreRoute
   "/api/checkout-links/$sourceId/share-link": typeof ApiCheckoutLinksSourceIdShareLinkRoute
   "/api/clients/$sourceId/card-request": typeof ApiClientsSourceIdCardRequestRoute
   "/api/clients/$sourceId/dismiss-duplicates": typeof ApiClientsSourceIdDismissDuplicatesRoute
@@ -3543,7 +3561,9 @@ export interface FileRoutesById {
   "/api/bills/$sourceId/files": typeof ApiBillsSourceIdFilesRouteWithChildren
   "/api/businesses/$businessId/accept": typeof ApiBusinessesBusinessIdAcceptRoute
   "/api/businesses/$businessId/decline": typeof ApiBusinessesBusinessIdDeclineRoute
+  "/api/businesses/$businessId/delete": typeof ApiBusinessesBusinessIdDeleteRoute
   "/api/businesses/$businessId/leave": typeof ApiBusinessesBusinessIdLeaveRoute
+  "/api/businesses/$businessId/restore": typeof ApiBusinessesBusinessIdRestoreRoute
   "/api/checkout-links/$sourceId/share-link": typeof ApiCheckoutLinksSourceIdShareLinkRoute
   "/api/clients/$sourceId/card-request": typeof ApiClientsSourceIdCardRequestRoute
   "/api/clients/$sourceId/dismiss-duplicates": typeof ApiClientsSourceIdDismissDuplicatesRoute
@@ -3935,7 +3955,9 @@ export interface FileRouteTypes {
     | "/api/bills/$sourceId/files"
     | "/api/businesses/$businessId/accept"
     | "/api/businesses/$businessId/decline"
+    | "/api/businesses/$businessId/delete"
     | "/api/businesses/$businessId/leave"
+    | "/api/businesses/$businessId/restore"
     | "/api/checkout-links/$sourceId/share-link"
     | "/api/clients/$sourceId/card-request"
     | "/api/clients/$sourceId/dismiss-duplicates"
@@ -4325,7 +4347,9 @@ export interface FileRouteTypes {
     | "/api/bills/$sourceId/files"
     | "/api/businesses/$businessId/accept"
     | "/api/businesses/$businessId/decline"
+    | "/api/businesses/$businessId/delete"
     | "/api/businesses/$businessId/leave"
+    | "/api/businesses/$businessId/restore"
     | "/api/checkout-links/$sourceId/share-link"
     | "/api/clients/$sourceId/card-request"
     | "/api/clients/$sourceId/dismiss-duplicates"
@@ -4715,7 +4739,9 @@ export interface FileRouteTypes {
     | "/api/bills/$sourceId/files"
     | "/api/businesses/$businessId/accept"
     | "/api/businesses/$businessId/decline"
+    | "/api/businesses/$businessId/delete"
     | "/api/businesses/$businessId/leave"
+    | "/api/businesses/$businessId/restore"
     | "/api/checkout-links/$sourceId/share-link"
     | "/api/clients/$sourceId/card-request"
     | "/api/clients/$sourceId/dismiss-duplicates"
@@ -6841,11 +6867,25 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiBusinessesBusinessIdDeclineRouteImport
       parentRoute: typeof ApiBusinessesRoute
     }
+    "/api/businesses/$businessId/delete": {
+      id: "/api/businesses/$businessId/delete"
+      path: "/$businessId/delete"
+      fullPath: "/api/businesses/$businessId/delete"
+      preLoaderRoute: typeof ApiBusinessesBusinessIdDeleteRouteImport
+      parentRoute: typeof ApiBusinessesRoute
+    }
     "/api/businesses/$businessId/leave": {
       id: "/api/businesses/$businessId/leave"
       path: "/$businessId/leave"
       fullPath: "/api/businesses/$businessId/leave"
       preLoaderRoute: typeof ApiBusinessesBusinessIdLeaveRouteImport
+      parentRoute: typeof ApiBusinessesRoute
+    }
+    "/api/businesses/$businessId/restore": {
+      id: "/api/businesses/$businessId/restore"
+      path: "/$businessId/restore"
+      fullPath: "/api/businesses/$businessId/restore"
+      preLoaderRoute: typeof ApiBusinessesBusinessIdRestoreRouteImport
       parentRoute: typeof ApiBusinessesRoute
     }
     "/api/checkout-links/$sourceId/share-link": {
@@ -7935,13 +7975,17 @@ const ApiBackupsRouteWithChildren = ApiBackupsRoute._addFileChildren(
 interface ApiBusinessesRouteChildren {
   ApiBusinessesBusinessIdAcceptRoute: typeof ApiBusinessesBusinessIdAcceptRoute
   ApiBusinessesBusinessIdDeclineRoute: typeof ApiBusinessesBusinessIdDeclineRoute
+  ApiBusinessesBusinessIdDeleteRoute: typeof ApiBusinessesBusinessIdDeleteRoute
   ApiBusinessesBusinessIdLeaveRoute: typeof ApiBusinessesBusinessIdLeaveRoute
+  ApiBusinessesBusinessIdRestoreRoute: typeof ApiBusinessesBusinessIdRestoreRoute
 }
 
 const ApiBusinessesRouteChildren: ApiBusinessesRouteChildren = {
   ApiBusinessesBusinessIdAcceptRoute: ApiBusinessesBusinessIdAcceptRoute,
   ApiBusinessesBusinessIdDeclineRoute: ApiBusinessesBusinessIdDeclineRoute,
+  ApiBusinessesBusinessIdDeleteRoute: ApiBusinessesBusinessIdDeleteRoute,
   ApiBusinessesBusinessIdLeaveRoute: ApiBusinessesBusinessIdLeaveRoute,
+  ApiBusinessesBusinessIdRestoreRoute: ApiBusinessesBusinessIdRestoreRoute,
 }
 
 const ApiBusinessesRouteWithChildren = ApiBusinessesRoute._addFileChildren(

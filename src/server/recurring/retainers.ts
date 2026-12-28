@@ -344,7 +344,7 @@ export function resumeClientRetainers(
     .from(retainers)
     .where(eq(retainers.clientSourceId, clientSourceId))
     .all();
-  for (const r of rows) skipEndedPeriods(db, r, today);
+  for (const r of rows) skipPeriods(db, r, (_, end) => end <= today);
 }
 
 /** A deleted retainer restored picks up the same way: the periods it missed aren't billed. */
@@ -355,18 +355,31 @@ export function resumeRetainer(
 ): void {
   const r = db.select().from(retainers).where(eq(retainers.sourceId, sourceId)).get();
   // Advance a paused schedule too, or subsequent activation bills the deleted months.
-  if (r) skipEndedPeriods(db, { ...r, status: "active" }, today);
+  if (r) skipPeriods(db, { ...r, status: "active" }, (_, end) => end <= today);
 }
 
-/** Moves a retainer's next invoice date to the period running today. */
-function skipEndedPeriods(db: DatabaseClient, r: Retainer, today: string): void {
+/**
+ * A deleted business restored: each picks up with the first period that starts on or after `from`,
+ * one that is paused or deleted itself too, or resuming it later bills them.
+ */
+export function resumeRetainers(db: DatabaseClient, from: string): void {
+  for (const r of db.select().from(retainers).all())
+    skipPeriods(db, { ...r, status: "active", visibilityState: 0 }, (start) => start < from);
+}
+
+/** Moves a retainer's next invoice date past the periods that were `missed`. */
+function skipPeriods(
+  db: DatabaseClient,
+  r: Retainer,
+  missed: (start: string, end: string) => boolean,
+): void {
   if (!isDueCandidate(r)) return;
   const start = r.nextIssueDate!.slice(0, 10);
   let next = start;
   // Bounded: a daily retainer stopped for decades is still a few thousand steps.
   for (let i = 0; i < 40_000; i++) {
     const end = retainerPeriodEnd(r, next);
-    if (!end || end <= next || end > today) break;
+    if (!end || end <= next || !missed(next, end)) break;
     next = end;
   }
   if (next === start) return;

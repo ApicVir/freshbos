@@ -89,6 +89,7 @@ import {
 } from "./settings/options";
 import { RemindersSettings } from "./settings/reminders";
 import { OidcSettingsSection } from "./settings/oidc";
+import { DeleteBusiness } from "./settings/delete-business";
 import { ErrorTrackingTest } from "./settings/error-tracking-test";
 import { ExpenseSettings } from "./settings/expenses";
 import { settingsToSave } from "./settings/changes";
@@ -1984,6 +1985,7 @@ export function SettingsDetailPage() {
                 </Field>
               </div>
             </div>
+            <DeleteBusiness />
           </div>
         );
 

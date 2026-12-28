@@ -361,8 +361,9 @@ export function checkApiEndpointPermission(
     // Starting a business of your own (#755) changes nothing in this one; the op checks Create New
     // Business Entities.
     (pathname === "/api/businesses" && (method === "GET" || method === "POST")) ||
-    // Your own invitations and memberships (#290): accept, decline, leave.
-    /^\/api\/businesses\/[^/]+\/(?:accept|decline|leave)$/.test(pathname)
+    // Your own invitations and memberships (#290): accept, decline, leave. Deleting and restoring
+    // check in the op that you own that business.
+    /^\/api\/businesses\/[^/]+\/(?:accept|decline|leave|delete|restore)$/.test(pathname)
   ) {
     return { allowed: true };
   }

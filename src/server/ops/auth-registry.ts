@@ -46,6 +46,8 @@ export const authOps = {
   "business.acceptInvitation": business.acceptInvitation,
   "business.declineInvitation": business.declineInvitation,
   "business.leave": business.leaveBusiness,
+  "business.delete": business.deleteBusiness,
+  "business.restore": business.restoreBusiness,
   "settings.getAll": settings.getAll,
   "settings.getSection": settings.getSection,
   "settings.updateSection": settings.updateSection,

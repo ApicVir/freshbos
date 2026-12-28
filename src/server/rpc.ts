@@ -11,6 +11,7 @@ import type { ZodType } from "zod";
 import { businessBucketKey, MAX_UPLOAD_BYTES } from "./file-storage";
 import { LIST_PAGE_ROWS } from "./list-paging";
 import type { OpInput, OpName, OpOutput } from "./ops";
+import { UNKNOWN_BUSINESS } from "./ops/types";
 import type { OpResult, RequestMeta } from "./ops/types";
 import type { StreamedOpResult } from "./streamed-result";
 import type { RestoreCarry } from "./backups/restore-points";
@@ -195,13 +196,6 @@ function unknownBusiness(): OpResult<never> {
   return loadRuntimeConfig(env).runtimeEnv.demo ? demoEndedResult() : UNKNOWN_BUSINESS;
 }
 
-const UNKNOWN_BUSINESS: OpResult<never> = {
-  ok: false,
-  status: 404,
-  error: "Unknown business",
-  headers: [],
-};
-
 export function requestMeta(request: Request): RequestMeta {
   return {
     method: request.method,
@@ -236,12 +230,16 @@ async function routedCall<K extends OpName>(
   if (!target) return reachable ? fallBack(request, null, op, input, method) : unknownBusiness();
   if (target.staleCookie) return fallBack(request, null, op, input, method);
   const result = await callAt(request, target, op, input, method);
-  // A business the person no longer belongs to: forget it and use one they do.
+  // A business the person no longer belongs to, or a deleted one: forget it and use one they do.
+  const deleted = !result.ok && result.status === 404 && result.error === UNKNOWN_BUSINESS.error;
   const denied =
+    deleted ||
     (!result.ok && result.status === 403 && result.details?.business === "denied") ||
     result.headers.some(([name]) => name === NOT_MEMBER_HEADER) ||
     (!result.ok && result.status === 410 && result.details?.demo === "ended");
-  if (denied && (target.source === "cookie" || reachable)) {
+  // A change meant for a deleted business is never made in another one: the next read moves on.
+  const read = request.method === "GET" || request.method === "HEAD";
+  if (denied && (reachable || (target.source === "cookie" && (read || !deleted)))) {
     await result.body?.cancel();
     return fallBack(request, target.businessId, op, input, method);
   }

@@ -38,7 +38,8 @@ import type { IdentityProfile, TokenPurpose } from "../services/auth-store";
 import { setBusinessContext } from "../business-context";
 import { IDENTITY_TABLES } from "./schema";
 import type { IdentityTable } from "./schema";
-import { parseRefreshTokenRequest } from "./service";
+import { ONLY_DELETED, parseRefreshTokenRequest } from "./service";
+import { UNKNOWN_BUSINESS } from "../ops/types";
 import type {
   AuthenticateResult,
   CredentialMeta,
@@ -466,6 +467,13 @@ export function createIdentity(deps: Deps) {
       return dir.dropInviteeId(await businessId(), userId);
     },
     listBusinessesOf: (userId: string) => dir.listBusinessesOf(userId),
+    async whyNotDelete(userId: string) {
+      return dir.whyNotDelete(await businessId(), userId);
+    },
+    async deleteBusiness(userId: string) {
+      return dir.deleteBusiness(await businessId(), userId);
+    },
+    restoreBusiness: (id: string, userId: string) => dir.restoreBusiness(id, userId),
     nameOf: (userId: string) => dir.nameOf(userId),
     noteInviteEmailed: (token: string, email: string, sentBy: string) =>
       dir.noteInviteEmailed(token, email, sentBy),
@@ -578,6 +586,13 @@ export function createIdentity(deps: Deps) {
 
 export type Identity = ReturnType<typeof createIdentity>;
 
+/** What a deleted business's object answers to an auth request (auth/forward.ts reads it). */
+export const UNKNOWN_BUSINESS_RESPONSE: SerializedResponse = {
+  status: 404,
+  headers: [["content-type", "application/json; charset=utf-8"]],
+  body: JSON.stringify({ ok: false, error: UNKNOWN_BUSINESS.error }),
+};
+
 /**
  * A Better Auth request (/api/auth/*, OAuth discovery) for this business: run in the directory, then
  * its audit events recorded here (Reports → Audit Log), and a sign-in finished there (two-factor)
@@ -634,7 +649,8 @@ async function passkeySignInHere(
   )
     return response;
   const here = await services.identity.businessId();
-  const elsewhere = (await services.identity.listBusinessesOf(userId))
+  const all = await services.identity.listBusinessesOf(userId);
+  const elsewhere = all
     .filter((b) => b.status === "active" && b.businessId !== here)
     .sort((a, b) => String(b.lastUsedAt ?? "").localeCompare(String(a.lastUsedAt ?? "")))[0];
   let body: Record<string, unknown> = {};
@@ -658,7 +674,9 @@ async function passkeySignInHere(
   }
   const token = (body.session as { token?: unknown } | undefined)?.token;
   if (typeof token === "string") await services.identity.logout(token);
-  const error = "This account can't open a business here. Ask an owner to reactivate it.";
+  const error = all.some((b) => b.status === "deleted")
+    ? ONLY_DELETED
+    : "This account can't open a business here. Ask an owner to reactivate it.";
   return {
     status: 403,
     headers: [

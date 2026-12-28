@@ -16,7 +16,7 @@ vi.mock("cloudflare:workers", () => ({
   },
 }));
 
-const { targetOf } = await import("./business-routing");
+const { requestBucketKey, targetOf } = await import("./business-routing");
 
 const bizId = (n: number) => `biz_${n.toString(16).padStart(10, "0")}`;
 
@@ -60,5 +60,19 @@ describe("business-routing doNames cache", () => {
     expect(await targetOf(active)).toEqual({ businessId: active, doName: `business:${active}` });
     expect(callsAfterActive).toBe(1);
     expect(resolveBusiness).toHaveBeenCalledTimes(callsBeforeRecheck);
+  });
+});
+
+describe("the place of a file in R2", () => {
+  it("is never a deleted business's", async () => {
+    resolveBusiness.mockImplementation(async (id: string) => ({
+      doName: `business:${id}`,
+      deleted: true,
+    }));
+    const request = new Request("https://books.example.com/api/admin/seed-r2/x", {
+      method: "PUT",
+      headers: { cookie: `bosbooks_business=${bizId(77_777)}` },
+    });
+    await expect(requestBucketKey(request, "receipts/x.pdf")).rejects.toThrow("Unknown business");
   });
 });

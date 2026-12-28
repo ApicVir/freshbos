@@ -13,6 +13,9 @@
 /** How long a Stripe or PayPal request may take, in milliseconds. Tests shorten it. */
 export const GATEWAY_TIMEOUT_MS = { stripe: 25_000, paypal: 25_000 };
 
+/** Why a deleted business starts no new charge (`closed` in StripeConfig and PayPalConfig). */
+export const BUSINESS_DELETED = "The business was deleted, so nothing was charged.";
+
 export class GatewayTimeoutError extends Error {
   readonly timeout = true;
   constructor(gateway: "Stripe" | "PayPal", ms: number) {

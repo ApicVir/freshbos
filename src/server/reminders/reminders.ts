@@ -609,6 +609,28 @@ export async function runRemindersStep(
   return remindersPendingAt(deps.db, deps.sqlite);
 }
 
+/**
+ * A deleted business restored: reminders and late fees from the day `from` until `next` are skipped,
+ * as ones that are too late are.
+ */
+export function skipPassedSteps(
+  db: DatabaseClient,
+  sqlite: SqliteDatabase,
+  from: string,
+  next: string,
+): void {
+  const today = businessToday(loadReportBusinessInfo(db));
+  const claimed = claimedKeys(sqlite);
+  for (const inv of openInvoices(db))
+    for (const p of stepsFor(db, inv, today))
+      if (
+        p.date >= from &&
+        p.date < next &&
+        !claimed.has(key(inv.sourceId, p.kind, p.step, p.claimDate))
+      )
+        claim(sqlite, inv, p, "skipped", "missed");
+}
+
 /** Invoices whose reminders or late fees one alarm handles (each may send an email). */
 export const REMINDER_INVOICES_PER_RUN = 50;
 

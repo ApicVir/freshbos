@@ -1,6 +1,9 @@
 import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
+  chargeSavedCard,
+  chargeSavedCardPatiently,
+  createCardPaymentIntent,
   createStripeRefund,
   expireStripeCheckoutSession,
   fromStripeAmount,
@@ -129,6 +132,53 @@ describe("Stripe requests go to the configured API base", () => {
     urls.length = 0;
     await getStripeCheckoutSession({ secretKey: "sk_test_x", webhookSecret: null }, "cs_1");
     expect(urls[0]).toMatch(/^https:\/\/api\.stripe\.com\/v1\/checkout\/sessions\/cs_1/);
+  });
+});
+
+describe("a deleted business", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const money = {
+    amount: 10,
+    currency: "USD",
+    description: "Invoice 1",
+    idempotencyKey: "k",
+    metadata: {},
+  };
+  const saved = { ...money, customerId: "cus_1", paymentMethodId: "pm_1" };
+  let closed = true;
+  const config = { secretKey: "sk_test_x", webhookSecret: null, closed: () => closed };
+
+  it("starts no charge, whichever way", async () => {
+    closed = true;
+    const asked = vi.fn();
+    vi.stubGlobal("fetch", asked);
+    const refused = { outcome: "failed", code: "business_deleted", paymentIntentId: null };
+    expect(await chargeSavedCard(config, saved)).toMatchObject(refused);
+    expect(await chargeSavedCardPatiently(config, saved)).toMatchObject(refused);
+    await expect(
+      createCardPaymentIntent(config, { ...money, customerId: null, saveCard: false }),
+    ).rejects.toThrow(/was deleted/);
+    await expect(
+      createStripeCheckoutSession(config, {
+        ...money,
+        productName: "Invoice 1",
+        successUrl: "http://localhost/ok",
+        cancelUrl: "http://localhost/no",
+      }),
+    ).rejects.toThrow(/was deleted/);
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it("doesn't ask again about a charge whose answer was lost, and doesn't call it refused", async () => {
+    closed = false;
+    const asked = vi.fn(async () => {
+      closed = true;
+      throw new TypeError("fetch failed");
+    });
+    vi.stubGlobal("fetch", asked);
+    expect(await chargeSavedCardPatiently(config, saved)).toMatchObject({ code: "network_error" });
+    expect(asked).toHaveBeenCalledTimes(1);
   });
 });
 
