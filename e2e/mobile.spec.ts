@@ -365,9 +365,9 @@ test("forms fit a phone: no field is cut off, squeezed or covered", async ({ pag
   await dialog
     .locator("textarea")
     .fill(
-      "client,description,amount,currency,dueDate\nAcme Inc.,Consulting,1200.00,USD,2026-01-31",
+      "client,description,amount,currency,issueDate\nAcme Inc.,Consulting,1200.00,USD,31/01/2026",
     );
-  await expect(dialog.locator("select").first()).toBeVisible();
+  await expect(dialog.getByText("1 ready.")).toBeVisible();
   await expectFormFits(page, dialog, "Import Invoices");
 
   await page.setViewportSize({ width: 320, height: 640 });

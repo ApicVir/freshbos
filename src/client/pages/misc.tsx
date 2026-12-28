@@ -1,6 +1,5 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { useEstimateWording } from "../lib/estimate-wording";
-import type { ChangeEvent } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useOpenNewParam } from "../lib/new-document-search";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -9,7 +8,6 @@ import {
   ChevronDown,
   CircleDollarSign,
   Download,
-  FileSpreadsheet,
   Plus,
   RotateCcw,
   Send,
@@ -48,14 +46,17 @@ import {
 } from "../components/kit";
 import type { BulkAction, ListColumn } from "../components/kit";
 import { useToast } from "../components/toast";
-import { exportCsv, parseCsvRecords, readFileText } from "../lib/csv";
-import { planItemImport, unknownItemCsvHeaders } from "../lib/item-csv";
-import type { ImportedItem } from "../lib/item-csv";
-import { defaultCurrency, defaultLocale, initials, money } from "../lib/format";
+import { exportCsv } from "../lib/csv";
+import { defaultCurrency, defaultLocale, initials, money, unitPrice } from "../lib/format";
 import { useBusinessProfile } from "../lib/business";
 import { useSession } from "../lib/session";
 import { fromMinor, toMinor } from "../../shared/business";
-import { hourlyRateProblem, parseLocalizedAmount, storedMoney } from "../../shared/money";
+import {
+  hourlyRateProblem,
+  parseLocalizedAmount,
+  storedItemRate,
+  storedMoney,
+} from "../../shared/money";
 import { permissionOverrides, ROLE_DEFINITIONS } from "../../shared/roles";
 import type { RoleName } from "../../shared/roles";
 import { DEFAULT_CLIENT_ACCESS, normalizeClientAccess } from "../../shared/client-access";
@@ -70,6 +71,7 @@ import {
   CreateTaxModal,
   useInlineCreateTax,
 } from "../components/kit/paper-editor-modals";
+import { ImportItemsWindow } from "./csv-imports";
 export { SettingsPage } from "./settings";
 export { BankingPage } from "./misc/banking";
 export { AppsPage } from "./misc/apps";
@@ -464,7 +466,7 @@ export function ItemsPage() {
         qty: info.stock === "—" ? "1" : info.stock,
         tax1: row.tax1SourceId ?? null,
         tax2: row.tax2SourceId ?? null,
-        amount: moneyString(info.rate, info.currency),
+        amount: storedItemRate(info.rate, info.currency),
         currencyCode: info.currency,
         vis_state: VIS_ACTIVE,
       });
@@ -564,7 +566,7 @@ export function ItemsPage() {
               </div>
             )}
             <NarrowRowSummary>
-              <span>{money(info.rate, info.currency)}</span>
+              <span>{unitPrice(info.rate, info.currency)}</span>
             </NarrowRowSummary>
           </div>
         );
@@ -646,7 +648,7 @@ export function ItemsPage() {
                 fontVariantNumeric: "tabular-nums",
               }}
             >
-              {money(rate, currency)}
+              {unitPrice(rate, currency)}
             </span>
             <span style={{ fontSize: 11, color: "var(--text-muted)" }}>{currency}</span>
           </div>
@@ -819,7 +821,7 @@ export function ItemsPage() {
             description: info.description,
             sku: info.sku,
             current_stock: info.stock === "—" ? "" : info.stock,
-            rate: moneyString(info.rate, info.currency),
+            rate: storedItemRate(info.rate, info.currency),
             currency: info.currency,
             taxes: info.taxesText === "—" ? "" : info.taxesText,
           };
@@ -1175,43 +1177,10 @@ export function ItemsPage() {
 
       {/* Import Items CSV Modal */}
       {showImportModal && (
-        <ImportItemsCsvModal
+        <ImportItemsWindow
           existingNames={importExistingNames}
+          lookup={itemsQuery}
           onClose={() => setShowImportModal(false)}
-          onImport={async (items, duplicates, ignored) => {
-            // Every row was checked first (planItemImport); create them in order and say how far it got.
-            let imported = 0;
-            try {
-              for (const row of items) {
-                await createItem.mutateAsync({
-                  name: row.name,
-                  title: row.name,
-                  type: "item",
-                  description: row.description,
-                  sku: row.sku,
-                  ...(row.stock === null
-                    ? { trackInventory: false }
-                    : { trackInventory: true, inventory: row.stock }),
-                  amount: row.rate,
-                  unit_cost: { amount: row.rate, code: row.currency },
-                  currencyCode: row.currency,
-                  vis_state: VIS_ACTIVE,
-                });
-                imported++;
-              }
-            } catch (e) {
-              toast(
-                `Imported ${imported} of ${items.length} items, then stopped: ${errMsg(e)}. Importing the same file again skips the ones already created.`,
-                "error",
-              );
-              return;
-            }
-            toast(
-              `Imported ${imported} item${imported === 1 ? "" : "s"}${duplicates ? `; skipped ${duplicates} already in your list` : ""}${ignored.length ? `. Ignored column${ignored.length === 1 ? "" : "s"}: ${ignored.join(", ")}` : ""}`,
-              ignored.length ? "default" : "success",
-            );
-            setShowImportModal(false);
-          }}
         />
       )}
 
@@ -1524,202 +1493,6 @@ function ServiceFormModal({
         />
       ) : null}
     </>
-  );
-}
-
-function ImportItemsCsvModal({
-  existingNames,
-  onClose,
-  onImport,
-}: {
-  existingNames: string[];
-  onClose: () => void;
-  onImport: (items: ImportedItem[], duplicates: number, ignored: string[]) => Promise<void>;
-}) {
-  const toast = useToast();
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const [csvText, setCsvText] = useState("");
-  const [importing, setImporting] = useState(false);
-
-  // Read by header names with the shared CSV parser, and check every row before anything is created (#685).
-  const parsed = useMemo(() => {
-    if (!csvText.trim()) return { items: [], problems: [], duplicates: 0, ignored: [] as string[] };
-    try {
-      const { rows, lines } = parseCsvRecords(csvText);
-      return {
-        ...planItemImport(rows, {
-          lines,
-          existingNames,
-          defaultCurrency: defaultCurrency(),
-          locale: defaultLocale(),
-        }),
-        ignored: unknownItemCsvHeaders(Object.keys(rows[0] ?? {})),
-      };
-    } catch (e) {
-      return { items: [], problems: [errMsg(e)], duplicates: 0, ignored: [] as string[] };
-    }
-  }, [csvText, existingNames]);
-  const parsedRows = parsed.items;
-  const blocked = parsed.problems.length > 0;
-
-  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    try {
-      setCsvText(await readFileText(file));
-    } catch (err) {
-      toast(`Couldn't read "${file.name}": ${errMsg(err)}`, "error");
-    }
-  };
-
-  return (
-    <Modal
-      title="Import Items from CSV"
-      onClose={onClose}
-      footer={
-        <>
-          <button type="button" className="btn" onClick={onClose}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="btn primary"
-            disabled={importing || blocked || parsedRows.length === 0}
-            onClick={async () => {
-              setImporting(true);
-              try {
-                await onImport(parsedRows, parsed.duplicates, parsed.ignored);
-              } finally {
-                setImporting(false);
-              }
-            }}
-          >
-            {importing ? "Importing…" : `Import ${parsedRows.length} Item(s)`}
-          </button>
-        </>
-      }
-    >
-      <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            padding: "12px 14px",
-            background: "var(--surface-subtle)",
-            border: "1px dashed var(--control-border)",
-            borderRadius: 8,
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <FileSpreadsheet size={20} style={{ color: "var(--accent)" }} />
-            <div>
-              <div style={{ fontWeight: 600, fontSize: 13.5 }}>
-                Upload a CSV file or edit rows below
-              </div>
-              <div className="muted" style={{ fontSize: 12 }}>
-                Columns: Name, Description, SKU, Stock, Rate, Currency
-              </div>
-            </div>
-          </div>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".csv,text/csv"
-            style={{ display: "none" }}
-            onChange={handleFileChange}
-          />
-          <div style={{ display: "flex", gap: 6 }}>
-            <button
-              type="button"
-              className="btn sm ghost"
-              onClick={() => {
-                const blob = new Blob([`Name,Description,SKU,Stock,Rate,Currency\n`], {
-                  type: "text/csv",
-                });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement("a");
-                a.href = url;
-                a.download = "bosbooks-items-template.csv";
-                a.click();
-                URL.revokeObjectURL(url);
-              }}
-            >
-              <Download size={14} /> Template
-            </button>
-            <button type="button" className="btn sm" onClick={() => fileInputRef.current?.click()}>
-              <Upload size={14} /> Choose CSV File
-            </button>
-          </div>
-        </div>
-
-        <Field label="CSV Content" full>
-          <textarea
-            className="input"
-            style={{ minHeight: 110, fontFamily: "monospace", fontSize: 12.5, padding: 10 }}
-            value={csvText}
-            onChange={(e) => setCsvText(e.target.value)}
-            placeholder={`Name,Description,SKU,Stock,Rate,Currency\n"Sample Service","Example description",SKU-001,10,100.00,${defaultCurrency()}`}
-          />
-        </Field>
-
-        {blocked && (
-          <div role="alert" style={{ fontSize: 12.5, color: "var(--danger)" }}>
-            <strong>
-              Fix {parsed.problems.length} problem{parsed.problems.length === 1 ? "" : "s"} in the
-              CSV; nothing will be imported until every row is valid.
-            </strong>
-            <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
-              {parsed.problems.slice(0, 20).map((p) => (
-                <li key={p}>{p}</li>
-              ))}
-              {parsed.problems.length > 20 && <li>…and {parsed.problems.length - 20} more</li>}
-            </ul>
-          </div>
-        )}
-        {!blocked && (parsed.duplicates > 0 || parsed.ignored.length > 0) && (
-          <div className="muted" style={{ fontSize: 12.5 }}>
-            {parsed.duplicates > 0 &&
-              `${parsed.duplicates} row${parsed.duplicates === 1 ? "" : "s"} skipped: an item with that name already exists. `}
-            {parsed.ignored.length > 0 &&
-              `Ignored column${parsed.ignored.length === 1 ? "" : "s"}: ${parsed.ignored.join(", ")}.`}
-          </div>
-        )}
-
-        {!blocked && parsedRows.length > 0 && (
-          <div>
-            <div
-              style={{ fontSize: 12, fontWeight: 700, color: "var(--text-muted)", marginBottom: 6 }}
-            >
-              Preview ({parsedRows.length} item{parsedRows.length === 1 ? "" : "s"} ready to import)
-            </div>
-            <div style={{ border: "1px solid var(--border)", borderRadius: 6, overflow: "hidden" }}>
-              <table className="tbl">
-                <thead>
-                  <tr>
-                    <th>Name</th>
-                    <th>SKU</th>
-                    <th className="num">Stock</th>
-                    <th className="num">Rate</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {parsedRows.slice(0, 5).map((r, i) => (
-                    <tr key={i}>
-                      <td style={{ fontWeight: 600 }}>{r.name}</td>
-                      <td className="muted">{r.sku || "—"}</td>
-                      <td className="num">{r.stock || "—"}</td>
-                      <td className="num">{money(r.rate, r.currency)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-      </div>
-    </Modal>
   );
 }
 

@@ -23,7 +23,13 @@
  * A statement is in one currency. The client's own currency comes first; records in other
  * currencies get a statement (a section) of their own: computeClientStatements.
  */
-import { creditRefunds, isOverpaymentCreditType, overpaymentInvoiceSourceId } from "./credits";
+import {
+  creditRefunds,
+  isCreditApplicationPayment,
+  isCreditFundingPayment,
+  isOverpaymentCreditType,
+  overpaymentInvoiceSourceId,
+} from "./credits";
 import type { Translate } from "./document-i18n";
 import { isRealIsoDate } from "./iso-date";
 import { currencyMinor, formatCurrencyMinor } from "./money";
@@ -207,7 +213,7 @@ export function statementPeriodProblem(
 
 /** A payment made by applying a credit (it moves credit the statement already counted). */
 export function isCreditApplication(p: StatementPaymentInput): boolean {
-  return Boolean(p.fromCredit) || Boolean(p.creditNoteSourceId);
+  return isCreditApplicationPayment(p);
 }
 
 export function computeClientStatement(input: {
@@ -250,7 +256,13 @@ export function computeClientStatement(input: {
     });
   }
   for (const p of input.payments) {
-    if (isDeleted(p) || !inCurrency(p.currencyCode) || isCreditApplication(p)) continue;
+    if (
+      isDeleted(p) ||
+      !inCurrency(p.currencyCode) ||
+      isCreditApplication(p) ||
+      isCreditFundingPayment(p)
+    )
+      continue;
     const amount = currencyMinor(p.received ?? p.amount, currency);
     if (amount === 0) continue;
     const row = {

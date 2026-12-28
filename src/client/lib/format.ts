@@ -198,6 +198,15 @@ export function formatDayLabel(iso: string): string {
   });
 }
 
+/** A date nobody reads as another day, "Jun 5, 2026" in the business locale, from YYYY-MM-DD. */
+export function formatDateInWords(iso: string): string {
+  return new Date(iso + "T12:00:00").toLocaleDateString(defaultLocale() || undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
+
 /** Same as formatDate (kept for callers that asked for the short numeric date). */
 export function formatDateShort(value: string | null | undefined): string {
   return formatDate(value);

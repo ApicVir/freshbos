@@ -5,8 +5,9 @@ import { fromMinor, toMinor } from "../../../shared/business";
 import { booleanFlag } from "../../../shared/freshbooks-flags";
 import { formatUnitCost, moneyScale } from "../../../shared/money";
 import type { PaperLineItem } from "../../components/kit";
-import { computeDocumentTotals, storedDocumentTotals } from "./totals";
+import { computeDocumentTotals } from "./totals";
 import type { DocumentTotals } from "./totals";
+import { storedDocumentTotals } from "../../../shared/stored-totals";
 import { linesAfterDiscount } from "../../../shared/credit-from-invoice";
 import { isLateFeeLine } from "../../../shared/late-payments";
 import { lineQty, lineTaxPercent } from "./line-taxes";
@@ -332,7 +333,7 @@ export function creditNotePreviewLines(
           taxRate1: lines[i].taxPercent1,
           taxRate2: lines[i].taxPercent2,
         })),
-        {},
+        { currencyCode: creditNote.currencyCode },
       );
       if (toMinor(saved.total, scale) === toMinor(amount, scale)) {
         return {
