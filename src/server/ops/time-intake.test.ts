@@ -1,6 +1,9 @@
 /** Time from another app (#1017): a day can be sent any number of times and never bills twice. */
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import type { Row } from "../../scripts/lib/backup-file";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
+import { listExportTables } from "./admin";
+import { runRestore } from "./admin-restore";
 
 let t: ReturnType<typeof createTestApp>;
 let site = "";
@@ -242,6 +245,32 @@ describe("PUT /api/time-intake/:source/:day", () => {
     await failing("DELETE", []);
     expect(statuses(await send([]))).toEqual({ a1: "removed" });
     expect(await time()).toEqual([]);
+  });
+
+  it("forgets its links when a backup from before them is restored, as ids start over", async () => {
+    const tables = listExportTables(t.sqlite)
+      .tables.filter(({ name }) => name !== "time_intake_links")
+      .map(({ name }) => {
+        const all = t.sqlite.prepare(`SELECT * FROM "${name}"`).all() as Row[];
+        const rows =
+          name === "schema_migrations" ? all.filter((r) => r.name !== "time_intake_links") : all;
+        return { name, columns: Object.keys(rows[0] ?? {}), rows };
+      });
+    const synced = (await send([draft()])).json.data[0].timeEntrySourceId;
+
+    const { restoreId } = runRestore(t.sqlite, {
+      step: "start",
+      tables: tables.map((table) => ({ ...table, rows: table.rows.length })),
+    }) as { restoreId: string };
+    for (const { name, rows } of tables)
+      if (rows.length) runRestore(t.sqlite, { step: "rows", restoreId, table: name, rows });
+    runRestore(t.sqlite, { step: "commit", restoreId });
+
+    const { externalId: _, ...byHand } = { ...draft(), note: "By hand" };
+    expect(await add("timeEntries", byHand)).toBe(synced);
+    expect(statuses(await send([]))).toEqual({});
+    expect(await time()).toMatchObject([{ note: "By hand" }]);
+    expect(statuses(await send([draft()]))).toEqual({ a1: "added" });
   });
 
   it("refuses a day it can't read, and changes nothing", async () => {

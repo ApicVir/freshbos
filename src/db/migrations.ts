@@ -2312,6 +2312,9 @@ export const MIGRATIONS: Migration[] = [
         );
         CREATE INDEX IF NOT EXISTS time_intake_links_day_idx
           ON time_intake_links (user_source_id, source, day);
+        -- Runs again when a backup from before this table is restored. Its ids start over, so a link
+        -- kept from before the restore could point at someone's hand-logged time.
+        DELETE FROM time_intake_links;
       `);
     },
   },
