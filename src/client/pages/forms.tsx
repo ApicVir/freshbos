@@ -1367,6 +1367,8 @@ export type RecurringTemplateRow = {
   discountTotal?: string | null;
   linesJson?: unknown;
   rawJson?: Raw | null;
+  /** Its own To and Cc addresses that aren't its client's (#1499). */
+  recipientsNotOnClient?: string[];
 };
 
 /** What the template editor starts from for a stored template (tested in template-save.test.ts). */
@@ -1576,6 +1578,7 @@ function RecurringTemplateEditor({ templateId }: { templateId?: string }) {
           clientSourceId={client?.id}
           clientChanged={clientChanged}
           templateSourceId={tpl?.sourceId}
+          recipientsNotOnClient={tpl?.recipientsNotOnClient}
         />
       }
       settingsValue={effectiveSettings}

@@ -17,6 +17,7 @@ import { RecurringScheduleFields } from "../recurring-schedule";
 import { SavedCardBar, savedMethodWords, useSavedMethodKind } from "../saved-card";
 import type { TemplateSettingsValues } from "./recurring-template";
 import { DecimalInput } from "../../components/decimal-input";
+import { templateEmailAddresses } from "../../../shared/template-recipients";
 
 export function RecurringTemplateSettings({
   value,
@@ -28,6 +29,7 @@ export function RecurringTemplateSettings({
   clientChanged = false,
   templateSourceId,
   onlinePaymentsEnabled = true,
+  recipientsNotOnClient = [],
 }: {
   value: TemplateSettingsValues;
   onChange: (v: TemplateSettingsValues) => void;
@@ -42,6 +44,8 @@ export function RecurringTemplateSettings({
   templateSourceId?: string;
   /** The editor's "Online Payments" setting: AutoPay charges online, so it needs it on. */
   onlinePaymentsEnabled?: boolean;
+  /** The saved template's own To and Cc that aren't its client's (the API's `recipientsNotOnClient`). */
+  recipientsNotOnClient?: string[];
 }) {
   const id = useId();
   const canAutoBill = useCanRequest()("POST", "/api/invoices/_/autopay");
@@ -55,6 +59,13 @@ export function RecurringTemplateSettings({
     onChange({ ...value, unbilled: { ...value.unbilled, ...patch } });
   // The To list the checkboxes work on: the saved one, else the client's email (the default).
   const toList = value.email.to || contacts[0]?.email || "";
+  // Saved addresses that aren't the client's, still in To or Cc (#1499): a notice, not a block.
+  const inForm = new Set(templateEmailAddresses(value.email).map((a) => a.toLowerCase()));
+  const notOnClient = clientChanged
+    ? []
+    : recipientsNotOnClient.filter((a) => inForm.has(a.toLowerCase()));
+  const organization = String(client.data?.data?.organization ?? "").trim();
+  const clientsAddresses = organization ? `${organization}'s addresses` : "the client's addresses";
   const set = <K extends keyof TemplateSettingsValues>(k: K, v: TemplateSettingsValues[K]) =>
     onChange({ ...value, [k]: v });
   const label = { display: "flex", gap: 8, alignItems: "center", fontWeight: 400 } as const;
@@ -164,6 +175,14 @@ export function RecurringTemplateSettings({
                 <div role="status" className="muted" style={{ fontSize: 12 }}>
                   The client changed, so To and Cc were cleared. Check that the subject and message
                   suit the new client.
+                </div>
+              ) : null}
+              {notOnClient.length ? (
+                <div role="status" className="notice warn" style={{ fontSize: 12 }}>
+                  {notOnClient.join(", ")} {notOnClient.length === 1 ? "isn't" : "aren't"} one of{" "}
+                  {clientsAddresses}, but this template's invoices are emailed to{" "}
+                  {notOnClient.length === 1 ? "it" : "them"}. Remove{" "}
+                  {notOnClient.length === 1 ? "it" : "them"} from To or Cc if that's a mistake.
                 </div>
               ) : null}
               {contacts.length > 1 ? (
