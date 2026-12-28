@@ -17,7 +17,7 @@ import { addDays } from "../../shared/report-presets";
 import type { AppServices } from "../app-context";
 import { list } from "../ops/domain-resources";
 import { INACTIVE_STATUSES } from "../ops/session";
-import { linkedDays, timeIntake, TimeIntakeInput } from "../ops/time-intake";
+import { linkedEntries, timeIntake, TimeIntakeInput } from "../ops/time-intake";
 import type { OpContext } from "../ops/types";
 import { OpError } from "../ops/types";
 import { oneAtATime } from "../payments/charge-lock";
@@ -39,6 +39,8 @@ type Row = {
   sealed_key: string;
   settings_json: string;
   state_json: string | null;
+  /** The entries this connection brought over: the only ones it may remove. */
+  brought_json: string | null;
   next_run_at: number;
   last_run_at: string | null;
   last_error: string | null;
@@ -65,6 +67,7 @@ function prepare(sqlite: SqliteDatabase, sql: string) {
     sealed_key TEXT NOT NULL,
     settings_json TEXT NOT NULL,
     state_json TEXT,
+    brought_json TEXT,
     next_run_at INTEGER NOT NULL,
     last_run_at TEXT,
     last_error TEXT,
@@ -104,16 +107,21 @@ export function saveConnection(
   { key, settings }: { key?: string; settings: Record<string, string> },
 ): void {
   const { sqlite } = services;
-  const sealed = key ? sealSecret(key) : load(sqlite, user, manifest.id)?.sealed_key;
+  const before = load(sqlite, user, manifest.id);
+  const sealed = key ? sealSecret(key) : before?.sealed_key;
   if (!sealed) throw new OpError(400, `Fill in the ${manifest.key.label}.`);
-  const known = Object.fromEntries(manifest.settings.map(({ id }) => [id, settings[id] ?? ""]));
+  const known = JSON.stringify(
+    Object.fromEntries(manifest.settings.map(({ id }) => [id, settings[id] ?? ""])),
+  );
+  if (sealed === before?.sealed_key && known === before.settings_json) return;
   const nextRunAt = Date.now() + EVERY_MS;
-  // The notes go: another key or setting can mean another account, where they'd be wrong.
+  // The notes and the list of what came over go: another key or setting can mean another account,
+  // where the notes are wrong and the time from this one is missing without being deleted.
   prepare(
     sqlite,
     `INSERT OR REPLACE INTO plugin_connections
        (user_source_id, plugin_id, sealed_key, settings_json, next_run_at) VALUES (?, ?, ?, ?, ?)`,
-  ).run(user, manifest.id, sealed, JSON.stringify(known), nextRunAt);
+  ).run(user, manifest.id, sealed, known, nextRunAt);
   void services.scheduleAlarm?.(nextRunAt);
 }
 
@@ -171,7 +179,7 @@ async function run(
   ctx: OpContext,
   row: Row,
   plugin: Plugin,
-): Promise<{ report: PluginReport; state: string | null } | null> {
+): Promise<{ report: PluginReport; state: string | null; brought: string | null } | null> {
   const { manifest } = plugin;
   const { sqlite } = services;
   const user = row.user_source_id;
@@ -229,21 +237,24 @@ async function run(
   const report: PluginReport = { added: 0, changed: 0, removed: 0, refused: 0, reasons: [], notes };
   if (entries.length && !manifest.permissions.includes("time:write"))
     throw new OpError(502, `${manifest.name} sent time, which its manifest doesn't ask for.`);
+  let brought: string | null = null;
   if (manifest.permissions.includes("time:write")) {
-    const before = linkedDays(sqlite, user, manifest.id, first, today);
-    const days = new Map<string, typeof entries>(before.map(({ day }) => [day, []]));
+    const linked = () => linkedEntries(sqlite, user, manifest.id, first, today);
+    const ours = new Set<string>(row.brought_json ? JSON.parse(row.brought_json) : []);
     // Once each: paging through a list that is still changing can bring the same entry twice.
     const unique = new Map(entries.map((e) => [e.externalId, e]));
+    const missing = linked().filter((l) => ours.has(l.externalId) && !unique.has(l.externalId));
+    const gone = new Set(missing.map((l) => l.externalId));
+    const days = new Map<string, typeof entries>(missing.map(({ day }) => [day, []]));
     for (const entry of unique.values()) {
       const day = entryLocalStart(entry.startedAt, timezone)!.slice(0, 10);
       if (day >= first && day <= today) days.set(day, [...(days.get(day) ?? []), entry]);
     }
-    const syncIds = new Set(unique.keys());
     const inputs = Array.from(days, ([day, entries]) =>
       TimeIntakeInput.parse({ source: manifest.id, day, entries }),
     );
     for (const input of inputs) {
-      const { data } = await timeIntake.run(ctx, input, syncIds);
+      const { data } = await timeIntake.run(ctx, input, gone);
       for (const { status, error } of data) {
         if (status === "unchanged" || status === "deleted_here") continue;
         report[status]++;
@@ -251,8 +262,11 @@ async function run(
           report.reasons.push(error);
       }
     }
+    // One whose delete was refused is still linked, so it stays listed and is tried again.
+    const ids = linked().map((l) => l.externalId);
+    brought = JSON.stringify(ids.filter((id) => ours.has(id) || unique.has(id)));
   }
-  return { report, state: saved };
+  return { report, state: saved, brought };
 }
 
 /** Runs one person's plugin now and keeps how it went. A failure is kept too, never thrown. */
@@ -270,16 +284,23 @@ export function syncConnection(services: AppServices, user: string, plugin: Plug
       sqlite,
       "UPDATE plugin_connections SET next_run_at = ? WHERE user_source_id = ? AND plugin_id = ?",
     ).run(Date.now() + EVERY_MS, user, id);
-    const finished = (error: string | null, report: PluginReport | null, state: string | null) =>
+    const finished = (
+      error: string | null,
+      report: PluginReport | null,
+      state: string | null,
+      brought: string | null,
+    ) =>
       prepare(
         sqlite,
-        `UPDATE plugin_connections SET last_run_at = ?, last_error = ?, last_report_json = ?, state_json = ?
+        `UPDATE plugin_connections SET last_run_at = ?, last_error = ?, last_report_json = ?,
+           state_json = ?, brought_json = ?
          WHERE user_source_id = ? AND plugin_id = ? AND sealed_key = ? AND settings_json = ?`,
       ).run(
         new Date().toISOString(),
         error,
         report && JSON.stringify(report),
         state,
+        brought,
         user,
         id,
         row.sealed_key,
@@ -287,10 +308,10 @@ export function syncConnection(services: AppServices, user: string, plugin: Plug
       );
     try {
       const done = await run(services, ctx, row, plugin);
-      if (done) finished(null, done.report, done.state);
+      if (done) finished(null, done.report, done.state, done.brought);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      finished(message.slice(0, 500), null, row.state_json);
+      finished(message.slice(0, 500), null, row.state_json, row.brought_json);
     }
   });
 }

@@ -23,6 +23,7 @@ Go to **Settings → Plugins**, choose **Connect** beside Toggl, and paste your 
 - Changes and deletes in Toggl from the last 30 days carry over too. Time you deleted in BosBooks stays deleted.
 - Billed time is never changed. The page says so when Toggl's version differs.
 - **Disconnect** forgets the key. The time that came over stays.
+- With another key or workspace, the time from the one before stays too. It follows Toggl again once you switch back.
 
 Restoring a backup disconnects everyone's plugins, because keys aren't in backups. Connect again afterwards: nothing is brought over twice.
 
@@ -75,7 +76,7 @@ It gets:
 
 It returns:
 
-- `entries`: **everything** the person logged in that time, each with `externalId`, `startedAt` (with a time zone), `duration` in seconds and, if it has them, `note`, `billable`, `projectSourceId`, `clientSourceId` and `serviceSourceId`. An entry that came over before and isn't in the list is removed.
+- `entries`: **everything** the person logged in that time, each with `externalId`, `startedAt` (with a time zone), `duration` in seconds and, if it has them, `note`, `billable`, `projectSourceId`, `clientSourceId` and `serviceSourceId`. An entry this connection brought over before and isn't in the list is removed. Make each `externalId` unique in the whole app, not only in one account or workspace.
 - `state`: anything it wants to remember, as JSON, up to 256 KB
 - `notes`: up to ten short remarks to show on the page
 

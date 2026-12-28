@@ -55,20 +55,20 @@ type Outcome = {
 };
 type Link = { external_id: string; day: string; time_entry_source_id: string; sent_json: string };
 
-/** Days with links for one person and source, both bounds included. */
-export function linkedDays(
+/** What one person has from `source` between two days, both included: each entry and its day. */
+export function linkedEntries(
   sqlite: SqliteDatabase,
   user: string,
   source: string,
   first: string,
   last: string,
-): Array<{ day: string }> {
+): Array<{ externalId: string; day: string }> {
   return sqlite
     .prepare(
-      `SELECT DISTINCT day FROM time_intake_links
+      `SELECT external_id AS externalId, day FROM time_intake_links
        WHERE user_source_id = ? AND source = ? AND day BETWEEN ? AND ?`,
     )
-    .all(user, source, first, last) as Array<{ day: string }>;
+    .all(user, source, first, last) as Array<{ externalId: string; day: string }>;
 }
 
 /** One entry BosBooks won't take (billed, archived project, ...) doesn't stop the rest of the day. */
@@ -84,10 +84,11 @@ async function orRefused(link: Link | undefined, fn: () => Promise<Outcome>): Pr
 }
 
 export const timeIntake = {
+  /** `gone`: the only entries to remove. Without it, all the day had that `entries` leaves out. */
   run: (
     ctx: OpContext,
     { source, day, entries }: z.infer<typeof TimeIntakeInput>,
-    syncIds?: ReadonlySet<string>,
+    gone?: ReadonlySet<string>,
   ) => {
     const user = ctx.session!.userSourceId;
     const { sqlite } = ctx;
@@ -176,14 +177,13 @@ export const timeIntake = {
         const link = linkOf.get(user, source, externalId) as Link | undefined;
         data.push({ externalId, ...(await orRefused(link, () => put(externalId, body, link))) });
       }
-      // In a multi-day sync a move, even a refused one, isn't a deletion on the old day.
-      const sent = syncIds ?? new Set(entries.map((e) => e.externalId));
+      const sent = new Set(entries.map((e) => e.externalId));
       const before = sqlite
         .prepare(
           "SELECT * FROM time_intake_links WHERE user_source_id = ? AND source = ? AND day = ?",
         )
         .all(user, source, day) as Link[];
-      for (const link of before.filter((l) => !sent.has(l.external_id)))
+      for (const link of before.filter(({ external_id: id }) => gone?.has(id) ?? !sent.has(id)))
         data.push({
           externalId: link.external_id,
           ...(await orRefused(link, () => takeOut(link))),

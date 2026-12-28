@@ -136,6 +136,55 @@ describe("a connected plugin", () => {
     expect((await sync()).lastReport).toMatchObject({ changed: 2, added: 0, removed: 0 });
   });
 
+  it("switched to another workspace, leaves the first one's time alone until it's switched back", async () => {
+    await connect({ key: KEY, settings: { workspace: "First" } });
+    await sync();
+    await connect({ settings: { workspace: "Second" } });
+    answer = () => ({ entries: [entry({ externalId: "b1", note: "Second" })] });
+    expect((await sync()).lastReport).toMatchObject({ added: 1, removed: 0 });
+    // The hourly runs after the first one too.
+    expect((await sync()).lastReport).toMatchObject({ added: 0, removed: 0 });
+    expect(await time()).toHaveLength(2);
+
+    await connect({ settings: { workspace: "First" } });
+    answer = () => ({ entries: [entry({ note: "Homepage" })] });
+    expect((await sync()).lastReport).toMatchObject({ added: 0, changed: 1, removed: 0 });
+    answer = () => ({ entries: [] });
+    expect((await sync()).lastReport).toMatchObject({ removed: 1 });
+    expect(await time()).toMatchObject([{ note: "Second" }]);
+  });
+
+  it("connected again, keeps time the plugin no longer mentions and doubles nothing", async () => {
+    await connect();
+    answer = () => ({ entries: [entry(), entry({ externalId: "archived", note: "Archived" })] });
+    await sync();
+    await t.request("DELETE", "/api/plugins/toggl");
+    await connect();
+    answer = () => ({ entries: [entry()] });
+    expect((await sync()).lastReport).toMatchObject({ added: 0, removed: 0 });
+    expect((await sync()).lastReport).toMatchObject({ added: 0, removed: 0 });
+    expect(await time()).toHaveLength(2);
+  });
+
+  it("saved with nothing changed, still carries over a delete and keeps its notes", async () => {
+    await connect({ key: KEY, settings: { workspace: "First" } });
+    await sync();
+    await connect({ settings: { workspace: "First" } });
+    answer = () => ({ entries: [] });
+    expect((await sync()).lastReport).toMatchObject({ removed: 1 });
+    expect(plugin.mock.lastCall![2]).toMatchObject({ state: { seen: 1 } });
+  });
+
+  it("tries a refused delete again on the next sync", async () => {
+    await connect();
+    await sync();
+    t.sqlite.prepare("UPDATE time_entries SET billed = 1").run();
+    answer = () => ({ entries: [] });
+    expect((await sync()).lastReport).toMatchObject({ refused: 1, removed: 0 });
+    t.sqlite.prepare("UPDATE time_entries SET billed = 0").run();
+    expect((await sync()).lastReport).toMatchObject({ refused: 0, removed: 1 });
+  });
+
   it("only looks at the last 30 days, and takes an entry sent twice once", async () => {
     await connect();
     answer = () => ({
