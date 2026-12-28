@@ -299,3 +299,51 @@ test("an other income entry's tax follows a new amount, unless it was typed by h
     expect(data.taxesJson[0].amount).toBe(saved);
   }
 });
+
+test("every Payments list opens sorted by date, newest first (#1382)", async ({ page }) => {
+  const main = page.getByRole("main");
+  const sortedBy = (name: string) =>
+    expect(main.getByRole("columnheader", { name })).toHaveAttribute("aria-sort", "descending");
+
+  const invoiceList = page.waitForRequest(
+    (r) =>
+      r.url().includes("/api/payments/list") &&
+      r.url().includes("sort=") &&
+      !r.url().includes("checkout=1"),
+  );
+  await page.goto("/payments");
+  const invoiceUrl = new URL((await invoiceList).url());
+  await sortedBy("Payment Date");
+  expect(invoiceUrl.searchParams.get("sort")).toBe("date");
+  expect(invoiceUrl.searchParams.get("dir")).toBe("desc");
+
+  const checkoutList = page.waitForRequest(
+    (r) =>
+      r.url().includes("/api/payments/list") &&
+      r.url().includes("sort=") &&
+      r.url().includes("checkout=1"),
+  );
+  await page.getByRole("tab", { name: "Checkout Link Payments" }).click();
+  const checkoutUrl = new URL((await checkoutList).url());
+  await sortedBy("Payment Date");
+  expect(checkoutUrl.searchParams.get("sort")).toBe("date");
+  expect(checkoutUrl.searchParams.get("dir")).toBe("desc");
+
+  const otherList = page.waitForRequest(
+    (r) => r.url().includes("/api/other-income/list") && r.url().includes("sort="),
+  );
+  await page.getByRole("tab", { name: "Other Income" }).click();
+  const otherUrl = new URL((await otherList).url());
+  await sortedBy("Date");
+  expect(otherUrl.searchParams.get("sort")).toBe("date");
+  expect(otherUrl.searchParams.get("dir")).toBe("desc");
+
+  const creditList = page.waitForRequest(
+    (r) => r.url().includes("/api/credit-notes/list") && r.url().includes("sort="),
+  );
+  await page.getByRole("tab", { name: /^Credit Notes/ }).click();
+  const creditUrl = new URL((await creditList).url());
+  await sortedBy("Issued Date / Type");
+  expect(creditUrl.searchParams.get("sort")).toBe("date_type");
+  expect(creditUrl.searchParams.get("dir")).toBe("desc");
+});

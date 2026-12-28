@@ -196,3 +196,41 @@ test("a manager can open rows without checkboxes for unavailable actions", async
   }
   await manager.context.close();
 });
+
+test("Invoices, Estimates, Expenses and Sent Emails open sorted by date, newest first (#1382)", async ({
+  page,
+}) => {
+  const main = page.getByRole("main");
+  const sortedBy = (name: string | RegExp) =>
+    expect(main.getByRole("columnheader", { name })).toHaveAttribute("aria-sort", "descending");
+  const opensByDate = async (path: string, api: string, header: string | RegExp, sort: string) => {
+    const list = page.waitForRequest((r) => r.url().includes(api) && r.url().includes("sort="));
+    await page.goto(path);
+    const url = new URL((await list).url());
+    await sortedBy(header);
+    expect(url.searchParams.get("sort")).toBe(sort);
+    expect(url.searchParams.get("dir")).toBe("desc");
+  };
+
+  await opensByDate("/invoices", "/api/invoices/list", "Issued Date / Due Date", "dates");
+  await opensByDate("/estimates", "/api/estimates/list", /^Issued Date/, "date");
+  await opensByDate("/expenses", "/api/expenses/page", /^Date \/ Source/, "date");
+
+  await page.goto("/clients");
+  const emails = page.waitForRequest(
+    (r) =>
+      r.url().includes("/api/clients/list") &&
+      r.url().includes("tab=emails") &&
+      r.url().includes("sort="),
+  );
+  await page.getByRole("tab", { name: /^Sent Emails/ }).click();
+  const emailsUrl = new URL((await emails).url());
+  await sortedBy("Sent Date");
+  expect(emailsUrl.searchParams.get("sort")).toBe("date");
+  expect(emailsUrl.searchParams.get("dir")).toBe("desc");
+
+  // A client's Invoices tab sorts in the browser.
+  const client = await createClient(page);
+  await page.goto(`/clients/${client.sourceId}`);
+  await sortedBy(/^Issued Date/);
+});

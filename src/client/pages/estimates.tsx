@@ -68,7 +68,7 @@ import {
   documentDeposit,
   documentStyle,
 } from "./documents/line-taxes";
-import { storedDocumentTotals } from "./documents/totals";
+import { storedDocumentTotals } from "../../shared/stored-totals";
 import {
   documentAuditEvents,
   historyDate,
@@ -617,6 +617,7 @@ export function EstimatesPage() {
             onQuickAdd={() => navigate({ to: "/estimates/new" })}
             rows={pageData?.rows ?? []}
             columns={columns}
+            defaultSortKey="date"
             rowKey={(e) => e.sourceId}
             loading={tableQuery === null || estimatesPage.isLoading}
             loadError={estimatesPage.data ? undefined : estimatesPage.error}
@@ -943,7 +944,11 @@ export function EstimateDetailPage() {
     "—";
 
   // Show the totals the server stored (same figures as the PDF and the client portal), never a recomputation.
-  const stored = storedDocumentTotals(est.lines ?? rawLines, est, taxNumbers);
+  const stored = storedDocumentTotals(
+    est.lines ?? rawLines,
+    { ...est, currencyCode: currency },
+    taxNumbers,
+  );
   const totalAmount = stored.total;
 
   const statusLabel = displayEstimateStatus(est);

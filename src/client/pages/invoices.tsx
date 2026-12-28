@@ -50,6 +50,7 @@ import {
   fetchInvoicesByNumbers,
   invalidateFinancialViews,
   invalidateResource,
+  newRequestId,
   useCreateResource,
   useDeleteResource,
   useResource,
@@ -57,6 +58,7 @@ import {
   useSettingsSection,
   useUpdateResource,
 } from "../lib/api";
+import { CLIENT_REQUEST_ID_KEY } from "../../shared/record-version";
 import type { ClientRow, GenericRow, InvoiceRow, PaymentRow, Raw } from "../lib/api";
 import { fetchClientNames, useClientsByIds, useClientsNamed } from "../lib/client-picker";
 import { ClientPicker } from "../components/client-picker";
@@ -162,7 +164,7 @@ import {
   invoiceDeposit,
   documentStyle,
 } from "./documents/line-taxes";
-import { storedDocumentTotals } from "./documents/totals";
+import { storedDocumentTotals } from "../../shared/stored-totals";
 import { RECURRING_FREQUENCIES, frequencyCode } from "./documents/recurring-template";
 import { frequencyLabel } from "./recurring-schedule";
 import { NotFoundState, errorMessage, useRunAction } from "./documents/states";
@@ -200,6 +202,7 @@ import {
 import type { DateOrder, InvoiceCsvMapping, PlannedInvoice } from "../lib/invoice-csv";
 import { defaultCurrency, defaultLocale, formatDate, money, moneyWithCode } from "../lib/format";
 import { markInvoicePaid, recordBulkPayment } from "../lib/mark-paid";
+import { oncePerRecord } from "../lib/once-per-record";
 import {
   invoiceMoreActions,
   MARK_PAID_METHOD,
@@ -506,6 +509,7 @@ export function InvoicesPage() {
 
   // One copy per click: a second click (or a double click) while the first is saving does nothing.
   const [duplicating, setDuplicating] = useState(false);
+  const [copyOnce] = useState(oncePerRecord);
   const duplicate = async (i: InvoiceRow) => {
     if (duplicating) return;
     setDuplicating(true);
@@ -519,20 +523,23 @@ export function InvoicesPage() {
     run(async () => {
       const raw = (i.rawJson ?? {}) as Raw;
       const lines = copyLines(raw.lines);
-      const created = await createInvoice.mutateAsync({
-        clientSourceId: i.clientSourceId,
-        currencyCode: i.currencyCode ?? defaultCurrency(),
-        createDate: today,
-        dueDate: duplicateDueDate(i, today),
-        status: "draft",
-        lines,
-        description: invoiceDescription(i),
-        notes: raw.notes,
-        terms: raw.terms,
-        ...copiedDocumentFields(i, raw),
-        ...copiedInvoiceSettings(i, raw),
-        ...duplicatedScheduleFields(raw, i.createDate, today),
-      });
+      const created = await copyOnce(i.sourceId, (requestId) =>
+        createInvoice.mutateAsync({
+          [CLIENT_REQUEST_ID_KEY]: requestId,
+          clientSourceId: i.clientSourceId,
+          currencyCode: i.currencyCode ?? defaultCurrency(),
+          createDate: today,
+          dueDate: duplicateDueDate(i, today),
+          status: "draft",
+          lines,
+          description: invoiceDescription(i),
+          notes: raw.notes,
+          terms: raw.terms,
+          ...copiedDocumentFields(i, raw),
+          ...copiedInvoiceSettings(i, raw),
+          ...duplicatedScheduleFields(raw, i.createDate, today),
+        }),
+      );
       toast(`Duplicated invoice ${i.invoiceNumber ?? i.sourceId}`, "success");
       if (created.data?.sourceId) {
         navigate({
@@ -1208,6 +1215,7 @@ export function InvoicesPage() {
             onQuickAdd={() => navigate({ to: "/invoices/new" })}
             rows={pageRows}
             columns={columns}
+            defaultSortKey="dates"
             rowKey={(i) => i.sourceId}
             loading={tableQuery === null || invoicesPage.isLoading}
             loadError={pageData ? undefined : invoicesPage.error}
@@ -1446,7 +1454,7 @@ export function InvoicesPage() {
           today={today}
           issueDates={bulkPaid.rows.map((r) => r.createDate)}
           onClose={() => setBulkPaid(null)}
-          onConfirm={async ({ date, method }) => {
+          onConfirm={async ({ date, method, batchId }) => {
             const unpaid = bulkPaid.rows;
             let done = 0;
             let alreadyPaid = 0;
@@ -1457,6 +1465,7 @@ export function InvoicesPage() {
                   date,
                   type: method,
                   note: "Marked as paid",
+                  clientRequestId: `${batchId}-${inv.sourceId}`,
                 });
                 if (result.status === "paid") done++;
                 else alreadyPaid++;
@@ -1499,7 +1508,7 @@ export function InvoicesPage() {
             };
           })}
           onClose={() => setBulkPayments(null)}
-          onConfirm={async ({ entries, sendClientNotification }) => {
+          onConfirm={async ({ entries, sendClientNotification, batchId }) => {
             const byId = new Map(bulkPayments.rows.map((r) => [r.sourceId, r]));
             const paid: string[] = [];
             const skipped: string[] = [];
@@ -1514,6 +1523,7 @@ export function InvoicesPage() {
                 const result = await recordBulkPayment(apiSend, inv, {
                   ...entry,
                   sendClientNotification,
+                  clientRequestId: `${batchId}-${inv.sourceId}`,
                 });
                 if (result.status === "paid") paid.push(label);
                 else if (result.status === "already_paid") skipped.push(label);
@@ -1796,11 +1806,12 @@ function ImportInvoicesCsvModal({ onClose }: { onClose: () => void }) {
       line: i.line,
       text: `${named(i)}: ${i.problem ?? i.differs}`,
     }));
+    const importBatchId = newRequestId();
     const made = new Map<string, string>();
     const imported: PlannedInvoice[] = [];
     let tried = 0;
     setProgress({ done: 0, total: queue.length });
-    for (const inv of queue) {
+    for (const [idx, inv] of queue.entries()) {
       if (stopped.current) break;
       tried++;
       try {
@@ -1812,11 +1823,10 @@ function ImportInvoicesCsvModal({ onClose }: { onClose: () => void }) {
           ).data.sourceId;
           made.set(key, clientId);
         }
-        await apiSend(
-          "/api/resources/invoices",
-          "POST",
-          importedInvoiceBody(inv, clientId, status),
-        );
+        await apiSend("/api/resources/invoices", "POST", {
+          ...importedInvoiceBody(inv, clientId, status),
+          [CLIENT_REQUEST_ID_KEY]: `${importBatchId}-${idx}`,
+        });
         imported.push(inv);
       } catch (err) {
         failed.push({
@@ -2242,7 +2252,7 @@ export function InvoiceDetailPage() {
   const clients = { data: clientDetail.data?.data ? [clientDetail.data.data] : [] };
   const creditNotes = useResourceList<GenericRow>("creditNotes", undefined, {
     enabled: Boolean(invoiceClientId),
-    list: { clientSourceId: invoiceClientId },
+    list: { clientSourceId: invoiceClientId, includeArchived: true },
   });
   const auditLogs = useResourceList<GenericRow>("auditLogs", undefined, {
     list: { entitySourceId: invoiceId },
@@ -2260,6 +2270,7 @@ export function InvoiceDetailPage() {
   const run = useRunAction();
   const updateInvoice = useUpdateResource("invoices");
   const dupInvoice = useCreateResource<InvoiceRow>("invoices");
+  const [copyOnce] = useState(oncePerRecord);
   const duplicating = useRef(false);
   // Mark as Paid in progress: a second click does nothing until it's done.
   const markingPaid = useRef(false);
@@ -2318,7 +2329,11 @@ export function InvoiceDetailPage() {
   const invPayments = (payments.data ?? []).filter((p) => p.invoiceSourceId === invoiceId);
 
   // Show the totals the server stored (same figures as the PDF and the client portal), never a recomputation.
-  const stored = storedDocumentTotals(inv.lines ?? rawLines, inv, taxNumbers);
+  const stored = storedDocumentTotals(
+    inv.lines ?? rawLines,
+    { ...inv, currencyCode: currency },
+    taxNumbers,
+  );
   const totalAmount = stored.total;
   // The server keeps paid/outstanding in sync with recorded payments; display what it says.
   const amountDue = inv.outstanding != null ? Number(inv.outstanding) : totalAmount;
@@ -2460,20 +2475,23 @@ export function InvoiceDetailPage() {
   };
   const duplicateInvoice = () =>
     run(async () => {
-      const r = await dupInvoice.mutateAsync({
-        clientSourceId: inv.clientSourceId,
-        currencyCode: currency,
-        createDate: today,
-        dueDate: duplicateDueDate(inv, today),
-        status: "draft",
-        description: invoiceDescription(inv),
-        notes: raw.notes,
-        terms: raw.terms,
-        ...copiedDocumentFields(inv, raw),
-        ...copiedInvoiceSettings(inv, raw),
-        ...duplicatedScheduleFields(raw, inv.createDate, today),
-        lines: copyLines(rawLines),
-      });
+      const r = await copyOnce(inv.sourceId, (requestId) =>
+        dupInvoice.mutateAsync({
+          [CLIENT_REQUEST_ID_KEY]: requestId,
+          clientSourceId: inv.clientSourceId,
+          currencyCode: currency,
+          createDate: today,
+          dueDate: duplicateDueDate(inv, today),
+          status: "draft",
+          description: invoiceDescription(inv),
+          notes: raw.notes,
+          terms: raw.terms,
+          ...copiedDocumentFields(inv, raw),
+          ...copiedInvoiceSettings(inv, raw),
+          ...duplicatedScheduleFields(raw, inv.createDate, today),
+          lines: copyLines(rawLines),
+        }),
+      );
       toast("Invoice duplicated", "success");
       const id = r.data?.sourceId;
       if (id) navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId: id }) });
@@ -3754,12 +3772,17 @@ export function RecurringTemplatesPage() {
     [...(templates.data ?? []), ...(archivedTemplates.data ?? [])].map((r) => r.clientSourceId),
   );
   const names = useMemo(() => clientNameMap(templateClients.data), [templateClients.data]);
-  // A deleted client's templates are stopped until the client is restored (#342, #691).
+  // A deleted client's templates are stopped until the client is restored (#342, #691), one the
+  // import brought in as archived because FreshBooks had deleted it included (deletedClientIds).
   const deletedClients = useMemo(
     () =>
       new Set(
         (templateClients.data ?? [])
-          .filter((c) => Number(c.visibilityState ?? 0) === 1)
+          .filter(
+            (c) =>
+              Number(c.visibilityState ?? 0) === 1 ||
+              (Number(c.visibilityState ?? 0) === 2 && c.rawJson?.deleted_in_freshbooks === true),
+          )
           .map((c) => c.sourceId),
       ),
     [templateClients.data],
@@ -4184,6 +4207,9 @@ interface RetainerRow {
   /** The period today falls in (else the latest), with the time drawn down in it. */
   currentPeriod?: RetainerPeriod | null;
   periods?: RetainerPeriod[];
+  /** Its client was deleted: it bills nothing until the client is restored (#342, #1471). */
+  billingStopped?: boolean;
+  stoppedReason?: string | null;
 }
 
 /** One retainer period and its drawdown (src/server/repositories/retainer-usage.ts). */
@@ -4273,6 +4299,7 @@ export function RetainersPage() {
     else toast(`${verb} ${list.length} retainer(s)`, "success");
   };
   const run = useRunAction();
+  const [invoiceOnce] = useState(oncePerRecord);
 
   // ?new=retainer (the dashboard's Create New… menu) opens New Retainer.
   const [showModal, setShowModal] = useState(useOpenNewParam("retainer"));
@@ -4318,8 +4345,13 @@ export function RetainersPage() {
             <div className="cell-main">{r.frequency || (raw.frequency as string) || "Monthly"}</div>
             <div className="cell-sub">
               Started {formatDate(r.startDate || (raw.startDate as string))}
-              {r.nextIssueDate ? ` · Next invoice ${formatDate(r.nextIssueDate)}` : ""}
+              {!r.billingStopped && r.nextIssueDate
+                ? ` · Next invoice ${formatDate(r.nextIssueDate)}`
+                : ""}
             </div>
+            {r.billingStopped ? (
+              <div className="cell-sub">{r.stoppedReason || "Stopped: the client was deleted"}</div>
+            ) : null}
           </div>
         );
       },
@@ -4369,7 +4401,7 @@ export function RetainersPage() {
             )}
           </div>
           <div className="cell-sub">
-            <StatusBadge status={templateStatusLabel(r.status)} />
+            <StatusBadge status={r.billingStopped ? "Stopped" : templateStatusLabel(r.status)} />
           </div>
         </div>
       ),
@@ -4513,13 +4545,18 @@ export function RetainersPage() {
                 // The server bills the next period (fee, included hours, excess rate) and moves the
                 // retainer on to the period after it.
                 const call = (body: Record<string, unknown>) =>
-                  postResourceAction<{
-                    ok: boolean;
-                    error?: string;
-                    code?: string;
-                    invoiceSourceId?: string;
-                    nextIssueDate?: string;
-                  }>("retainers", r.sourceId, "generate_invoice", body).catch((err) => {
+                  invoiceOnce(`${r.sourceId}:${body.early === true}`, (requestId) =>
+                    postResourceAction<{
+                      ok: boolean;
+                      error?: string;
+                      code?: string;
+                      invoiceSourceId?: string;
+                      nextIssueDate?: string;
+                    }>("retainers", r.sourceId, "generate_invoice", {
+                      ...body,
+                      [CLIENT_REQUEST_ID_KEY]: requestId,
+                    }),
+                  ).catch((err) => {
                     if (err instanceof ApiError && err.body && typeof err.body === "object")
                       return err.body as {
                         ok: boolean;

@@ -128,8 +128,9 @@ export function computeClientBalances(
   }
   for (const cn of creditNotes) {
     if (!cn.clientSourceId) continue;
+    // Archived credits still count: archiving only tidies the list.
     const vis = cn.visibilityState ?? 0;
-    if (vis !== 0) continue;
+    if (vis === 1) continue;
     const cur = (cn.currencyCode || fallbackCurrency(cn.clientSourceId)).toUpperCase();
     add(get(cn.clientSourceId).credit, cur, creditRemainingThousandths(cn));
   }
