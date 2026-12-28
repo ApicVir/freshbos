@@ -229,11 +229,9 @@ export function ItemsPage() {
   };
 
   // A copy keeps the account for someone who may set one, also while the chart is still loading.
-  const canRequest = useCanRequest();
+  const maySetAccount = useCanRequest()("POST", "/api/resources/journalEntryAccounts");
   const copiedAccount = (row: { accountSourceId?: string | null }) =>
-    canRequest("POST", "/api/resources/journalEntryAccounts")
-      ? { accountSourceId: row.accountSourceId ?? null }
-      : {};
+    maySetAccount ? { accountSourceId: row.accountSourceId ?? null } : {};
 
   // Archived and deleted rows too: the Archived / Deleted views filter them here.
   const itemsQuery = useResourceList<ItemRecord>("items", undefined, {
@@ -886,7 +884,7 @@ export function ItemsPage() {
     );
 
   // FreshBooks: More → Change Income Account, on both lists.
-  if (statusFilter !== "deleted" && incomeAccounts.length > 0) {
+  if (statusFilter !== "deleted" && maySetAccount && incomeAccounts.length > 0) {
     const change = {
       label: "Change Income Account",
       icon: <Landmark size={13} />,
@@ -1343,7 +1341,7 @@ export function ItemsPage() {
           initialRate={serviceModalState.currentRate}
           initialCurrency={serviceModalState.currentCurrency}
           rateSourceId={serviceModalState.rateSourceId}
-          incomeAccounts={incomeAccounts}
+          incomeAccounts={maySetAccount ? incomeAccounts : []}
           taxOptions={(taxesQuery.data ?? []).map((t) => {
             const raw = (t.rawJson ?? {}) as Raw;
             const name = String((t as any).name ?? raw.name ?? t.title ?? t.sourceId);

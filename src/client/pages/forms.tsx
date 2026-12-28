@@ -41,7 +41,7 @@ import type {
   SaveOutcome,
   SendEmailPayload,
 } from "../components/kit";
-import { useIncomeAccountOptions } from "./reporting/chart-of-accounts";
+import { useSettableIncomeAccounts } from "./reporting/chart-of-accounts";
 import {
   DecimalField,
   Field,
@@ -4285,7 +4285,7 @@ export function ItemFormPage() {
     tax2SourceId: "",
     accountSourceId: "",
   });
-  const incomeAccounts = useIncomeAccountOptions();
+  const incomeAccounts = useSettableIncomeAccounts();
   const [nameError, checkName] = useFieldError(Boolean(f.name.trim()));
   const [stock, setStock] = useState<StockValues>(NO_STOCK);
   const set = (k: keyof typeof f) => (v: string | boolean) => setF((s) => ({ ...s, [k]: v }));
@@ -5438,7 +5438,7 @@ export function ItemEditPage() {
   const { canCreateTax, createTax } = useInlineCreateTax();
   const [creatingTaxSlot, setCreatingTaxSlot] = useState<1 | 2 | null>(null);
   const [f, setF] = useState(EMPTY_ITEM);
-  const incomeAccounts = useIncomeAccountOptions();
+  const incomeAccounts = useSettableIncomeAccounts();
   const [nameError, checkName] = useFieldError(Boolean(f.name.trim()));
   const [stock, setStock] = useState<StockValues>(NO_STOCK);
   const [opened, setOpened] = useState<ReturnType<typeof itemFormValues>>();

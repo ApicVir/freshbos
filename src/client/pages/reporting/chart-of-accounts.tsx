@@ -25,6 +25,7 @@ import {
 } from "../../lib/api";
 import { DialogBox, Modal, ModalBackdrop } from "../../components/form-bits";
 import type { GenericRow } from "../../lib/api";
+import { useCanRequest } from "../../lib/can";
 import { changedFields } from "../../lib/changed-fields";
 import { FolderSubTabs, StackedCell } from "../../components/kit";
 import { EmptyState, Loading, StatusBadge, useMenuDismiss } from "../../components/ui";
@@ -175,6 +176,13 @@ export function useAccountMappingOptions(type: "expense" | "liability" | "income
 
 /** The income accounts an item or service can post to. See useAccountMappingOptions. */
 export const useIncomeAccountOptions = () => useAccountMappingOptions("income", "Sales (invoices)");
+
+/** The same to pick from: empty for someone who sees the chart but may not change what posts where. */
+export function useSettableIncomeAccounts() {
+  const canRequest = useCanRequest();
+  const options = useIncomeAccountOptions();
+  return canRequest("POST", "/api/resources/journalEntryAccounts") ? options : [];
+}
 
 /**
  * Accounts bank accounts and credit cards can post to, as select options: for a bank account the
