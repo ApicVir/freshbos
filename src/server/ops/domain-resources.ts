@@ -31,6 +31,7 @@ import {
   invoices,
   timeEntries,
 } from "../../db/schema";
+import { ACTIVE_TIMER_WHERE_SQL } from "../../db/idle-read-indexes";
 import type { DatabaseClient } from "../../db/client";
 import {
   assertInvoiceTakesPayments,
@@ -2206,7 +2207,7 @@ const anyAction = {
         ctx.db
           .select()
           .from(timeEntries)
-          .where(and(eq(timeEntries.activeTimer, true), eq(timeEntries.isLogged, false)))
+          .where(sql.raw(ACTIVE_TIMER_WHERE_SQL))
           .all()
           .find((t) => !mine || !t.identitySourceId || t.identitySourceId === mine);
       if (activeTimer) {

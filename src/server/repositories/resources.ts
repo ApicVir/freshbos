@@ -105,6 +105,7 @@ import {
   timeEntries,
   users,
 } from "../../db/schema";
+import { ACTIVE_TIMER_WHERE_SQL } from "../../db/idle-read-indexes";
 import { sendEmail } from "../services/email-service";
 import {
   businessDate,
@@ -18476,7 +18477,7 @@ function executeSyncResourceAction(
         te = db
           .select()
           .from(timeEntries)
-          .where(and(eq(timeEntries.activeTimer, true), eq(timeEntries.isLogged, false)))
+          .where(sql.raw(ACTIVE_TIMER_WHERE_SQL))
           .all()
           .find((t) => !mine || !t.identitySourceId || t.identitySourceId === mine);
       }

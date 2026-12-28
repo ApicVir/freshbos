@@ -4,6 +4,7 @@
  * take the same last slot. The `demos` table is made on first use: an install that never ran in demo
  * mode doesn't have it.
  */
+import { tableExists } from "../../db/table-exists";
 import type { IdentityProfile, SqlLike } from "../services/auth-store";
 import { durableRateLimit, durableRateLimitReached, getMeta } from "../services/auth-store";
 
@@ -42,11 +43,7 @@ type SqliteLike = SqlLike & {
 };
 
 function hasTable(sqlite: SqlLike): boolean {
-  return Boolean(
-    sqlite
-      .prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'demos'")
-      .get(),
-  );
+  return tableExists(sqlite, "demos");
 }
 
 export function activeDemos(sqlite: SqlLike, now = Date.now()): number {

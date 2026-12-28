@@ -10,6 +10,7 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import { ACTIVE_TIMER_WHERE_SQL, HIDDEN_CLIENT_WHERE_SQL } from "./idle-read-indexes";
 import { INVOICE_REMINDERS_WHERE_SQL } from "./invoice-reminders-index";
 import { SECURITY_ADVISORY_WHERE_SQL } from "./security-advisory-index";
 
@@ -157,50 +158,58 @@ export const permissions = sqliteTable("permissions", {
   valueJson: text("value_json", { mode: "json" }).notNull(),
 });
 
-export const clients = sqliteTable("clients", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  sourceId: text("source_id").notNull().unique(),
-  organization: text("organization"),
-  firstName: text("first_name"),
-  lastName: text("last_name"),
-  email: text("email"),
-  phone: text("phone"),
-  pStreet: text("p_street"),
-  pStreet2: text("p_street2"),
-  pCity: text("p_city"),
-  pProvince: text("p_province"),
-  pCode: text("p_code"),
-  pCountry: text("p_country"),
-  sStreet: text("s_street"),
-  sStreet2: text("s_street2"),
-  sCity: text("s_city"),
-  sProvince: text("s_province"),
-  sCode: text("s_code"),
-  sCountry: text("s_country"),
-  busPhone: text("bus_phone"),
-  mobPhone: text("mob_phone"),
-  homePhone: text("home_phone"),
-  fax: text("fax"),
-  vatName: text("vat_name"),
-  vatNumber: text("vat_number"),
-  note: text("note"),
-  language: text("language"),
-  allowLateFees: integer("allow_late_fees", { mode: "boolean" }),
-  allowLateNotifications: integer("allow_late_notifications", { mode: "boolean" }),
-  outstandingBalanceJson: text("outstanding_balance_json", { mode: "json" }),
-  overdueBalanceJson: text("overdue_balance_json", { mode: "json" }),
-  creditBalanceJson: text("credit_balance_json", { mode: "json" }),
-  draftBalanceJson: text("draft_balance_json", { mode: "json" }),
-  grandTotalBalanceJson: text("grand_total_balance_json", { mode: "json" }),
-  lateFeeJson: text("late_fee_json", { mode: "json" }),
-  lateRemindersJson: text("late_reminders_json", { mode: "json" }),
-  lastActivity: text("last_activity"),
-  signupDate: text("signup_date"),
-  currencyCode: text("currency_code"),
-  visibilityState: integer("visibility_state"),
-  updatedAt: text("updated_at"),
-  rawJson: text("raw_json", { mode: "json" }).notNull(),
-});
+export const clients = sqliteTable(
+  "clients",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    sourceId: text("source_id").notNull().unique(),
+    organization: text("organization"),
+    firstName: text("first_name"),
+    lastName: text("last_name"),
+    email: text("email"),
+    phone: text("phone"),
+    pStreet: text("p_street"),
+    pStreet2: text("p_street2"),
+    pCity: text("p_city"),
+    pProvince: text("p_province"),
+    pCode: text("p_code"),
+    pCountry: text("p_country"),
+    sStreet: text("s_street"),
+    sStreet2: text("s_street2"),
+    sCity: text("s_city"),
+    sProvince: text("s_province"),
+    sCode: text("s_code"),
+    sCountry: text("s_country"),
+    busPhone: text("bus_phone"),
+    mobPhone: text("mob_phone"),
+    homePhone: text("home_phone"),
+    fax: text("fax"),
+    vatName: text("vat_name"),
+    vatNumber: text("vat_number"),
+    note: text("note"),
+    language: text("language"),
+    allowLateFees: integer("allow_late_fees", { mode: "boolean" }),
+    allowLateNotifications: integer("allow_late_notifications", { mode: "boolean" }),
+    outstandingBalanceJson: text("outstanding_balance_json", { mode: "json" }),
+    overdueBalanceJson: text("overdue_balance_json", { mode: "json" }),
+    creditBalanceJson: text("credit_balance_json", { mode: "json" }),
+    draftBalanceJson: text("draft_balance_json", { mode: "json" }),
+    grandTotalBalanceJson: text("grand_total_balance_json", { mode: "json" }),
+    lateFeeJson: text("late_fee_json", { mode: "json" }),
+    lateRemindersJson: text("late_reminders_json", { mode: "json" }),
+    lastActivity: text("last_activity"),
+    signupDate: text("signup_date"),
+    currencyCode: text("currency_code"),
+    visibilityState: integer("visibility_state"),
+    updatedAt: text("updated_at"),
+    rawJson: text("raw_json", { mode: "json" }).notNull(),
+  },
+  (table) => ({
+    hiddenIdx: index("clients_hidden_idx")
+      .on(table.visibilityState)
+      .where(sql.raw(HIDDEN_CLIENT_WHERE_SQL)),
+  }),
+);
 
 export const clientContacts = sqliteTable(
   "client_contacts",
@@ -757,6 +766,7 @@ export const projects = sqliteTable(
   },
   (table) => ({
     clientIdx: index("projects_client_idx").on(table.clientSourceId),
+    managerIdx: index("projects_manager_idx").on(table.projectManagerId),
   }),
 );
 
@@ -872,6 +882,8 @@ export const timeEntries = sqliteTable(
     clientIdx: index("time_entries_client_idx").on(table.clientSourceId),
     invoiceIdx: index("time_entries_invoice_idx").on(table.invoiceSourceId),
     startedIdx: index("time_entries_started_idx").on(table.startedAt),
+    // Keeps the timer check of every open tab off a full table scan (migration 72).
+    activeIdx: index("time_entries_active_idx").on(table.id).where(sql.raw(ACTIVE_TIMER_WHERE_SQL)),
   }),
 );
 

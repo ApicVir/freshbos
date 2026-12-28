@@ -27,7 +27,7 @@
  */
 import { perDatabase } from "../runtime/per-database";
 import type { MigratableDatabase } from "../../db/migrations";
-import { schemaStatus } from "../../db/migrations";
+import { latestSchemaVersion, schemaStatus } from "../../db/migrations";
 import { APP_NAME } from "../../shared/app-info";
 
 export type PitrStorage = {
@@ -201,7 +201,7 @@ export function getRestorePoint(sqlite: MigratableDatabase, id: number): Restore
  * build's latest, newest first.
  */
 function currentUpdateRun(sqlite: MigratableDatabase): RestorePoint[] {
-  const { latest } = schemaStatus(sqlite);
+  const latest = latestSchemaVersion();
   const run: RestorePoint[] = [];
   for (const point of listRestorePoints(sqlite, 100)) {
     if (point.kind !== "update" || point.schemaTo !== latest || point.completedAt) break;
@@ -232,7 +232,6 @@ export function updateRestorePoint(sqlite: MigratableDatabase): RestorePoint | n
  */
 export function markUpdateCompleted(sqlite: MigratableDatabase, now = new Date()): void {
   try {
-    if (schemaStatus(sqlite).pending.length) return;
     for (const { id } of currentUpdateRun(sqlite))
       sqlite
         .prepare(`UPDATE ${RESTORE_POINTS_TABLE} SET completed_at = ? WHERE id = ?`)

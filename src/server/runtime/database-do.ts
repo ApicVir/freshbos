@@ -242,8 +242,8 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
           return;
         }
         await createUpdateRestorePoint(this.sqlite, APP_VERSION);
+        ensureWorkerSchema(this.sqlite);
       }
-      ensureWorkerSchema(this.sqlite);
       // Every migration ran: the update is done. Recovery never offers its restore point for a
       // later start-up failure, which isn't the update's.
       markUpdateCompleted(this.sqlite);

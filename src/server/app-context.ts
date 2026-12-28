@@ -9,6 +9,7 @@ import type { DatabaseClient, SqliteDatabase } from "../db/d1-adapter";
 import { eq } from "drizzle-orm";
 import { appEvents, invoices } from "../db/schema";
 import { APP_NAME } from "../shared/app-info";
+import { APP_VERSION } from "../shared/version";
 import type { DemoConfig } from "./demo/config";
 import { captureDemoEmail } from "./demo/outbox";
 import { demoFileStorage } from "./demo/uploads";
@@ -17,7 +18,13 @@ import { queueNotificationEmails } from "./notifications/notification-emails";
 import { queueWebhookEvents } from "./webhooks/webhooks";
 import { isEncryptionEnabled } from "./security/secret-box";
 import type { TeamMemberRecord } from "./services/auth-service";
-import { ensureAuthTables, pruneAppEvents, purgeExpiredAuthRows } from "./services/auth-store";
+import {
+  ensureAuthTables,
+  getMeta,
+  pruneAppEvents,
+  purgeExpiredAuthRows,
+  setMeta,
+} from "./services/auth-store";
 import { sealStoredSecrets } from "./settings-store";
 import { configureDocumentAssets } from "./services/document-assets";
 import { createIdentity } from "./directory/identity";
@@ -131,17 +138,24 @@ export type AppServices = AppDeps & {
   identity: Identity;
 };
 
+/** The version and UTC day the daily clean-up last ran for (app_meta). */
+const CLEANED_UP_KEY = "cleaned-up";
+
 /**
- * Startup housekeeping for a database: auth tables, expired sessions/tokens, old `app_events`, and
- * sealing any plaintext secrets once SETTINGS_ENCRYPTION_KEY is configured.
+ * Startup housekeeping for a database: auth tables, expired sessions/tokens, sealing any plaintext
+ * secrets once SETTINGS_ENCRYPTION_KEY is configured, and once a day old `app_events`.
  */
 export function prepareDatabase(deps: Pick<AppDeps, "db" | "sqlite" | "env">): void {
   ensureAuthTables(deps.sqlite);
   purgeExpiredAuthRows(deps.sqlite);
-  pruneAppEvents(deps.sqlite, { retentionDays: deps.env.eventRetentionDays });
   if (isEncryptionEnabled()) sealStoredSecrets(deps.db);
   // Books locked before period closes existed (#170): record today's settings for the locked dates.
   syncPeriodCloses(deps.db, { atStartup: true });
+  // The rest reads whole tables, and an idle object starts again at almost every request from an
+  // open tab: once a day, and after an update.
+  const today = `${APP_VERSION} ${new Date().toISOString().slice(0, 10)}`;
+  if (getMeta(deps.sqlite, CLEANED_UP_KEY) === today) return;
+  pruneAppEvents(deps.sqlite, { retentionDays: deps.env.eventRetentionDays });
   // Open JPY/UGX invoices made before whole-unit rounding (#459) are re-rounded, so Checkout can
   // charge them exactly. Never blocks startup.
   try {
@@ -152,6 +166,7 @@ export function prepareDatabase(deps: Pick<AppDeps, "db" | "sqlite" | "env">): v
       err instanceof Error ? err.message : err,
     );
   }
+  setMeta(deps.sqlite, CLEANED_UP_KEY, today);
 }
 
 /**
