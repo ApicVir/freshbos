@@ -31,7 +31,7 @@ import { paymentTermsDaysFor } from "../repositories/payment-terms";
 import { trackAutomaticChanges } from "../audit/record-changes";
 import { and, eq, sql } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
-import { clients, invoices, payments, recurringProfiles } from "../../db/schema";
+import { clients, invoices, payments, projects, recurringProfiles } from "../../db/schema";
 import { autoBillInvoice, autoBillStateOf, isDraftInvoice } from "../payments/saved-cards";
 import { oneAtATime } from "../payments/charge-lock";
 import type { AutoBillResult } from "../payments/saved-cards";
@@ -546,6 +546,29 @@ function templateLines(profile: Profile, issueDate: string, locale: string) {
 }
 
 /**
+ * A line is billed as it is when the template or the project has moved to another client, but it
+ * no longer counts as billing that project.
+ */
+function withOwnProjects(
+  db: DatabaseClient,
+  profile: Profile,
+  lines: Array<Record<string, unknown>>,
+) {
+  return lines.map((l) => {
+    const id = l.projectSourceId ?? l.project_id;
+    if (!id) return l;
+    const project = db
+      .select({ client: projects.clientSourceId })
+      .from(projects)
+      .where(eq(projects.sourceId, String(id)))
+      .get();
+    return project?.client && project.client !== profile.clientSourceId
+      ? { ...l, projectSourceId: null, project_id: null }
+      : l;
+  });
+}
+
+/**
  * A template's "unbilled time and expenses" line (FreshBooks: Add a Line → Import Unbilled Time and
  * Expenses on a recurring template): what to pull onto each invoice it makes. Kept in rawJson.unbilled.
  */
@@ -753,7 +776,10 @@ function createIssuedInvoice(
         createDate: issueDate,
         dueDate: addDays(issueDate, dueOffsetDays(deps.db, profile)),
         status: "draft",
-        lines: [...templateLines(profile, issueDate, locale), ...unbilled],
+        lines: [
+          ...withOwnProjects(deps.db, profile, templateLines(profile, issueDate, locale)),
+          ...unbilled,
+        ],
         ...discountCopied(profile),
         notes: fill(profile.notes),
         terms: fill(profile.terms),
