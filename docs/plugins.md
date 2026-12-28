@@ -23,7 +23,7 @@ Go to **Settings → Plugins**, choose **Connect** beside Toggl, and paste your 
 - Changes and deletes in Toggl from the last 30 days carry over too. Time you deleted in BosBooks stays deleted.
 - Billed time is never changed. The page says so when Toggl's version differs.
 - **Disconnect** forgets the key. The time that came over stays.
-- With another key or workspace, the time from the one before stays too. It follows Toggl again once you switch back.
+- Changing the key or workspace keeps the time already imported. After you switch back or reconnect, syncing resumes for each entry when Toggl sends it again. If you deleted it in Toggl while disconnected, the copy in BosBooks stays.
 
 Restoring a backup disconnects everyone's plugins, because keys aren't in backups. Connect again afterwards: nothing is brought over twice.
 

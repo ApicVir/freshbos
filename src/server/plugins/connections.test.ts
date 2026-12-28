@@ -147,6 +147,10 @@ describe("a connected plugin", () => {
     expect(await time()).toHaveLength(2);
 
     await connect({ settings: { workspace: "First" } });
+    // A delete while away looks the same as a project no longer being visible.
+    answer = () => ({ entries: [] });
+    expect((await sync()).lastReport).toMatchObject({ removed: 0 });
+    expect(await time()).toHaveLength(2);
     answer = () => ({ entries: [entry({ note: "Homepage" })] });
     expect((await sync()).lastReport).toMatchObject({ added: 0, changed: 1, removed: 0 });
     answer = () => ({ entries: [] });
