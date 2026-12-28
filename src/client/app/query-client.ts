@@ -6,6 +6,23 @@ import { notify } from "../lib/notify";
 let lastError = { msg: "", at: 0 };
 
 /**
+ * A refresh after a save starts a first load over too. React Query only does that for a query that
+ * has data already: the answer on its way, read before the save, would stay on the page.
+ */
+class AppQueryClient extends QueryClient {
+  override refetchQueries(...args: Parameters<QueryClient["refetchQueries"]>): Promise<void> {
+    const [filters, options] = args;
+    if (options?.cancelRefetch !== false)
+      for (const query of this.getQueryCache().findAll(filters)) {
+        const firstLoad = query.state.data === undefined && query.state.fetchStatus !== "idle";
+        if (firstLoad && !query.isDisabled() && !query.isStatic())
+          void query.cancel({ silent: true });
+      }
+    return super.refetchQueries(...args);
+  }
+}
+
+/**
  * Surface failed queries instead of leaving pages silently empty.
  * - 401s are handled by the session hook (it shows the login screen), so they're not toasted.
  * - A query can opt out with `meta: { silentError: true }` when the page shows its own error UI.
@@ -13,7 +30,7 @@ let lastError = { msg: "", at: 0 };
  *   the page shows what the role can see. Requests the role should be able to make still toast.
  * - Identical messages within a few seconds are collapsed so one outage doesn't stack ten toasts.
  */
-export const queryClient: QueryClient = new QueryClient({
+export const queryClient: QueryClient = new AppQueryClient({
   queryCache: new QueryCache({
     onError: (error, query) => {
       if (query.meta?.silentError) return;
