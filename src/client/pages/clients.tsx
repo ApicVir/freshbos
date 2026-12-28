@@ -2680,7 +2680,7 @@ export function ClientDetailPage() {
                 className="btn primary sm"
                 onClick={() => setAddContactOpen(true)}
               >
-                <UserPlus size={14} /> + Add Contact
+                <UserPlus size={14} /> Add Contact
               </button>
             )}
           </div>
@@ -2831,9 +2831,6 @@ export function ClientDetailPage() {
                 <Plus />
               </button>
             </div>
-            <button type="button" className="btn primary sm" onClick={() => setNewCreditOpen(true)}>
-              <Plus size={14} /> + New Credit
-            </button>
           </div>
 
           <ClientCreditsPanel
@@ -3145,7 +3142,7 @@ export function ClientDetailPage() {
         <ClientStatementModal client={client} onClose={() => setStatementOpen(false)} />
       )}
 
-      {/* + Add Contact Modal */}
+      {/* Add Contact Modal */}
       {addContactOpen && (
         <AddContactModal
           clientName={name}
@@ -3190,7 +3187,7 @@ export function ClientDetailPage() {
         />
       )}
 
-      {/* + New Credit Modal */}
+      {/* New Credit Modal */}
       {newCreditOpen && (
         <NewCreditModal
           clientName={name}
