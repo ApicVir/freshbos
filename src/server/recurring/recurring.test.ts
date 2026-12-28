@@ -147,6 +147,62 @@ describe("schedule math", () => {
     expect(fillDatePlaceholders("::QUARTER+6::", "2027-01-01")).toBe("Q3");
     expect(fillDatePlaceholders("::quarter::", "2027-10-01")).toBe("Q4");
   });
+
+  it("names the year a shifted month or quarter falls in (::month-1 year::)", () => {
+    // Apart, each is worked out from the issue date, so in January last month gets this year.
+    expect(fillDatePlaceholders("::month-1:: ::year::", "2027-01-10")).toBe("December 2027");
+    expect(fillDatePlaceholders("::month-1 year::", "2027-01-10")).toBe("December 2026");
+    expect(fillDatePlaceholders("::month-1 year::", "2027-02-10")).toBe("January 2027");
+    expect(fillDatePlaceholders("::month year::", "2027-01-10")).toBe("January 2027");
+    expect(fillDatePlaceholders("::month+3 year::", "2026-11-30")).toBe("February 2027");
+    expect(fillDatePlaceholders("::MONTH-13 YEAR::", "2027-01-10")).toBe("December 2025");
+    expect(fillDatePlaceholders("::month-1 year::", "2027-03-31")).toBe("February 2027");
+    expect(fillDatePlaceholders("::month-1 year::", "2027-01-10", "fr-FR")).toBe("décembre 2026");
+    expect(fillDatePlaceholders("::quarter-1 year::", "2027-01-10")).toBe("Q4 2026");
+    expect(fillDatePlaceholders("::quarter year::", "2027-06-01")).toBe("Q2 2027");
+    expect(fillDatePlaceholders("::quarter+1 year::", "2026-12-31")).toBe("Q1 2027");
+    expect(fillDatePlaceholders("::quarter-5 year::", "2027-01-10")).toBe("Q4 2025");
+    // Only a month or a quarter pairs with its year; anything else is left as typed.
+    expect(fillDatePlaceholders("::day year:: ::year year::", "2027-01-10")).toBe(
+      "::day year:: ::year year::",
+    );
+  });
+
+  it("moves that year too (::month-1 year+1::)", () => {
+    const fill = (text: string, locale?: string) =>
+      fillDatePlaceholders(text, "2027-01-10", locale);
+    expect(fill("::month-1 year+1::")).toBe("December 2027");
+    expect(fill("::month year+1::")).toBe("January 2028");
+    expect(fill("::month+12 year-1::")).toBe("January 2027");
+    expect(fill("::MONTH-1 YEAR-1::")).toBe("December 2025");
+    expect(fill("::month-1 year+1::", "fr-FR")).toBe("décembre 2027");
+    expect(fill("::quarter-1 year+1::")).toBe("Q4 2027");
+    expect(fill("::quarter year-2::")).toBe("Q1 2025");
+    // A year of service, paid ahead.
+    expect(fill("Hosting from ::month year:: to ::month+11 year::")).toBe(
+      "Hosting from January 2027 to December 2027",
+    );
+    expect(fill("::day year+1:: ::year+1 year+1::")).toBe("::day year+1:: ::year+1 year+1::");
+  });
+
+  it("takes extra spaces inside a placeholder, never next to its colons", () => {
+    const fill = (text: string) => fillDatePlaceholders(text, "2027-01-10");
+    expect(fill("::month -1 year::")).toBe("December 2026");
+    expect(fill("::month - 1::")).toBe("December");
+    expect(fill("::month  year::")).toBe("January 2027");
+    expect(fill("::month\u00a0year::")).toBe("January 2027");
+    expect(fill("::year + 1::")).toBe("2028");
+    expect(fill("::day - 9::")).toBe("1");
+    expect(fill("::quarter - 1  year + 1::")).toBe("Q4 2027");
+    // Between two placeholders, a word with spaces around it is the user's own text.
+    expect(fill("::day:: month ::year::")).toBe("10 month 2027");
+    expect(fill("::client name:: month ::invoice number::")).toBe(
+      "::client name:: month ::invoice number::",
+    );
+    for (const typed of [":: month ::", ":: month::", "::month ::", "::month-1 year ::"])
+      expect(fill(typed)).toBe(typed);
+    expect(fill("::month-1 ::year::")).toBe("::month-1 2027");
+  });
 });
 
 describe("issuing recurring invoices", () => {
@@ -188,6 +244,21 @@ describe("issuing recurring invoices", () => {
     const [inv] = invoices();
     expect(inv.poNumber).toBe("PO-Q4-2027");
     expect(inv.notes).toBe("Période décembre 2027");
+  });
+
+  it("bills last month with its own year on a January invoice", async () => {
+    const { deps, template, invoices, profile } = setup();
+    const tpl = template({
+      nextDate: "2027-01-10",
+      notes: "Work done in ::month-1 year::",
+      lines: [{ name: "Support for ::month-1 year::", qty: 1, unitCost: 100 }],
+    });
+    await runProfile(deps, profile(tpl.sourceId), { today: "2027-01-10" });
+    const full = any(getResource(deps.db, "invoices", invoices()[0].sourceId));
+    expect([full.lines[0].name, full.notes]).toEqual([
+      "Support for December 2026",
+      "Work done in December 2026",
+    ]);
   });
 
   it("keeps the template's fixed discount on the invoices it issues", async () => {

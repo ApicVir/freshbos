@@ -54,12 +54,13 @@ All screenshots use fictional demo data from `pnpm run seed:demo`.
 - **Time tracking, projects and retainers**
 - **Reports, accounting and bank reconciliation**, with bank feeds through Plaid or SimpleFIN
 - **Documents in 15 languages**, per client (all of FreshBooks' languages)
-- **Team accounts** with roles, two-factor sign-in and optional [single sign-on (OIDC)](docs/oidc.md)
+- **Team accounts** with roles, [two-factor sign-in and passkeys](docs/two-factor-and-passkeys.md), and optional [single sign-on (OIDC)](docs/oidc.md)
 - **[Several businesses](docs/multiple-businesses.md)** under one login, with a role in each (FreshBooks: the business menu)
 - **Light and dark mode** on phones and computers. [Install the app and enable push notifications](docs/configuration.md#install-as-an-app-and-push-notifications).
 - **[Off-site backups](docs/offsite-backups.md)** with automatic, encrypted copies in Google Drive, R2 in another account, Backblaze B2 or AWS S3
 - **[Connect your AI assistant](docs/mcp.md)** (Claude, ChatGPT, Codex, Cursor and more) over MCP to ask about your books, run reports and draft invoices
 - **[Webhooks](docs/webhooks.md)** for Zapier, Make, n8n and your own apps
+- **[Time from another app](docs/time-intake.md)**: a time tracker or your own script sends a day at a time, and sending it twice is safe
 - **[Import from FreshBooks](docs/importing-from-freshbooks.md)**. To move saved cards from FreshBooks Payments, [request a separate transfer through Stripe](docs/moving-saved-cards-from-freshbooks.md). To see whether the numbers came over right, [check your reports against FreshBooks](docs/importing-from-freshbooks.md#check-your-reports-against-freshbooks). See [how BosBooks compares feature by feature](docs/freshbooks-parity.md).
 - **[Import from other invoicing apps](docs/importing-from-other-apps.md)**: clients, invoices with their lines, and payments, from CSV exports
 
@@ -138,6 +139,7 @@ If you used **Deploy to Cloudflare**, the **Update Freshbos** workflow checks we
 
 - [Deploying to Cloudflare](docs/deploy-cloudflare.md): free accounts, custom domains, backups
 - [Configuration](docs/configuration.md): environment variables, email, Stripe, PayPal
+- [Two-factor sign-in and passkeys](docs/two-factor-and-passkeys.md): authenticator apps, backup codes and signing in with a passkey
 - [Single sign-on (OIDC)](docs/oidc.md) with providers that support the authorization code flow with PKCE (S256)
 - [Error tracking with Sentry](docs/configuration.md#error-tracking-sentry): optional, off unless you set your own `SENTRY_DSN`
 - [Off-site backups](docs/offsite-backups.md): automatic, encrypted copies in Google Drive, R2 (another account), Backblaze B2 or AWS S3

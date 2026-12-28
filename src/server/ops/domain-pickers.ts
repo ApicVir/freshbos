@@ -7,7 +7,7 @@ import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import { z } from "zod";
 import { clients } from "../../db/schema";
-import { inJsonArray } from "../../db/sql-lists";
+import { inJsonArray, mayBeInAnyCase } from "../../db/sql-lists";
 import { isUnscoped, SCOPED_RESOURCES } from "../services/record-scope";
 import { scopeClientBalances } from "./client-balance-visibility";
 import { filterVisible, scopeOf } from "./record-scope";
@@ -72,8 +72,9 @@ export function likePattern(q: string): string {
   return `%${q.toLowerCase().replaceAll(/[\\%_]/g, (c) => `\\${c}`)}%`;
 }
 
+const clientPersonSql = sql<string>`(coalesce(${clients.firstName}, '') || ' ' || coalesce(${clients.lastName}, ''))`;
 /** A client's display name in SQL (clientListName in src/shared/client-list.ts). */
-const clientNameSql = sql<string>`coalesce(nullif(trim(${clients.organization}), ''), nullif(trim(coalesce(${clients.firstName}, '') || ' ' || coalesce(${clients.lastName}, '')), ''), ${clients.email}, ${clients.sourceId})`;
+const clientNameSql = sql<string>`coalesce(nullif(trim(${clients.organization}), ''), nullif(trim(${clientPersonSql}), ''), ${clients.email}, ${clients.sourceId})`;
 
 function withName<T extends typeof clients.$inferSelect>(c: T) {
   const person = [c.firstName, c.lastName].filter((v) => v?.trim()).join(" ");
@@ -111,16 +112,18 @@ export const pickClients = defineOp({
               ? inArray(clients.visibilityState, [0, 2])
               : or(eq(clients.visibilityState, 0), sql`${clients.visibilityState} is null`),
             or(
-              inJsonArray(sql`lower(trim(coalesce(${clients.organization}, '')))`, lower),
-              inJsonArray(
-                sql`lower(trim(coalesce(${clients.firstName}, '') || ' ' || coalesce(${clients.lastName}, '')))`,
-                lower,
-              ),
-              inJsonArray(sql`lower(trim(coalesce(${clients.email}, '')))`, lower),
+              mayBeInAnyCase(clients.organization, lower),
+              mayBeInAnyCase(clientPersonSql, lower),
+              mayBeInAnyCase(clients.email, lower),
             ),
           ),
         )
-        .all();
+        .all()
+        .filter((c) =>
+          [c.organization, `${c.firstName ?? ""} ${c.lastName ?? ""}`, c.email].some((name) =>
+            lower.includes((name ?? "").trim().toLowerCase()),
+          ),
+        );
       return { data: shown(ctx, filterVisible(ctx, "clients", rows)) };
     }
     if (ids) {

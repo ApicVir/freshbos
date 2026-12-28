@@ -1,12 +1,13 @@
 /**
- * My Account (#290): what belongs to you, whichever business you're in: your name, email, password
- * and two-factor sign-in, your API tokens and connected apps, and your businesses (leave one, or
+ * My Account (#290): what belongs to you, whichever business you're in: your name, email, password,
+ * passkeys and two-factor sign-in, your API tokens and connected apps, and your businesses (leave one, or
  * answer an invitation). Everything else under Settings belongs to the business.
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { ConfirmAuthModal } from "../components/confirm-auth-modal";
+import { PasskeySettings } from "../components/passkey-settings";
 import { ProfileSection } from "./settings";
 import { apiGet, apiSend, errorMessage } from "../lib/api";
 import { takeOidcError } from "../lib/oidc-error";
@@ -79,6 +80,7 @@ export function AccountPage() {
         </div>
       ) : null}
       <ProfileSection hasPassword={oidcLink.data?.hasPassword ?? true} />
+      <PasskeySettings hasPassword={oidcLink.data?.hasPassword ?? true} />
       {oidcLink.data && (oidcLink.data.enabled || oidcLink.data.link) ? (
         <section className="card" style={{ padding: 20, display: "grid", gap: 10 }}>
           <h2 style={{ margin: 0, fontSize: 16 }}>Single Sign-On</h2>

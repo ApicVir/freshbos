@@ -215,6 +215,12 @@ class FieldProblem extends FormProblem {}
 /** Every ISO 4217 currency the runtime knows ("EUR — Euro"). */
 export const CURRENCIES: Option[] = currencyOptions();
 
+/** An item's stored rate. Its raw copy comes second: an earlier version rounded that on every edit. */
+function itemRate(item: GenericRow): number {
+  const raw = (item.rawJson ?? {}) as Raw;
+  return amt((item as { unitCostAmount?: unknown }).unitCostAmount ?? raw.unit_cost ?? item.amount);
+}
+
 /** The currency an item's rate is stored in (its unit_cost code), when it has one (#688). */
 function itemCurrency(raw: Raw, item: GenericRow): string | undefined {
   const unit = raw.unit_cost;
@@ -470,7 +476,7 @@ function usePaperEditorResources(clientIds: Array<string | null | undefined> = [
             : null,
         name,
         description: raw.description ? String(raw.description) : undefined,
-        rate: amt(raw.unit_cost ?? item.amount ?? 0),
+        rate: itemRate(item),
         currencyCode: itemCurrency(raw, item),
         ...catalogItemTax(raw, taxRowsForCatalog, item as unknown as Raw),
       });
@@ -841,7 +847,10 @@ export function InvoiceFormPage() {
   // FreshBooks' "Make Recurring": saving makes a recurring template from this invoice instead.
   const [makeRecurring, setMakeRecurring] = useState(false);
   const [client, setClient] = useState<PaperClientInfo | undefined>();
-  const [recurring, setRecurring] = useTemplateSettings(null, client ?? preselectedClient);
+  const [recurring, setRecurring, recurringClientChanged] = useTemplateSettings(
+    null,
+    client ?? preselectedClient,
+  );
   const saveRecurring = useSaveRecurringTemplate();
   const [recurringOnlinePayments, setRecurringOnlinePayments] = useState(true);
 
@@ -943,6 +952,7 @@ export function InvoiceFormPage() {
             onToggle={setMakeRecurring}
             onlinePaymentsEnabled={recurringOnlinePayments}
             clientSourceId={client?.id}
+            clientChanged={recurringClientChanged}
           />
         }
         settingsValue={[makeRecurring, recurring]}
@@ -1363,6 +1373,8 @@ export type RecurringTemplateRow = {
   discountTotal?: string | null;
   linesJson?: unknown;
   rawJson?: Raw | null;
+  /** Its own To and Cc addresses that aren't its client's (#1499). */
+  recipientsNotOnClient?: string[];
 };
 
 /** What the template editor starts from for a stored template (tested in template-save.test.ts). */
@@ -1398,7 +1410,7 @@ export function templateEditorData(
 function useTemplateSettings(
   tpl: RecurringTemplateRow | null | undefined,
   client: PaperClientInfo | undefined,
-): [TemplateSettingsValues, (next: TemplateSettingsValues) => void] {
+): [TemplateSettingsValues, (next: TemplateSettingsValues) => void, boolean] {
   const today = useToday();
   const businessTermsDays = useBusinessProfile().paymentTermsDays;
   const termsDays = client?.paymentTermsDays ?? businessTermsDays;
@@ -1410,7 +1422,23 @@ function useTemplateSettings(
     if (next.dueOffsetDays !== value.dueOffsetDays) setDueTyped(true);
     setEdited(next);
   };
-  return [value, onChange];
+  // Another client (removed, or a different one picked): the template's own To and Cc were the
+  // previous client's, so they're cleared (the server drops them too), and the editor asks to
+  // check the subject and message.
+  const clientId = client?.id;
+  const previousClientId = useRef(clientId);
+  const [clientChanged, setClientChanged] = useState(false);
+  useEffect(() => {
+    const previous = previousClientId.current;
+    previousClientId.current = clientId;
+    if (!previous || previous === clientId) return;
+    const e = settings.email;
+    if (e.to || e.cc) setEdited({ ...settings, email: { ...e, to: "", cc: "" } });
+    if (e.to || e.cc || e.subject || e.message) setClientChanged(true);
+    // Only when the client changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clientId]);
+  return [value, onChange, clientChanged];
 }
 
 /**
@@ -1449,7 +1477,7 @@ function RecurringTemplateEditor({ templateId }: { templateId?: string }) {
   // `paperClients`), else the one the template starts with.
   const [client, setClient] = useState<PaperClientInfo | undefined>();
   const startClientId = fromInvoice.data?.data?.clientSourceId ?? preselectedClientId;
-  const [effectiveSettings, setSettings] = useTemplateSettings(
+  const [effectiveSettings, setSettings, clientChanged] = useTemplateSettings(
     tpl,
     client ?? paperClients.find((c) => c.id === startClientId),
   );
@@ -1554,7 +1582,9 @@ function RecurringTemplateEditor({ templateId }: { templateId?: string }) {
           onlinePaymentsEnabled={onlinePayments}
           showStatus={Boolean(tpl)}
           clientSourceId={client?.id}
+          clientChanged={clientChanged}
           templateSourceId={tpl?.sourceId}
+          recipientsNotOnClient={tpl?.recipientsNotOnClient}
         />
       }
       settingsValue={effectiveSettings}
@@ -5352,7 +5382,7 @@ function itemFormValues(row: GenericRow): { f: typeof EMPTY_ITEM; stock: StockVa
       name: String(r.name ?? row.title ?? ""),
       description: String(r.description ?? ""),
       sku: String(r.sku ?? ""),
-      unit_cost: String(amt(r.unit_cost ?? row.amount)),
+      unit_cost: String(itemRate(row)),
       taxSourceId: tax1 && tax1 !== "0" ? tax1 : "",
       tax2SourceId: tax2 && tax2 !== "0" ? tax2 : "",
     },

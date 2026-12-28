@@ -27,7 +27,7 @@ async function signInAs(owner: Page, browser: Browser, role: "employee" | "accou
   if (await signIn.isVisible()) {
     await page.getByLabel("Email or username").fill(email);
     await page.getByLabel("Password").fill(password);
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
   }
   await expect(menu).toBeVisible();
   return { page, context, email, password };
@@ -200,7 +200,7 @@ test("someone signing in on a tab whose session ended doesn't see the last perso
   await nav.getByRole("link", { name: "Clients" }).click();
   await tab.getByLabel("Email or username").fill(employee.email);
   await tab.getByLabel("Password").fill(employee.password);
-  await tab.getByRole("button", { name: "Sign in" }).click();
+  await tab.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(tab.getByRole("button", { name: "Account menu" })).toBeVisible();
   await nav.getByRole("link", { name: "Expenses" }).click();
   await expect(tab.getByRole("heading", { name: "All Expenses" })).toBeVisible();
