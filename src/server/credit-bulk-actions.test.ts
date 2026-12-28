@@ -163,7 +163,7 @@ describe("printing credits", () => {
     expect(res.headers.get("content-security-policy")).toMatch(/default-src 'none'/);
     const html = await res.text();
     expect(html.match(/class="sheet /g)).toHaveLength(2);
-    for (const text of ["Goodwill", "GST", "$2.50", "$52.50", "Globex Ltd.", "$10.00"])
+    for (const text of ["Goodwill", "GST (5%)", "$2.50", "$52.50", "Globex Ltd.", "$10.00"])
       expect(html).toContain(text);
     expect(html).toContain("Late delivery &lt;b&gt;");
     expect(html).toContain('data-autoprint="1"');
