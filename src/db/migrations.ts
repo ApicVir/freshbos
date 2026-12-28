@@ -2294,6 +2294,27 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 70,
+    name: "time_intake_links",
+    // Which time entry came from which entry of another app (#1017, src/server/ops/time-intake.ts,
+    // the only code that reads or writes it).
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS time_intake_links (
+          user_source_id TEXT NOT NULL,
+          source TEXT NOT NULL,
+          external_id TEXT NOT NULL,
+          day TEXT NOT NULL,
+          time_entry_source_id TEXT NOT NULL,
+          sent_json TEXT NOT NULL,
+          PRIMARY KEY (user_source_id, source, external_id)
+        );
+        CREATE INDEX IF NOT EXISTS time_intake_links_day_idx
+          ON time_intake_links (user_source_id, source, day);
+      `);
+    },
+  },
 ];
 
 /** Migration 60's partial index (also in ./schema.ts). */
