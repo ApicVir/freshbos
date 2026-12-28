@@ -15,9 +15,10 @@ To try them on your own computer: `BOSBOOKS_PLUGINS=1 pnpm run dev`.
 
 ## Connect Toggl
 
-Go to **Settings → Plugins**, paste your Toggl API key and choose **Connect**. Each person connects their own account, because a key only shows its owner's time.
+Go to **Settings → Plugins**, choose **Connect** beside Toggl, and paste your Toggl API key. Each person connects their own account, because a key only shows its owner's time.
 
 - A client or project that Toggl already has under the same name is used. The others are made there.
+- The first sync brings over the last 30 days. Time you already logged in BosBooks by hand would then be in twice, so delete one of the two.
 - Finished time on those projects comes over. A running timer comes over once you stop it.
 - Changes and deletes in Toggl from the last 30 days carry over too. Time you deleted in BosBooks stays deleted.
 - Billed time is never changed. The page says so when Toggl's version differs.

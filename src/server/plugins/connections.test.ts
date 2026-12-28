@@ -70,6 +70,8 @@ describe("a connected plugin", () => {
     expect(await time()).toMatchObject([
       { note: "Homepage draft", duration: 5400, localStartedAt: "2026-11-03T20:30:00" },
     ]);
+    const history = t.sqlite.prepare("SELECT * FROM app_events").all() as Row[];
+    expect(history.filter((e) => JSON.stringify(e).includes("Toggl plugin"))).toHaveLength(1);
     const [, key, input] = plugin.mock.calls[0];
     expect(key).toBe(KEY);
     expect(input).toEqual({

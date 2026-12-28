@@ -1,8 +1,9 @@
 /**
  * Settings → Plugins (`/settings/plugins`), for everyone who can log time.
  *
- * Each plugin's card is drawn from its manifest: what it does, what it may do, a field for the
- * person's own key and its settings, and how the last run went. No plugin code runs in the browser.
+ * One row a plugin; Connect or Manage opens it in place. Everything is drawn from its manifest: what
+ * it does, what it may do, a field for the person's own key and its settings, and how the last run
+ * went. No plugin code runs in the browser.
  *
  * API: /api/plugins (src/server/ops/plugins.ts). Guide: docs/plugins.md.
  */
@@ -58,10 +59,32 @@ function LastRun({ connection }: { connection: NonNullable<PluginInfo["connectio
   );
 }
 
+/** The row's status: enough to see which plugin needs opening. */
+function Status({ connection }: Pick<PluginInfo, "connection">) {
+  if (!connection) return null;
+  const { lastRunAt, lastError } = connection;
+  if (lastError)
+    return <strong style={{ color: "var(--amber-text)", fontSize: 13 }}>Needs a look</strong>;
+  const at = lastRunAt ? new Date(lastRunAt) : null;
+  const today = at?.toDateString() === new Date().toDateString();
+  return (
+    <span className="muted" style={{ fontSize: 13 }}>
+      {at
+        ? `Synced ${
+            today
+              ? at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+              : at.toLocaleDateString(undefined, { month: "short", day: "numeric" })
+          }`
+        : "Connected"}
+    </span>
+  );
+}
+
 function PluginCard({ plugin }: { plugin: PluginInfo }) {
   const qc = useQueryClient();
   const toast = useToast();
   const { connection } = plugin;
+  const [open, setOpen] = useState(false);
   const [key, setKey] = useState("");
   const [settings, setSettings] = useState<Record<string, string>>(connection?.settings ?? {});
   const [busy, setBusy] = useState<"save" | "sync" | "disconnect" | null>(null);
@@ -103,90 +126,129 @@ function PluginCard({ plugin }: { plugin: PluginInfo }) {
     <section
       className="card"
       aria-label={plugin.name}
-      style={{ padding: 20, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 14 }}
+      style={{
+        padding: "14px 20px",
+        display: "grid",
+        gridTemplateColumns: "minmax(0, 1fr)",
+        gap: 14,
+      }}
     >
-      <div>
-        <h2 style={{ margin: 0, fontSize: 16 }}>
-          {plugin.name}{" "}
-          <span className="muted" style={{ fontWeight: 400, fontSize: 12.5 }}>
-            {plugin.version}
-            {connection ? " · Connected" : ""}
-          </span>
-        </h2>
-        <p style={{ margin: "4px 0 0", fontSize: 13.5 }}>{plugin.description}</p>
-      </div>
-      <div style={{ fontSize: 13.5 }}>
-        <strong>What it may do</strong>
-        <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
-          {plugin.permissions.map((p) => (
-            <li key={p}>{PLUGIN_PERMISSIONS[p]}</li>
-          ))}
-          <li>Send data to {plugin.hosts.join(", ")}, and nowhere else</li>
-        </ul>
-      </div>
-      {connection ? <LastRun connection={connection} /> : null}
-      <form onSubmit={save} style={{ display: "grid", gap: 12 }}>
-        <label style={{ display: "grid", gap: 4 }}>
-          <span style={{ fontWeight: 600, fontSize: 13.5 }}>{plugin.key.label}</span>
-          <input
-            className="input"
-            type="password"
-            autoComplete="off"
-            required={!connection}
-            placeholder={connection ? "Saved. Type a new one to replace it" : undefined}
-            value={key}
-            onChange={(e) => setKey(e.target.value)}
-          />
-          <span className="muted" style={{ fontSize: 12.5 }}>
-            {plugin.key.help} It's stored encrypted, and the plugin itself never sees it.
-          </span>
-        </label>
-        {plugin.settings.map((s) => (
-          <label key={s.id} style={{ display: "grid", gap: 4 }}>
-            <span style={{ fontWeight: 600, fontSize: 13.5 }}>{s.label}</span>
-            <input
-              className="input"
-              maxLength={200}
-              value={settings[s.id] ?? ""}
-              onChange={(e) => setSettings({ ...settings, [s.id]: e.target.value })}
-            />
-            <span className="muted" style={{ fontSize: 12.5 }}>
-              {s.help}
-            </span>
-          </label>
-        ))}
-        {error ? (
-          <div className="notice warn" role="alert">
-            {error}
-          </div>
-        ) : null}
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <button type="submit" className="btn btn-primary" disabled={busy !== null}>
-            {busy === "save" ? "Syncing…" : connection ? "Save and sync" : "Connect"}
-          </button>
-          {connection ? (
-            <>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={busy !== null}
-                onClick={() => void act("sync", syncNow)}
-              >
-                <RefreshCw size={14} aria-hidden="true" />{" "}
-                {busy === "sync" ? "Syncing…" : "Sync now"}
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={busy !== null}
-                onClick={() => void disconnect()}
-              >
-                Disconnect
-              </button>
-            </>
-          ) : null}
+      <div
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: "10px 16px",
+        }}
+      >
+        <div style={{ flex: "1 1 260px", minWidth: 0 }}>
+          <h2 style={{ margin: 0, fontSize: 16 }}>
+            {plugin.name}
+            {open ? (
+              <span className="muted" style={{ fontWeight: 400, fontSize: 12.5 }}>
+                {" "}
+                {plugin.version}
+              </span>
+            ) : null}
+          </h2>
+          <p style={{ margin: "4px 0 0", fontSize: 13.5 }}>{plugin.description}</p>
         </div>
-      </form>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <Status connection={connection} />
+          <button
+            type="button"
+            className={`btn ${open || connection ? "btn-secondary" : "btn-primary"}`}
+            aria-expanded={open}
+            aria-label={`${open ? "Close" : connection ? "Manage" : "Connect"} ${plugin.name}`}
+            onClick={() => setOpen(!open)}
+          >
+            {open ? "Close" : connection ? "Manage" : "Connect"}
+          </button>
+        </div>
+      </div>
+      {open ? (
+        <>
+          <div style={{ fontSize: 13.5 }}>
+            <strong>What it may do</strong>
+            <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
+              {plugin.permissions.map((p) => (
+                <li key={p}>{PLUGIN_PERMISSIONS[p]}</li>
+              ))}
+              <li>Send data to {plugin.hosts.join(", ")}, and nowhere else</li>
+            </ul>
+          </div>
+          {connection ? <LastRun connection={connection} /> : null}
+          <form onSubmit={save} style={{ display: "grid", gap: 12 }}>
+            <label style={{ display: "grid", gap: 4 }}>
+              <span style={{ fontWeight: 600, fontSize: 13.5 }}>{plugin.key.label}</span>
+              <input
+                className="input"
+                type="password"
+                autoComplete="off"
+                required={!connection}
+                placeholder={connection ? "Saved. Type a new one to replace it" : undefined}
+                value={key}
+                onChange={(e) => setKey(e.target.value)}
+              />
+              <span className="muted" style={{ fontSize: 12.5 }}>
+                {plugin.key.help} It's stored encrypted, and the plugin itself never sees it.
+              </span>
+            </label>
+            {plugin.settings.map((s) => (
+              <label key={s.id} style={{ display: "grid", gap: 4 }}>
+                <span style={{ fontWeight: 600, fontSize: 13.5 }}>{s.label}</span>
+                <input
+                  className="input"
+                  maxLength={200}
+                  value={settings[s.id] ?? ""}
+                  onChange={(e) => setSettings({ ...settings, [s.id]: e.target.value })}
+                />
+                <span className="muted" style={{ fontSize: 12.5 }}>
+                  {s.help}
+                </span>
+              </label>
+            ))}
+            {error ? (
+              <div className="notice warn" role="alert">
+                {error}
+              </div>
+            ) : null}
+            {connection ? null : (
+              <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
+                The first sync brings over the last 30 days. Time you already logged here by hand
+                would then be in twice.
+              </p>
+            )}
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button type="submit" className="btn btn-primary" disabled={busy !== null}>
+                {busy === "save" ? "Syncing…" : connection ? "Save and sync" : "Connect"}
+              </button>
+              {connection ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={busy !== null}
+                    onClick={() => void act("sync", syncNow)}
+                  >
+                    <RefreshCw size={14} aria-hidden="true" />{" "}
+                    {busy === "sync" ? "Syncing…" : "Sync now"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={busy !== null}
+                    onClick={() => void disconnect()}
+                  >
+                    Disconnect
+                  </button>
+                </>
+              ) : null}
+            </div>
+          </form>
+        </>
+      ) : null}
     </section>
   );
 }
