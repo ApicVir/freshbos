@@ -65,6 +65,7 @@
     "better-auth": "1.7.30",
     "better-call": "1.4.6",
     "bidi-js": "1.1.0",
+    "csv-parse": "^7.0.3",
     "drizzle-orm": "^0.45.2",
     "harfbuzzjs": "1.6.4",
     "jpeg-js": "0.4.4",
