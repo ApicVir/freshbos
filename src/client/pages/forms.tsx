@@ -41,6 +41,7 @@ import type {
   SaveOutcome,
   SendEmailPayload,
 } from "../components/kit";
+import { useSettableIncomeAccounts } from "./reporting/chart-of-accounts";
 import {
   DecimalField,
   Field,
@@ -424,6 +425,9 @@ export function mapRawLinesToPaperLines(raw?: Raw): PaperLineItem[] {
       ...(isLateFeeLine(l) ? { lateFee: true } : {}),
       ...(isImportAdjustmentLine(l) ? { importAdjustment: true } : {}),
       ...((l.itemSourceId ?? l.itemid) ? { itemSourceId: String(l.itemSourceId ?? l.itemid) } : {}),
+      ...(l.accountSourceId !== undefined
+        ? { accountSourceId: l.accountSourceId ? String(l.accountSourceId) : null }
+        : {}),
     };
   });
 }
@@ -470,6 +474,7 @@ function usePaperEditorResources(clientIds: Array<string | null | undefined> = [
       list.push({
         id: `item-${item.sourceId}`,
         itemSourceId: item.sourceId,
+        accountSourceId: (item as { accountSourceId?: string | null }).accountSourceId ?? null,
         stock:
           inventory !== null && inventory !== undefined && String(inventory).trim() !== ""
             ? Number(inventory)
@@ -487,6 +492,7 @@ function usePaperEditorResources(clientIds: Array<string | null | undefined> = [
       if (!name) continue;
       list.push({
         id: `srv-${srv.sourceId}`,
+        accountSourceId: (srv as { accountSourceId?: string | null }).accountSourceId ?? null,
         name,
         description: raw.description ? String(raw.description) : undefined,
         rate: amt(raw.rate ?? srv.amount ?? 0),
@@ -645,6 +651,7 @@ export function paperDocToApiBody(
       ...(l.projectSourceId ? { projectSourceId: l.projectSourceId } : {}),
       // The catalog item it sells: stock moves with it once the invoice is sent.
       ...(l.itemSourceId ? { itemSourceId: l.itemSourceId } : {}),
+      ...(l.accountSourceId !== undefined ? { accountSourceId: l.accountSourceId } : {}),
       // Kept on save, so the line stays a late fee whatever its name says.
       ...(l.lateFee ? { lateFee: true } : {}),
       ...(l.importAdjustment ? { importAdjustment: true } : {}),
@@ -4276,7 +4283,9 @@ export function ItemFormPage() {
     unit_cost: "",
     taxSourceId: "",
     tax2SourceId: "",
+    accountSourceId: "",
   });
+  const incomeAccounts = useSettableIncomeAccounts();
   const [nameError, checkName] = useFieldError(Boolean(f.name.trim()));
   const [stock, setStock] = useState<StockValues>(NO_STOCK);
   const set = (k: keyof typeof f) => (v: string | boolean) => setF((s) => ({ ...s, [k]: v }));
@@ -4354,6 +4363,15 @@ export function ItemFormPage() {
             full
             multiline
           />
+          {incomeAccounts.length > 0 && (
+            <Field label="Income Account">
+              <Select
+                value={f.accountSourceId}
+                options={incomeAccounts}
+                onChange={set("accountSourceId")}
+              />
+            </Field>
+          )}
           <Field label="Rate / Unit Cost">
             <MoneyInput
               currency={defaultCurrency()}
@@ -5370,6 +5388,7 @@ const EMPTY_ITEM = {
   unit_cost: "",
   taxSourceId: "",
   tax2SourceId: "",
+  accountSourceId: "",
 };
 
 function itemFormValues(row: GenericRow): { f: typeof EMPTY_ITEM; stock: StockValues } {
@@ -5385,6 +5404,7 @@ function itemFormValues(row: GenericRow): { f: typeof EMPTY_ITEM; stock: StockVa
       unit_cost: String(itemRate(row)),
       taxSourceId: tax1 && tax1 !== "0" ? tax1 : "",
       tax2SourceId: tax2 && tax2 !== "0" ? tax2 : "",
+      accountSourceId: (row as { accountSourceId?: string | null }).accountSourceId ?? "",
     },
     stock: {
       track: inventory !== null && inventory !== undefined && String(inventory).trim() !== "",
@@ -5418,6 +5438,7 @@ export function ItemEditPage() {
   const { canCreateTax, createTax } = useInlineCreateTax();
   const [creatingTaxSlot, setCreatingTaxSlot] = useState<1 | 2 | null>(null);
   const [f, setF] = useState(EMPTY_ITEM);
+  const incomeAccounts = useSettableIncomeAccounts();
   const [nameError, checkName] = useFieldError(Boolean(f.name.trim()));
   const [stock, setStock] = useState<StockValues>(NO_STOCK);
   const [opened, setOpened] = useState<ReturnType<typeof itemFormValues>>();
@@ -5506,6 +5527,15 @@ export function ItemEditPage() {
             full
             multiline
           />
+          {incomeAccounts.length > 0 && (
+            <Field label="Income Account">
+              <Select
+                value={f.accountSourceId}
+                options={incomeAccounts}
+                onChange={set("accountSourceId")}
+              />
+            </Field>
+          )}
           <Field label="Rate / Unit Cost">
             <MoneyInput
               currency={defaultCurrency()}

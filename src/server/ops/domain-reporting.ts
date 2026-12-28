@@ -4,7 +4,7 @@
 import { withRequestCache } from "../repositories/request-cache";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { clients, estimates, invoices } from "../../db/schema";
+import { clients, creditNotes, estimates, invoices } from "../../db/schema";
 import {
   AS_OF_REPORTS,
   baseReportType,
@@ -27,6 +27,7 @@ import {
   loadStatementCurrencies,
   statementCurrencyProblem,
   renderClientStatementHtml,
+  renderCreditNotesPrintHtml,
   renderEstimatePdfHtml,
   renderInvoicePdfHtml,
   renderInvoicesPrintHtml,
@@ -39,7 +40,7 @@ import { assertVisible, canSeeClient, clientFilterOf, scopeOf } from "./record-s
 import { statementPeriodProblem } from "../../shared/client-statement";
 import { getBusinessProfile } from "../settings-store";
 import { usesQuotes } from "../../shared/document-i18n";
-import { loadDocumentLogo } from "../services/document-assets";
+import { loadDocumentImages } from "../services/document-assets";
 import { loadProposalImages } from "../services/proposal-images";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
@@ -432,8 +433,8 @@ export const invoiceDocument = defineOp({
     const { db, storage } = ctx;
     assertDocumentClientVisible(ctx, "invoice", sourceId);
     if (binary) {
-      const logo = await loadDocumentLogo(db, storage);
-      const pdf = await pdfWithFonts(() => generateInvoicePdfBuffer(db, sourceId, { logo }));
+      const images = await loadDocumentImages(db, storage);
+      const pdf = await pdfWithFonts(() => generateInvoicePdfBuffer(db, sourceId, images));
       if (!pdf) throw new OpError(404, "Invoice not found");
       const inv =
         db.select().from(invoices).where(eq(invoices.sourceId, sourceId)).get() ??
@@ -467,6 +468,30 @@ export const invoicesPrintDocument = defineOp({
   },
 });
 
+/** Up to 50 credits on one printable page (Credits → Bulk Actions → Print, as in FreshBooks). */
+export const creditNotesPrintDocument = defineOp({
+  access: "session",
+  input: InvoicesPrintInput,
+  run: async (ctx, { sourceIds, print }): Promise<DocumentResult> => {
+    for (const id of sourceIds) {
+      const credit = ctx.db
+        .select({
+          clientSourceId: creditNotes.clientSourceId,
+          visibilityState: creditNotes.visibilityState,
+        })
+        .from(creditNotes)
+        .where(eq(creditNotes.sourceId, id))
+        .get();
+      // A deleted credit can't be used, and its page would say it's available.
+      if (credit && (credit.visibilityState === 1 || !canSeeClient(ctx, credit.clientSourceId)))
+        throw new OpError(404, "Credit not found");
+    }
+    const html = renderCreditNotesPrintHtml(ctx.db, sourceIds, { print: Boolean(print) });
+    if (!html) throw new OpError(404, "Credit not found");
+    return { kind: "html", html, csp: DOCUMENT_CSP };
+  },
+});
+
 export const estimateDocument = defineOp({
   access: "session",
   input: DocumentInput,
@@ -478,7 +503,7 @@ export const estimateDocument = defineOp({
         db.select().from(estimates).where(eq(estimates.sourceId, sourceId)).get() ??
         db.select().from(estimates).where(eq(estimates.estimateNumber, sourceId)).get();
       const options = {
-        logo: await loadDocumentLogo(db, storage),
+        ...(await loadDocumentImages(db, storage)),
         proposalImages: est ? await loadProposalImages(db, storage, est.sourceId) : null,
       };
       const pdf = await pdfWithFonts(() => generateEstimatePdfBuffer(db, sourceId, options));
@@ -544,9 +569,9 @@ export const clientStatement = defineOp({
       return { kind: "json", data: { ...main, otherCurrencies, currencies } };
     }
     if (binary) {
-      const logo = await loadDocumentLogo(db, storage);
+      const images = await loadDocumentImages(db, storage);
       const pdf = await pdfWithFonts(() =>
-        generateClientStatementPdfBuffer(db, sourceId, opts, { logo }),
+        generateClientStatementPdfBuffer(db, sourceId, opts, images),
       );
       if (!pdf) throw new OpError(404, "Client not found");
       return { kind: "pdf", bytes: toBytes(pdf), filename: `Statement-${sourceId}.pdf` };

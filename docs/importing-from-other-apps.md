@@ -106,13 +106,23 @@ again adds the rest.
 ## Bank statements
 
 Banking → Import Statement reads CSV, OFX, QFX and QBO files. An OFX file says
-how it is written, so nothing is asked. For a CSV the window also asks whether a
+how its amounts and dates are written. For a CSV the window also asks whether a
 positive amount is money in or money out, unless the file has a column for each
 or a debit or credit column that says it. Rows without an amount, totals and
 balances are left out, and listed.
 
+In OFX a negative amount is normally money out, but some card issuers write
+charges as positive and payments as negative. BosBooks tells them apart by each
+row's type and description (a DEBIT or fee that is positive, a payment that is
+negative), asks "A positive amount is" when the rows don't settle it, and warns
+in the preview when a row's type or description disagrees with its direction.
+The way an account's OFX files are read is remembered, so a later file with a
+single payment in it is read the same way. Change it in the window to reverse
+the signs of a file.
+
 Scripts and other apps can send the same answers to
 `POST /api/banking/import-statement` as `amountFormat`, `dateFormat`,
-`amountSign` and `columns`. What they leave out is taken from the file when it
+`amountSign` and `columns` (`amountSign` is `positive-in` or `positive-out`
+for an OFX file too). What they leave out is taken from the file when it
 can only be read one way; a file that can be read two ways is refused, and
 nothing is stored.

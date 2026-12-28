@@ -25,9 +25,10 @@ import {
 } from "../../lib/api";
 import { DialogBox, Modal, ModalBackdrop } from "../../components/form-bits";
 import type { GenericRow } from "../../lib/api";
+import { useCanRequest } from "../../lib/can";
 import { changedFields } from "../../lib/changed-fields";
 import { FolderSubTabs, StackedCell } from "../../components/kit";
-import { EmptyState, Loading, useMenuDismiss } from "../../components/ui";
+import { EmptyState, Loading, StatusBadge, useMenuDismiss } from "../../components/ui";
 import { useToast } from "../../components/toast";
 import { exportCsv } from "../../lib/csv";
 import { money, titleCase } from "../../lib/format";
@@ -139,12 +140,12 @@ export const subAccountNumber = (account: ParsedAccount, sub: ParsedSubAccount) 
   [account.accountNumber, sub.number].filter(Boolean).join("-");
 
 /**
- * Accounts that an expense category (expense accounts) or a tax (liability accounts) can be mapped
- * to, as select options, each followed by its sub-accounts. The first option, "", is the default
+ * Accounts that an expense category (expense accounts), a tax (liability accounts), or an item or
+ * service (income accounts) can be mapped to, as select options, each followed by its sub-accounts. The first option, "", is the default
  * account for `role`. Archived accounts aren't offered. Empty when the user can't read the chart
  * of accounts.
  */
-export function useAccountMappingOptions(type: "expense" | "liability", role: string) {
+export function useAccountMappingOptions(type: "expense" | "liability" | "income", role: string) {
   const accounts = useResourceList<AccountApiRow>("journalEntryAccounts");
   return useMemo(() => {
     const parsed = parseAccounts(accounts.data).filter(
@@ -157,7 +158,7 @@ export function useAccountMappingOptions(type: "expense" | "liability", role: st
         value: "",
         label: fallback
           ? `Default (${fallback.accountNumber} ${fallback.accountName})`
-          : `Default (${type === "liability" ? "2200 Sales Taxes Payable" : role === "Cost of goods sold" ? "5000 Cost of Goods Sold" : "6000 Expenses"})`,
+          : `Default (${type === "liability" ? "2200 Sales Taxes Payable" : type === "income" ? "4000 Sales" : role === "Cost of goods sold" ? "5000 Cost of Goods Sold" : "6000 Expenses"})`,
       },
       ...parsed.flatMap((a) => [
         { value: a.sourceId, label: `${a.accountNumber} ${a.accountName}`.trim() },
@@ -171,6 +172,16 @@ export function useAccountMappingOptions(type: "expense" | "liability", role: st
       ]),
     ];
   }, [accounts.data, type, role]);
+}
+
+/** The income accounts an item or service can post to. See useAccountMappingOptions. */
+export const useIncomeAccountOptions = () => useAccountMappingOptions("income", "Sales (invoices)");
+
+/** The same to pick from: empty for someone who sees the chart but may not change what posts where. */
+export function useSettableIncomeAccounts() {
+  const canRequest = useCanRequest();
+  const options = useIncomeAccountOptions();
+  return canRequest("POST", "/api/resources/journalEntryAccounts") ? options : [];
 }
 
 /**
@@ -657,7 +668,7 @@ export function ChartOfAccountsPage() {
                         <span style={{ fontWeight: 600, color: "var(--ui-navy)", fontSize: 14 }}>
                           {acc.accountName}
                         </span>
-                        {acc.archived && <span className="badge">Archived</span>}
+                        {acc.archived && <StatusBadge status="Archived" />}
                       </div>
                     </td>
                     <td style={{ fontWeight: 500, color: "var(--ui-navy)" }}>

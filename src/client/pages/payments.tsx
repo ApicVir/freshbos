@@ -68,8 +68,9 @@ import type { PaymentListRow } from "../../shared/payment-list";
 import { paymentGatewayInfo, paymentNote } from "../../shared/payment-list";
 import { Dropdown, EmptyState, Loading, PageHeader, rowKeys, StatusBadge } from "../components/ui";
 import { DatePicker } from "../components/inputs";
-import { creditLabel } from "../lib/credits";
+import { creditFigures, creditLabel, creditSentStatus } from "../lib/credits";
 import { oncePerRecord } from "../lib/once-per-record";
+import { useCreditBulkActions } from "./credit-bulk-actions";
 import { useClientsByIds, usePickedClient } from "../lib/client-picker";
 import { ClientPicker, OwedInvoicePicker } from "../components/client-picker";
 import { overpaymentThousandths } from "../lib/payment-overpay";
@@ -388,6 +389,7 @@ export function PaymentsPage() {
   const [copyOnce] = useState(oncePerRecord);
   const qc = useQueryClient();
   const deleteCreditNote = useDeleteResource("creditNotes");
+  const creditBulk = useCreditBulkActions();
   const updateCreditNote = useUpdateResource("creditNotes");
 
   // ?new=other-income / ?new=credit-note (the dashboard's Create New… menu) opens that form.
@@ -470,21 +472,6 @@ export function PaymentsPage() {
   const paymentRows = paymentsQuery.data?.rows ?? [];
   const isDeletedPayment = (p: PaymentRowExtended) => Number(p.visibilityState ?? 0) === 1;
   // A deleted payment comes back with its invoice and credit, or the server says why it can't.
-  /** Restore deleted credit notes (#342): the deleted view lists them, so it offers Restore. */
-  const restoreCreditNotes = async (rows: GenericRow[]) => {
-    const results = await Promise.allSettled(
-      rows.map((r) =>
-        updateCreditNote.mutateAsync({ sourceId: r.sourceId, body: { visibilityState: 0 } }),
-      ),
-    );
-    const rejected = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
-    if (rejected.length)
-      toast(
-        `Restored ${rows.length - rejected.length} credit note(s); ${rejected.length} failed: ${(rejected[0].reason as Error)?.message ?? ""}`,
-        "error",
-      );
-    else toast(`Restored ${rows.length} credit note(s)`, "success");
-  };
   const restorePayment = async (p: PaymentRowExtended) => {
     try {
       await updatePayment.mutateAsync({ sourceId: p.sourceId, body: { visibilityState: 0 } });
@@ -1026,11 +1013,14 @@ export function PaymentsPage() {
             amount={r.amount}
             currency={r.currencyCode || baseCurrency}
             status={bal.label}
-            subtext={
-              bal.label === "Partially Applied"
+            subtext={[
+              creditSentStatus(r),
+              bal.remainingCents > 0 && bal.remainingCents < bal.totalCents
                 ? `${money(thousandthsToAmount(bal.remainingCents), r.currencyCode || baseCurrency)} remaining`
-                : undefined
-            }
+                : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           />
         );
       },
@@ -1760,30 +1750,8 @@ export function PaymentsPage() {
                   }
                 }
           }
-          onBulkDelete={
-            !canDeleteCredits
-              ? undefined
-              : async (rows) => {
-                  if (
-                    !window.confirm(
-                      `Delete ${rows.length} credit note(s)? You can restore them from the deleted view.`,
-                    )
-                  )
-                    return;
-                  const results = await Promise.allSettled(
-                    rows.map((r) => deleteCreditNote.mutateAsync(r.sourceId)),
-                  );
-                  const failed = results.filter((r) => r.status === "rejected").length;
-                  if (failed)
-                    toast(
-                      `Deleted ${rows.length - failed} credit note(s); ${failed} failed`,
-                      "error",
-                    );
-                  else toast(`Deleted ${rows.length} credit note(s)`, "success");
-                }
-          }
-          onRestoreRow={canEditCredits ? (r) => void restoreCreditNotes([r]) : undefined}
-          onBulkRestore={canEditCredits ? (rows) => void restoreCreditNotes(rows) : undefined}
+          bulkActions={creditBulk.bulkActions}
+          onRestoreRow={canEditCredits ? (r) => void creditBulk.restoreCredits([r]) : undefined}
           moreRowActions={[
             {
               label: "View Credit Note Sheet",
@@ -1959,11 +1927,7 @@ export function PaymentsPage() {
  * Credit note balance from the server-maintained columns (amount, remainingAmount/balance).
  * The server recomputes the remaining credit from payments applied from the note.
  */
-function creditNoteBalance(r: GenericRow): {
-  totalCents: number;
-  remainingCents: number;
-  label: "Active" | "Partially Applied" | "Applied";
-} {
+function creditNoteBalance(r: GenericRow) {
   const raw = parseMaybeJson(r.rawJson) ?? {};
   const totalCents = toThousandths(
     (r.amount ?? (raw.amount as Raw | undefined)?.amount ?? 0) as string | number,
@@ -1974,12 +1938,7 @@ function creditNoteBalance(r: GenericRow): {
     stored === null || stored === undefined || stored === ""
       ? totalCents
       : Math.max(0, toThousandths(stored as string | number));
-  const label =
-    remainingCents <= 0 && totalCents > 0
-      ? "Applied"
-      : remainingCents < totalCents
-        ? "Partially Applied"
-        : "Active";
+  const { label } = creditFigures(totalCents, remainingCents, raw);
   return { totalCents, remainingCents, label };
 }
 
@@ -2107,7 +2066,7 @@ function CreditNotePreviewModal({
               <DocumentStatusBanner
                 status={(() => {
                   const l = creditNoteBalance(creditNote).label;
-                  return l === "Applied" ? "paid" : l === "Partially Applied" ? "partial" : "sent";
+                  return l === "Applied" ? "paid" : l === "Available" ? "sent" : l;
                 })()}
                 message={`Credit Note #${cnNumber} (${cType}): ${money(amt, currency)} total credit, ${money(
                   thousandthsToAmount(creditNoteBalance(creditNote).remainingCents),

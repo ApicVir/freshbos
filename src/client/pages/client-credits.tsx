@@ -8,12 +8,13 @@ import { Link } from "@tanstack/react-router";
 import { apiSend, invalidateFinancialViews, newRequestId } from "../lib/api";
 import type { GenericRow, InvoiceRow } from "../lib/api";
 import {
+  creditFigures,
   creditLabel,
+  creditSentStatus,
   creditTypeLabel,
   overpaymentInvoiceSourceId,
   refundCredit,
 } from "../lib/credits";
-import { creditRefunds } from "../../shared/credits";
 import {
   fromThousandths,
   applyCreditAmountProblem,
@@ -27,6 +28,9 @@ import { useToast } from "../components/toast";
 import { Field, Modal } from "../components/form-bits";
 import { DatePicker, MoneyInput, Select } from "../components/inputs";
 import { StatusBadge } from "../components/ui";
+import { ListTable as DataTable } from "../components/kit";
+import type { ListColumn } from "../components/kit";
+import { useCreditBulkActions } from "./credit-bulk-actions";
 import {
   creditRemainingThousandths,
   invoiceIsDraft,
@@ -44,14 +48,9 @@ const typeOf = (c: GenericRow) =>
   (c as unknown as { creditType?: string | null }).creditType ??
   (c.rawJson?.credit_type as string | undefined);
 
-/** Applied to invoices / refunded / left, in thousandths. */
-function creditFigures(c: GenericRow) {
-  const total = toThousandths(c.amount);
-  const refunded = creditRefunds(c.rawJson).reduce((acc, r) => acc + toThousandths(r.amount), 0);
-  const remaining = creditRemainingThousandths(c);
-  const applied = Math.max(0, total - remaining - refunded);
-  return { total, applied, refunded, remaining };
-}
+/** Applied to invoices, refunded and left, in thousandths, with a word for what is left. */
+const figuresOf = (c: GenericRow) =>
+  creditFigures(toThousandths(c.amount), creditRemainingThousandths(c), c.rawJson);
 
 export function useInvalidateCredits() {
   const qc = useQueryClient();
@@ -124,6 +123,7 @@ export function ClientCreditsPanel({
   const [refunding, setRefunding] = useState<GenericRow | null>(null);
   const toast = useToast();
   const invalidate = useInvalidateCredits();
+  const { bulkActions } = useCreditBulkActions();
   const mine = credits.filter((c) => c.clientSourceId === clientSourceId && vis(c) !== 1);
   const invoiceNumber = new Map(invoices.map((i) => [i.sourceId, i.invoiceNumber ?? i.sourceId]));
 
@@ -151,6 +151,122 @@ export function ClientCreditsPanel({
     }
   };
 
+  const curOf = (c: GenericRow) => (c.currencyCode || defaultCurrency).toUpperCase();
+  const columns: ListColumn<GenericRow>[] = [
+    {
+      key: "number",
+      header: "Credit #",
+      sortable: true,
+      sortValue: (c) => c.sourceNumber || c.sourceId,
+      render: (c) => (
+        <span style={{ fontWeight: 600 }}>
+          {c.sourceNumber || c.sourceId}
+          {vis(c) === 2 && (
+            <span style={{ marginLeft: 6 }}>
+              <StatusBadge status="Archived" />
+            </span>
+          )}
+        </span>
+      ),
+    },
+    { key: "type", header: "Type", render: (c) => creditTypeLabel(typeOf(c)) },
+    {
+      key: "issued",
+      header: "Issued",
+      sortable: true,
+      sortValue: (c) => c.issueDate ?? "",
+      render: (c) => formatDate(c.issueDate),
+    },
+    {
+      key: "description",
+      header: "Description",
+      render: (c) => {
+        const fromInvoice = overpaymentInvoiceSourceId(c);
+        return (
+          <>
+            {fromInvoice ? (
+              <>
+                Overpayment on{" "}
+                <Link
+                  className="text-link"
+                  to="/invoices/$invoiceId"
+                  params={{ invoiceId: fromInvoice }}
+                >
+                  invoice #{invoiceNumber.get(fromInvoice) ?? fromInvoice}
+                </Link>
+              </>
+            ) : (
+              (c.rawJson?.description as string) || c.title || "Credit"
+            )}
+            {figuresOf(c).refunds.map((r) => (
+              <div key={r.id} className="cell-sub">
+                Refunded {money(r.amount, curOf(c))} on {formatDate(r.date)}
+                {r.method ? ` (${r.method})` : ""}{" "}
+                <button type="button" className="link-btn" onClick={() => deleteRefund(c, r.id)}>
+                  Delete
+                </button>
+              </div>
+            ))}
+          </>
+        );
+      },
+    },
+    {
+      key: "amount",
+      header: "Amount",
+      num: true,
+      render: (c) => `${money(thousandthsToAmount(figuresOf(c).total), curOf(c))} ${curOf(c)}`,
+    },
+    {
+      key: "applied",
+      header: "Applied",
+      num: true,
+      render: (c) => money(thousandthsToAmount(figuresOf(c).applied), curOf(c)),
+    },
+    {
+      key: "refunded",
+      header: "Refunded",
+      num: true,
+      render: (c) => money(thousandthsToAmount(figuresOf(c).refunded), curOf(c)),
+    },
+    {
+      key: "available",
+      header: "Available",
+      num: true,
+      render: (c) => (
+        <strong>{money(thousandthsToAmount(figuresOf(c).remaining), curOf(c))}</strong>
+      ),
+    },
+    {
+      key: "status",
+      header: "Status",
+      render: (c) => {
+        const sent = creditSentStatus(c);
+        return (
+          <span style={{ display: "inline-flex", gap: 4 }}>
+            <StatusBadge status={figuresOf(c).label} />
+            {sent ? <StatusBadge status={sent} /> : null}
+          </span>
+        );
+      },
+    },
+    {
+      key: "actions",
+      header: "",
+      render: (c) =>
+        figuresOf(c).remaining > 0 ? (
+          <span style={{ whiteSpace: "nowrap" }}>
+            <button type="button" className="btn sm" onClick={() => setApplying(c)}>
+              Apply
+            </button>{" "}
+            <button type="button" className="btn sm" onClick={() => setRefunding(c)}>
+              Refund
+            </button>
+          </span>
+        ) : null,
+    },
+  ];
+
   return (
     <>
       {available.size > 0 ? (
@@ -164,117 +280,25 @@ export function ClientCreditsPanel({
         </div>
       ) : null}
 
-      {mine.length === 0 ? (
-        <div className="card pad mb">
-          <p className="muted" style={{ margin: 0 }}>
-            {clientName} has no credit. Overpayments on their invoices are added here automatically.{" "}
-            <button type="button" className="btn sm" onClick={onNewCredit}>
-              New Credit
-            </button>
-          </p>
-        </div>
-      ) : (
-        <div className="card mb table-wrap">
-          <table className="tbl">
-            <thead>
-              <tr>
-                <th>Credit #</th>
-                <th>Type</th>
-                <th>Issued</th>
-                <th>Description</th>
-                <th className="num">Amount</th>
-                <th className="num">Applied</th>
-                <th className="num">Refunded</th>
-                <th className="num">Available</th>
-                <th>Status</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {mine.map((c) => {
-                const cur = (c.currencyCode || defaultCurrency).toUpperCase();
-                const f = creditFigures(c);
-                const fromInvoice = overpaymentInvoiceSourceId(c);
-                const refunds = creditRefunds(c.rawJson);
-                const label =
-                  f.remaining <= 0
-                    ? f.refunded > 0 && f.applied === 0
-                      ? "Refunded"
-                      : "Applied"
-                    : f.remaining < f.total
-                      ? "Partial"
-                      : "Available";
-                return (
-                  <tr key={c.sourceId}>
-                    <td style={{ fontWeight: 600 }}>
-                      {c.sourceNumber || c.sourceId}
-                      {vis(c) === 2 && (
-                        <span style={{ marginLeft: 6 }}>
-                          <StatusBadge status="Archived" />
-                        </span>
-                      )}
-                    </td>
-                    <td>{creditTypeLabel(typeOf(c))}</td>
-                    <td>{formatDate(c.issueDate)}</td>
-                    <td>
-                      {fromInvoice ? (
-                        <>
-                          Overpayment on{" "}
-                          <Link
-                            className="text-link"
-                            to="/invoices/$invoiceId"
-                            params={{ invoiceId: fromInvoice }}
-                          >
-                            invoice #{invoiceNumber.get(fromInvoice) ?? fromInvoice}
-                          </Link>
-                        </>
-                      ) : (
-                        (c.rawJson?.description as string) || c.title || "Credit"
-                      )}
-                      {refunds.map((r) => (
-                        <div key={r.id} className="cell-sub">
-                          Refunded {money(r.amount, cur)} on {formatDate(r.date)}
-                          {r.method ? ` (${r.method})` : ""}{" "}
-                          <button
-                            type="button"
-                            className="link-btn"
-                            onClick={() => deleteRefund(c, r.id)}
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      ))}
-                    </td>
-                    <td className="num">
-                      {money(thousandthsToAmount(f.total), cur)} {cur}
-                    </td>
-                    <td className="num">{money(thousandthsToAmount(f.applied), cur)}</td>
-                    <td className="num">{money(thousandthsToAmount(f.refunded), cur)}</td>
-                    <td className="num">
-                      <strong>{money(thousandthsToAmount(f.remaining), cur)}</strong>
-                    </td>
-                    <td>
-                      <StatusBadge status={label} />
-                    </td>
-                    <td style={{ whiteSpace: "nowrap" }}>
-                      {f.remaining > 0 ? (
-                        <>
-                          <button type="button" className="btn sm" onClick={() => setApplying(c)}>
-                            Apply
-                          </button>{" "}
-                          <button type="button" className="btn sm" onClick={() => setRefunding(c)}>
-                            Refund
-                          </button>
-                        </>
-                      ) : null}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
+      <DataTable<GenericRow>
+        title={`Credits for ${clientName}`}
+        rows={mine}
+        columns={columns}
+        rowKey={(c) => c.sourceId}
+        defaultSortKey="issued"
+        onQuickAdd={onNewCredit}
+        quickAddTitle="New Credit"
+        bulkActions={bulkActions}
+        // Archived credits stay on account: the table would hide them.
+        getVisibilityState={() => 0}
+        showArchivedToggle={false}
+        resourceLabel="Credits"
+        emptyMessage={
+          mine.length === 0
+            ? `${clientName} has no credit. Overpayments on their invoices are added here automatically.`
+            : undefined
+        }
+      />
 
       {applying ? (
         <ApplyToInvoiceModal

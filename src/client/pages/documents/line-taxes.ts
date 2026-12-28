@@ -7,6 +7,8 @@ import {
 } from "../../../shared/late-payments";
 import { currencyMinor, formatCurrencyMinor } from "../../../shared/money";
 import { isTaxRoundedOnce } from "../../../shared/tax-rounding";
+import { documentTemplateFrom } from "../../../shared/document-style";
+import type { DocumentTemplate } from "../../../shared/document-style";
 import type { InvoiceRow } from "../../lib/api";
 
 // Per-line tax fields. Lines carry up to two taxes. The rate is a percent and is stored explicitly in
@@ -91,7 +93,6 @@ export function depositStillDue(
 }
 
 const FONTS = ["sans", "serif", "classic", "mono"] as const;
-const TEMPLATES = ["modern", "classic", "simple"] as const;
 
 /**
  * A document's saved style (accent colour, font, template) for PaperDocumentSheet, or {} for the
@@ -100,26 +101,24 @@ const TEMPLATES = ["modern", "classic", "simple"] as const;
 export function documentStyle(raw: Raw): {
   accentColor?: string;
   fontFamily?: (typeof FONTS)[number];
-  templateStyle?: (typeof TEMPLATES)[number];
+  templateStyle?: DocumentTemplate;
   styleOverride?: boolean;
 } {
   // Only the editor's own choice: presentation.theme_primary_color is the brand colour copied at creation.
   const accent = String(raw.accentColor ?? "").trim();
   const font = String(raw.fontFamily ?? "");
-  const template = String(raw.templateStyle ?? "");
+  const template = documentTemplateFrom(raw.templateStyle);
   return {
     ...(/^#[0-9a-f]{6}$/i.test(accent) ? { accentColor: accent } : {}),
     ...((FONTS as readonly string[]).includes(font)
       ? { fontFamily: font as (typeof FONTS)[number] }
       : {}),
-    ...((TEMPLATES as readonly string[]).includes(template)
-      ? { templateStyle: template as (typeof TEMPLATES)[number] }
-      : {}),
+    ...(template ? { templateStyle: template } : {}),
     ...(raw.styleOverride === true ? { styleOverride: true } : {}),
   };
 }
 
-/** A stored line, in the shape the create API accepts, for a duplicate: amounts, taxes and the saved item it sells. */
+/** A stored line, in the shape the create API accepts, for a duplicate: amounts, taxes, the saved item it sells and its income account. */
 export function copyLine(l: Raw): Raw {
   const item = l.itemSourceId ?? l.itemid;
   const compoundedTax = l.compoundedTax ?? l.compounded_tax;
@@ -133,6 +132,7 @@ export function copyLine(l: Raw): Raw {
     ...(item !== undefined && item !== null && item !== "" && item !== 0
       ? { itemSourceId: String(item) }
       : {}),
+    ...(l.accountSourceId !== undefined ? { accountSourceId: l.accountSourceId } : {}),
   };
 }
 
