@@ -81,6 +81,15 @@ describe("FreshBooksClient", () => {
     ]);
   });
 
+  it("asks FreshBooks for credit lines, which it leaves out by default", async () => {
+    const { calls, fetchFn } = scripted([
+      () => json({ response: { result: { credit_notes: [], page: 1, pages: 1, total: 0 } } }),
+    ]);
+    const client = new FreshBooksClient({ accessToken: "t1", ids, fetch: fetchFn });
+    await client.fetchPage(freshBooksEndpoints.find((endpoint) => endpoint.id === "creditNotes")!);
+    expect(new URL(calls[0]!.url).searchParams.getAll("include[]")).toEqual(["lines"]);
+  });
+
   it("throws a retryable error instead of sleeping when inline waits are disabled", async () => {
     const { fetchFn } = scripted([
       () => new Response("", { status: 429, headers: { "Retry-After": "30" } }),

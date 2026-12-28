@@ -428,6 +428,8 @@ export const freshBooksEndpoints: EndpointDefinition[] = [
     singleKey: "credit_note",
     scopes: ["user:credit_notes:read", "user:credit_notes:write"],
     supportsPagination: true,
+    // Left out of the list by default. Without them a credit's sales tax is lost.
+    includes: ["lines"],
     exportable: true,
     actions: ["create", "read", "update", "delete"],
   },

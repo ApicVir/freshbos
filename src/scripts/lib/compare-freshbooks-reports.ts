@@ -1934,7 +1934,18 @@ export function compareFreshBooksReports(
         };
         const fbClients = new Map<string, ClientTotals>();
         const fbInvoices = new Map<string, InvoiceTotals>();
-        const respClients = Array.isArray(resp.clients) ? resp.clients : null;
+        // For a period with many invoices FreshBooks sends the totals only: `summary_only` is true and
+        // `clients` is empty, which doesn't mean there were no invoices.
+        const summaryOnly = resp.summary_only === true;
+        if (summaryOnly) {
+          runNote = [
+            runNote,
+            "FreshBooks sent only the totals for this period, so clients and invoices weren't compared. Export a shorter period with --start and --end to compare them",
+          ]
+            .filter(Boolean)
+            .join(". ");
+        }
+        const respClients = !summaryOnly && Array.isArray(resp.clients) ? resp.clients : null;
         let fbHasInvoices = Boolean(respClients && respClients.length === 0 && fbSummary);
         for (const item of respClients ?? []) {
           if (!isRecord(item)) continue;

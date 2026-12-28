@@ -2055,7 +2055,17 @@ export function createFakeFreshBooks(options: FakeFreshBooksOptions = {}) {
       case `${acct}/bill_vendors/bill_vendors`:
         return accountingList("bill_vendors", data.billVendors, page);
       case `${acct}/credit_notes/credit_notes`:
-        return accountingList("credit_notes", all("creditNotes", url), page);
+        // Like FreshBooks: a credit has no `lines` key unless the request asks for it.
+        return accountingList(
+          "credit_notes",
+          url.searchParams.getAll("include[]").includes("lines")
+            ? all("creditNotes", url)
+            : all("creditNotes", url).map((credit) => {
+                const { lines: _lines, ...rest } = credit as Record<string, unknown>;
+                return rest;
+              }),
+          page,
+        );
       case `${acct}/other_incomes/other_incomes`:
         return accountingList("other_income", all("otherIncomes", url), page);
       case `${acct}/invoice_profiles/invoice_profiles`:
