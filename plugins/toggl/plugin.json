@@ -1,0 +1,22 @@
+{
+  "manifestVersion": 1,
+  "id": "toggl",
+  "name": "Toggl",
+  "version": "0.1.0",
+  "description": "Sends your clients and projects to Toggl, and brings the time you track there back.",
+  "hosts": ["focus.toggl.com"],
+  "permissions": ["projects:read", "time:write"],
+  "key": {
+    "label": "Toggl API key",
+    "help": "Make one in Toggl. It starts with toggl_sk_.",
+    "header": "Authorization",
+    "prefix": "Bearer "
+  },
+  "settings": [
+    {
+      "id": "workspace",
+      "label": "Workspace (optional)",
+      "help": "Its name in Toggl. Only needed when your key opens more than one."
+    }
+  ]
+}

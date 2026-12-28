@@ -38,6 +38,8 @@ import { documentAlertsPendingAt, runDocumentAlertsStep } from "../notifications
 import { recurringPendingAt, runRecurringStep } from "../recurring/recurring";
 import { dohResolver } from "../webhooks/destination";
 import { deliverWebhooks, webhooksPendingAt } from "../webhooks/webhooks";
+import { pluginsPendingAt, runPluginsStep } from "../plugins/connections";
+import { pluginRunner } from "../plugins/sandbox";
 import { offsiteBackupPendingAt, runOffsiteBackupStep } from "../offsite/run";
 import { offsiteRestorePendingAt, runOffsiteRestoreStep } from "../offsite/restore";
 import { runSecurityAlertsStep, securityAlertsPendingAt } from "../notifications/security-alerts";
@@ -309,6 +311,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       ),
       env: businessRuntimeEnv(this.config.runtimeEnv, this.doName === PRIMARY_DO_NAME),
       scheduleAlarm: (atMs) => this.scheduleAlarm(atMs),
+      runPlugin: pluginRunner((this.env as { LOADER?: WorkerLoader }).LOADER),
       defer: (task) => this.ctx.waitUntil(this.demoWork(task)),
       directory: this.directory(),
       businessDoName: this.doName,
@@ -336,6 +339,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     pending = earliest(pending, documentAlertsPendingAt({ db: this.db, sqlite }));
     pending = earliest(pending, this.offsiteRestoreAt());
     pending = earliest(pending, this.offsiteBackupAt());
+    pending = earliest(pending, pluginsPendingAt(this.services));
     pending = earliest(
       pending,
       securityAlertsPendingAt({ db: this.db, sqlite }, this.config.runtimeEnv.vars),
@@ -947,6 +951,8 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
         set: (value) => this.services.directory.setSecurityAlertsCache(value),
       },
     });
+    // Plugins (#1017): the hourly sync of whichever connection is due first. Never throws.
+    const pluginsAt = await runPluginsStep(this.services);
     // Last, so emails queued by the steps above (a recurring invoice sent) go out in this run.
     const emailsAt = await deliverNotificationEmails({ db: this.db, sqlite: this.sqlite! });
     const pushesAt = await deliverPushNotifications({
@@ -976,7 +982,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     );
     const nextWithFees = earliest(
       earliest(earliest(next, earliest(stripeFeesAt, feeExpensesAt)), alertsAt),
-      earliest(earliest(offsiteRestoreAt, offsiteAt), securityAt),
+      earliest(earliest(offsiteRestoreAt, offsiteAt), earliest(securityAt, pluginsAt)),
     );
     if (nextWithFees !== null) await this.scheduleAlarm(nextWithFees);
   }

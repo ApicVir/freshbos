@@ -33,6 +33,7 @@ export const SETTINGS_NAV_ITEMS = [
   { id: "ai", title: "AI Categorization" },
   { id: "mcp", title: "AI Assistants & MCP" },
   { id: "webhooks", title: "Webhooks" },
+  { id: "plugins", title: "Plugins" },
   { id: "oidc", title: "Single Sign-On (OIDC)" },
   { id: "backups", title: "Backups" },
   { id: "profile", title: "Account Profile & Security" },
@@ -46,15 +47,17 @@ const NOT_IN_DEMO: ReadonlySet<string> = new Set([
   "ai",
   "mcp",
   "webhooks",
+  "plugins",
   "oidc",
   "backups",
 ]);
 
-/** Filters settings menu items by role: Backups and Single Sign-On are owner-only; Webhooks is owner/admin-only. */
+/** Filters settings menu items by role: Backups and Single Sign-On are owner-only, Webhooks is owner/admin-only, Plugins is for who can log time. */
 export function visibleSettingsNavItems(
   permissions?: {
     role?: string | null;
     level?: number | null;
+    modules?: { timeTracking?: boolean; projects?: boolean };
   },
   demo = false,
 ): SettingsNavItem[] {
@@ -64,6 +67,9 @@ export function visibleSettingsNavItems(
     (s) =>
       ((s.id !== "backups" && s.id !== "oidc") || isOwner) &&
       (s.id !== "webhooks" || isAdmin) &&
+      (s.id !== "plugins" ||
+        permissions?.modules?.timeTracking ||
+        permissions?.modules?.projects) &&
       !(demo && NOT_IN_DEMO.has(s.id)),
   );
 }
