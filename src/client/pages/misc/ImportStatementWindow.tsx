@@ -1,8 +1,9 @@
 /**
  * Banking › Import Statement: the CSV import's window (#1251) for a bank's or card's file. A CSV is
- * asked about like any other, and which way a positive amount goes; an OFX, QFX or QBO file says all
- * that itself. The server reads the file again, finds what the account has already, and saves it in
- * one go.
+ * asked about like any other, and which way a positive amount goes; an OFX, QFX or QBO file says
+ * its columns and formats itself, and its sign is read from the account's earlier imports or its
+ * rows, asked only when they don't settle it, and can always be reversed (#1514). The server reads
+ * the file again, finds what the account has already, and saves it in one go.
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
@@ -42,8 +43,14 @@ type Previewed = {
   isDuplicate?: boolean;
   possibleDuplicateOf?: string | null;
   isOppositeImported?: boolean;
+  /** OFX: its type or description says the other direction. */
+  signDisagrees?: boolean;
 };
-type Preview = { transactions: Previewed[] };
+type Preview = {
+  transactions: Previewed[];
+  /** OFX: how its amounts were read, and whether the file left that open. */
+  ofxSign?: { sign: AmountSign | "unsigned"; from: string; asksSign: boolean };
+};
 type Imported = {
   importedTransactionsCount: number;
   createdExpensesCount: number;
@@ -122,7 +129,10 @@ export function ImportStatementWindow({
   const account = connections.find((c) => c.sourceId === accountId);
   const isNew = accountId === NEW_ACCOUNT;
   const currency = isNew ? newAccount.currency : account?.currencyCode || businessCurrency;
-  const chosenSign = signOf?.file === source.requestId ? signOf.sign : "";
+  // An OFX file's sign depends on the account too: each remembers its own (#1514).
+  const ofxKey = `${source.requestId}-${accountId}`;
+  const signKey = source.plain ? ofxKey : source.requestId;
+  const chosenSign = signOf?.file === signKey ? signOf.sign : "";
   const { amountFormat, dateFormat } = answers;
 
   const local = useMemo(() => {
@@ -135,10 +145,17 @@ export function ImportStatementWindow({
       unsigned: bySelf.amountSign === "unsigned",
     };
   }, [ready, table, columns, amountFormat, dateFormat, chosenSign, currency]);
-  const asksSign = Boolean(local?.asksSign);
+  // An OFX file is read on the server, which says how it read the amounts with "auto".
+  const [ofxRead, setOfxRead] = useState<{ key: string; sign: NonNullable<Preview["ofxSign"]> }>();
+  const ofx = source.plain && ofxRead?.key === ofxKey ? ofxRead.sign : undefined;
+  const asksSign = source.plain ? Boolean(ofx?.asksSign) : Boolean(local?.asksSign);
   // A file that says it itself isn't asked, whatever was chosen before its column was. By its
   // description isn't a choice once the amounts have a sign.
-  const sign = asksSign && (chosenSign !== "auto" || local?.unsigned) ? chosenSign : "";
+  const sign = source.plain
+    ? chosenSign
+    : asksSign && (chosenSign !== "auto" || local?.unsigned)
+      ? chosenSign
+      : "";
   const missing = [
     ...(!accountId ? ["the account"] : []),
     ...(isNew && !newAccount.bank.trim() ? ["the bank's name"] : []),
@@ -166,7 +183,9 @@ export function ImportStatementWindow({
         "POST",
         { ...choices, content: source.text, bankConnectionSourceId: isNew ? newId : accountId },
       );
-      return res.data ?? res;
+      const data = res.data ?? res;
+      if (data.ofxSign && !sign) setOfxRead({ key: ofxKey, sign: data.ofxSign });
+      return data;
     },
     enabled: ready && missing.length === 0 && !unreadable,
     retry: false,
@@ -197,6 +216,12 @@ export function ImportStatementWindow({
             : undefined,
         }));
   const early = found.filter((r) => isBeforeImportFrom(r.date, importFrom)).length;
+  const disagree = found.filter(
+    (r) => r.signDisagrees && !r.isDuplicate && !isBeforeImportFrom(r.date, importFrom),
+  ).length;
+  const unsignedOfx = ofx?.sign === "unsigned";
+  // What the account or the file settled, shown as chosen so it can be reversed.
+  const shownSign = sign || (ofx && !ofx.asksSign ? (unsignedOfx ? "auto" : ofx.sign) : "");
 
   const save = async (chosen: ImportRow[]) => {
     try {
@@ -364,14 +389,14 @@ export function ImportStatementWindow({
         </div>
       }
       choices={
-        asksSign ? (
+        asksSign || (source.plain && (ofx || sign)) ? (
           <CsvChoice
             id="statement-sign"
             label="A positive amount is"
-            value={sign}
+            value={source.plain ? shownSign : sign}
             options={
               // Without a minus sign anywhere, most banks' positive amounts go both ways.
-              local?.unsigned
+              (source.plain ? unsignedOfx : local?.unsigned)
                 ? [
                     { value: "auto", label: "In or out by its type or description" },
                     { value: "positive-in", label: "Money in" },
@@ -384,13 +409,21 @@ export function ImportStatementWindow({
             }
             onChange={(v) => {
               source.setTicks(new Map());
-              setSignOf({ file: source.requestId, sign: v as AmountSign | "" });
+              setSignOf({ file: signKey, sign: v as AmountSign | "" });
             }}
           />
         ) : undefined
       }
       summary={() => (
         <>
+          {disagree > 0 ? (
+            <div className="notice warn" role="status" style={{ fontSize: 13 }}>
+              {plural(disagree, "transaction")} {disagree === 1 ? "is" : "are"} read the other way
+              from what {disagree === 1 ? "its" : "their"} type or description says (a payment as
+              money out, or a charge as money in). If the amounts look reversed, change "A positive
+              amount is" above.
+            </div>
+          ) : null}
           {early > 0 ? (
             <p className="muted" style={{ margin: 0 }}>
               {plural(early, "transaction")} before {importFrom} {early === 1 ? "is" : "are"} left
