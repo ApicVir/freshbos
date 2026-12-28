@@ -5,7 +5,7 @@
  * books must reconcile: the trial balance balances, receivables and payables agree with their aging
  * reports, profit equals retained earnings, and the sales tax summary adds up. All data is fictional.
  */
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { runReport } from "../repositories/reports";
 import type { Report } from "../repositories/reports";
@@ -26,6 +26,7 @@ let t: ReturnType<typeof createTestApp> | undefined;
 afterEach(() => {
   t?.close();
   t = undefined;
+  vi.restoreAllMocks();
 });
 
 async function setup(options: FakeFreshBooksOptions = {}) {
@@ -879,6 +880,34 @@ describe("FreshBooks import end to end", () => {
     Object.assign(initech, { has_retainer: false, retainer_id: null });
     await run("merge");
     expect(await names()).toEqual([]);
+  });
+
+  it("still corrects a deleted payment's invoice when Cloudflare's daily write limit interrupts it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { app, fb, run, drive, job } = await setup({ perPage: 50 });
+    await run();
+    fb.deleteRecord("payments", 81008); // on 73016 (1050, 100 paid)
+    // The payment can be marked deleted, but the limit is reached before its invoice is corrected.
+    app.sqlite
+      .prepare(
+        `CREATE TEMP TRIGGER refuse BEFORE UPDATE ON main.invoices BEGIN
+           SELECT RAISE(ABORT, 'Exceeded allowed rows written in Durable Objects free tier.'); END`,
+      )
+      .run();
+    expect(await run()).toMatchObject({ status: "failed", step: { id: "payments" } });
+    app.sqlite.exec("DROP TRIGGER temp.refuse");
+
+    await app.request("POST", "/api/import/freshbooks/retry");
+    await drive();
+    const done = await job();
+    expect(done.status).toBe("completed");
+    expect(
+      app.sqlite.prepare("SELECT outstanding FROM invoices WHERE source_id = '73016'").get(),
+    ).toEqual({ outstanding: "1050.00" });
+    expect(done.progress.resources.find((r) => r.id === "payments")?.deleted).toEqual({
+      count: 1,
+      ids: ["81008"],
+    });
   });
 
   it("imports manual journal entries onto matching accounts, and team members without access", async () => {

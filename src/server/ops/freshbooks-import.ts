@@ -25,8 +25,10 @@ import {
 } from "../freshbooks/client";
 import {
   ImportJobError,
+  IMPORT_LIMIT_MESSAGE,
   cancelImport,
   getLatestJob,
+  handleAlarmRefused,
   pendingAlarmAt,
   retryImport,
   startImport,
@@ -44,6 +46,7 @@ import {
   saveApp,
   selectBusiness as storeSelectBusiness,
 } from "../freshbooks/store";
+import { DAILY_LIMIT_MESSAGE, isDailyLimitError } from "../../db/daily-limit";
 import { ROLE_DEFINITIONS } from "../services/auth-service";
 import { sessionOf } from "./domain-shared";
 import { defineOp, OpError } from "./types";
@@ -78,7 +81,15 @@ function jobDeps(ctx: OpContext): ImportJobDeps {
 
 async function scheduleWork(ctx: OpContext) {
   const at = pendingAlarmAt(ctx.sqlite);
-  if (at !== null) await ctx.services.scheduleAlarm?.(at);
+  if (at === null) return;
+  try {
+    await ctx.services.scheduleAlarm?.(at);
+  } catch (error) {
+    if (!isDailyLimitError(error)) throw error;
+    // Unless start-up's own refused alarm stopped it first (database-do.ts).
+    if (pendingAlarmAt(ctx.sqlite) !== null) handleAlarmRefused(jobDeps(ctx), error);
+    throw new OpError(503, IMPORT_LIMIT_MESSAGE);
+  }
 }
 
 function requireEncryption(ctx: OpContext) {
@@ -90,13 +101,15 @@ function requireEncryption(ctx: OpContext) {
   }
 }
 
-function mapErrors<T>(fn: () => T): T {
+/** `limitMessage`: Connect and Start may have no import to retry. */
+function mapErrors<T>(fn: () => T, limitMessage = DAILY_LIMIT_MESSAGE): T {
   try {
     return fn();
   } catch (error) {
     if (error instanceof ImportJobError) throw new OpError(error.status, error.message);
     if (error instanceof CredentialsUnavailableError)
       throw new OpError(error.status, error.message);
+    if (isDailyLimitError(error)) throw new OpError(503, limitMessage);
     throw error;
   }
 }
@@ -269,7 +282,10 @@ export const retry = defineOp({
   access: "session",
   run: async (ctx) => {
     const session = requireImportAccess(ctx);
-    const job = mapErrors(() => retryImport(jobDeps(ctx), session.userSourceId));
+    const job = mapErrors(
+      () => retryImport(jobDeps(ctx), session.userSourceId),
+      IMPORT_LIMIT_MESSAGE,
+    );
     await scheduleWork(ctx);
     ctx.setStatus(202);
     return { job };

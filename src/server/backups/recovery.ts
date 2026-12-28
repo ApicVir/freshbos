@@ -36,6 +36,7 @@ import {
   updateRestorePoint,
 } from "./restore-points";
 import type { RestoreCarry, RestorePoint } from "./restore-points";
+import { DAILY_LIMIT_MESSAGE, isDailyLimitError } from "../../db/daily-limit";
 import { rateLimitIp } from "../client-ip";
 
 export const RECOVERY_DOCS_URL = `${REPO_URL}/blob/main/docs/updating.md#if-an-update-fails`;
@@ -43,17 +44,6 @@ export const RECOVERY_DOCS_URL = `${REPO_URL}/blob/main/docs/updating.md#if-an-u
 export const RECOVERY_MESSAGE = `${APP_NAME} couldn't start after an update. An owner can restore the database at /recovery.`;
 
 const START_FAILED_MESSAGE = `${APP_NAME} couldn't start. An owner can see why at /recovery.`;
-
-const DAILY_LIMIT_MESSAGE = `${APP_NAME} has used up the database reads or writes Cloudflare's free plan allows in a day. It works again after 00:00 UTC, when the limit resets, or sooner on the Workers Paid plan.`;
-
-/**
- * Cloudflare's docs don't give the error's text. Reports quote "Exceeded allowed rows written in
- * Durable Objects free tier." and "rows read" (#20), so match it loosely. Drizzle keeps it as `cause`.
- */
-function isDailyLimitError(err: unknown): boolean {
-  const text = err instanceof Error ? `${err.message} ${String(err.cause)}` : String(err);
-  return /rows[ _](read|written)/i.test(text) && /free tier/i.test(text);
-}
 
 /**
  * Where business #1's hold lives in the R2 bucket. Another business keeps its own hold under its

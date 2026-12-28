@@ -67,7 +67,7 @@ import {
 import { businessRuntimeEnv, createServices, prepareDatabase } from "../app-context";
 import type { AppServices } from "../app-context";
 import { freshbooksHosts } from "../freshbooks/client";
-import { pendingAlarmAt, runImportStep } from "../freshbooks/import-job";
+import { handleAlarmRefused, pendingAlarmAt, runImportStep } from "../freshbooks/import-job";
 import { directoryStub } from "../directory/directory-do";
 import { forwardAuthRequest, PRIMARY_DO_NAME, recordMemberAuthEvent } from "../directory/identity";
 import type { DirectoryClient } from "../directory/service";
@@ -344,7 +344,12 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       pending,
       securityAlertsPendingAt({ db: this.db, sqlite }, this.config.runtimeEnv.vars),
     );
-    if (pending !== null) this.ctx.waitUntil(this.scheduleAlarm(pending));
+    if (pending !== null)
+      this.ctx.waitUntil(
+        this.scheduleAlarm(pending).catch((err) =>
+          handleAlarmRefused({ sqlite, storage: this.services.storage }, err),
+        ),
+      );
   }
 
   /** The object name the Worker first routed to this object, kept in its own storage. */

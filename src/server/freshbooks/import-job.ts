@@ -14,12 +14,14 @@
  * - 429 / 5xx / network errors never sleep inside the alarm: the job goes to "waiting" and the next
  *   alarm fires after Retry-After (or exponential backoff). After MAX_ATTEMPTS failures in a row it
  *   stops as "failed" and "Retry" resumes it from the same place.
+ * - Cloudflare's daily limit (Workers Free) stops it as "failed" at once, with its place kept.
  * - A resource FreshBooks refuses (e.g. 403 for a missing scope) is marked skipped, like the CLI does.
  * - Records are written with the same importers as the CLI (src/importers), so re-runs are
  *   idempotent and never touch records created in BosBooks.
  * - Receipts and the logo are downloaded into the FILES bucket through FileStorage.
  */
 import type { DatabaseClient, SqliteDatabase } from "../../db/d1-adapter";
+import { isDailyLimitError } from "../../db/daily-limit";
 import {
   hasUncategorizedDuplicates,
   importedFromFreshBooks,
@@ -60,6 +62,7 @@ import { allFreshBooksEndpoints } from "../../shared/freshbooks-endpoints";
 import type { EndpointDefinition } from "../../shared/types";
 import { ALLOWED_UPLOAD_TYPES, sniffMediaType } from "../file-storage";
 import type { FileStorage } from "../file-storage";
+import { perDatabase } from "../runtime/per-database";
 import {
   backoffMs,
   FRESHBOOKS_HOSTS,
@@ -84,6 +87,8 @@ export const MAX_FILE_BYTES = 25 * 1024 * 1024;
 /** Refresh the access token when it expires within this window. */
 const REFRESH_MARGIN_MS = 5 * 60 * 1000;
 const MAX_STORED_ERRORS = 50;
+export const IMPORT_LIMIT_MESSAGE =
+  "This import reached the database use Cloudflare's free plan allows in a day. It kept its place: press “Retry from where it stopped” after 00:00 UTC, when the limit resets, or sooner if you move to the Workers Paid plan.";
 
 export type JobStatus = "queued" | "running" | "waiting" | "completed" | "failed" | "cancelled";
 const ACTIVE_STATUSES: JobStatus[] = ["queued", "running", "waiting"];
@@ -254,12 +259,19 @@ function nowOf(deps: Pick<ImportJobDeps, "now">): number {
   return deps.now?.() ?? Date.now();
 }
 
+/**
+ * The job that stopped while Cloudflare refused every write, so "failed" couldn't be saved either.
+ * Read in place of its saved row, which keeps its cursor, until Retry can write again.
+ */
+const unsavedStopOf = perDatabase((): { row: JobRow | null } => ({ row: null }));
+
 function latestRow(sqlite: SqliteDatabase): JobRow | null {
-  return (
+  const row =
     (sqlite
       .prepare("SELECT * FROM freshbooks_import_jobs ORDER BY created_at DESC, rowid DESC LIMIT 1")
-      .get() as JobRow | undefined) ?? null
-  );
+      .get() as JobRow | undefined) ?? null;
+  const stopped = unsavedStopOf(sqlite).row;
+  return stopped && stopped.id === row?.id ? stopped : row;
 }
 
 function activeRow(sqlite: SqliteDatabase): JobRow | null {
@@ -398,8 +410,8 @@ export function retryImport(deps: ImportJobDeps, startedBy?: string): ImportJobV
   const { sqlite } = deps;
   const row = latestRow(sqlite);
   if (!row) throw new ImportJobError(404, "There is no import to retry.");
-  if (ACTIVE_STATUSES.includes(row.status))
-    throw new ImportJobError(409, "The import is already running.");
+  // A restart resumes the job by itself, while a page opened before it still offers Retry.
+  if (ACTIVE_STATUSES.includes(row.status)) return toView(row);
   if (row.status === "completed")
     throw new ImportJobError(409, "The last import finished. Start a new import instead.");
   const now = nowOf(deps);
@@ -409,6 +421,7 @@ export function retryImport(deps: ImportJobDeps, startedBy?: string): ImportJobV
       "UPDATE freshbooks_import_jobs SET status = 'queued', attempts = 0, next_run_at = ?, last_error = NULL, finished_at = NULL, started_by = COALESCE(?, started_by), updated_at = ? WHERE id = ?",
     )
     .run(now, startedBy ?? null, new Date(now).toISOString(), row.id);
+  unsavedStopOf(sqlite).row = null;
   return toView(latestRow(sqlite)!);
 }
 
@@ -457,10 +470,10 @@ export async function runImportStep(deps: ImportJobDeps): Promise<{ nextRunAt: n
     runOnCompleted(deps);
     return { nextRunAt: null };
   }
-  setStatus(deps, row.id, "running");
 
   let commit: Commit;
   try {
+    setStatus(deps, row.id, "running");
     const credentials = loadCredentials(sqlite);
     if (!credentials?.tokens)
       throw new ImportJobError(
@@ -840,15 +853,20 @@ async function prepareDeleted(
   }
   const fetched = page;
   return (state) => {
-    const result = importDeletedRecords(
-      importContext(deps, row, identityOf(row)),
-      { exportId: row.id },
-      endpoint.id,
-      fetched.data,
-    );
+    // Together, or not at all: a retry passes over records already marked deleted, so an error
+    // between the two (the write limit) would leave their balances wrong for good.
+    const result = deps.sqlite.transaction(() => {
+      const batch = importDeletedRecords(
+        importContext(deps, row, identityOf(row)),
+        { exportId: row.id },
+        endpoint.id,
+        fetched.data,
+      );
+      if (batch.deleted.length) deps.refreshBalances?.(endpoint.id, batch.deleted);
+      return batch;
+    })();
     const resource = state.progress.resources.find((r) => r.id === step.id)!;
     addDeleted(state, resource, result, new Date(nowOf(deps)).toISOString());
-    if (result.deleted.length) deps.refreshBalances?.(endpoint.id, result.deleted);
     const more =
       endpoint.supportsPagination && row.page < (fetched.pages || 1) && fetched.data.length > 0;
     return more ? { advance: false, page: row.page + 1 } : { advance: true };
@@ -1123,6 +1141,8 @@ async function prepareFiles(
     } catch (error) {
       if (error instanceof FreshBooksApiError && (error.retryable || error.status === 401))
         throw error;
+      // Without R2 the file is written to the database.
+      if (isDailyLimitError(error)) throw error;
       failed.push({ sourceId: file.source_id, message: errorMessage(error) });
     }
   }
@@ -1244,6 +1264,18 @@ function isSkippable(error: unknown): boolean {
   );
 }
 
+/**
+ * The alarm that would run the job was refused (on Start or Retry, or after a restart, which forgets
+ * `unsavedStopOf`): at the write limit the job stops with the message instead of looking like it is
+ * still importing.
+ */
+export function handleAlarmRefused(deps: ImportJobDeps, error: unknown): void {
+  const row = activeRow(deps.sqlite);
+  const step = row && IMPORT_STEPS[row.step_index];
+  if (!step || !isDailyLimitError(error)) throw error;
+  handleFailure(deps, row.id, step, error);
+}
+
 function handleFailure(
   deps: ImportJobDeps,
   jobId: string,
@@ -1256,7 +1288,7 @@ function handleFailure(
     return { nextRunAt: pendingAlarmAt(sqlite, nowOf(deps)) };
   const now = nowOf(deps);
   const iso = new Date(now).toISOString();
-  const message = errorMessage(error);
+  const message = isDailyLimitError(error) ? IMPORT_LIMIT_MESSAGE : errorMessage(error);
   const errors = parseJson<JobError[]>(row.errors_json, []);
   errors.push({ at: iso, step: step.label, message });
   const attempts = row.attempts + 1;
@@ -1288,11 +1320,26 @@ function handleFailure(
   ) {
     console.error("FreshBooks import step failed", error);
   }
-  sqlite
-    .prepare(
-      "UPDATE freshbooks_import_jobs SET status = 'failed', attempts = ?, next_run_at = NULL, last_error = ?, errors_json = ?, updated_at = ?, finished_at = ? WHERE id = ?",
-    )
-    .run(attempts, message, JSON.stringify(errors.slice(-MAX_STORED_ERRORS)), iso, iso, jobId);
+  const errorsJson = JSON.stringify(errors.slice(-MAX_STORED_ERRORS));
+  try {
+    sqlite
+      .prepare(
+        "UPDATE freshbooks_import_jobs SET status = 'failed', attempts = ?, next_run_at = NULL, last_error = ?, errors_json = ?, updated_at = ?, finished_at = ? WHERE id = ?",
+      )
+      .run(attempts, message, errorsJson, iso, iso, jobId);
+  } catch (saveError) {
+    if (!isDailyLimitError(saveError)) throw saveError;
+    unsavedStopOf(sqlite).row = {
+      ...row,
+      status: "failed",
+      attempts,
+      next_run_at: null,
+      last_error: message,
+      errors_json: errorsJson,
+      updated_at: iso,
+      finished_at: iso,
+    };
+  }
   return { nextRunAt: null };
 }
 

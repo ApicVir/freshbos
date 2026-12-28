@@ -187,6 +187,10 @@ schedules the next alarm. So:
 - A restart or redeploy doesn't lose the import: it continues where it was.
 - After eight failed attempts in a row it stops. **Retry from where it
   stopped** resumes it from the same page.
+- Cloudflare's free plan allows 100,000 database row writes a day, and an import
+  of several years of data can reach that. The import then stops, says so and
+  keeps its place. Click **Retry from where it stopped** after 00:00 UTC, when
+  the limit resets, or move to the Workers Paid plan to finish sooner.
 - **Cancel import** stops it. Records imported so far stay.
 - A resource FreshBooks refuses (for example an endpoint that doesn't exist
   for your account) is skipped and listed in the messages; the rest of the
