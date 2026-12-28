@@ -77,7 +77,8 @@ export function MatchSeveralModal({
   const left = wanted - total;
   const listed = new Map(all.map((c) => [keyOf(c), c]));
   const fits = (c: Candidate) =>
-    !text || `${c.label} ${c.amount} ${formatDate(c.date)}`.toLowerCase().includes(text);
+    !text ||
+    `${c.label} ${c.amount} ${formatDate(c.date)} ${c.method ?? ""}`.toLowerCase().includes(text);
   const found = text && typed === text ? (more.data?.candidates ?? []) : [];
   // A ticked record stays listed, so it can be unticked whatever the search says.
   const shown = [
@@ -242,6 +243,7 @@ export function MatchSeveralModal({
                       {c.label}
                       <div className="muted" style={{ fontSize: 13 }}>
                         {formatDate(c.date)}
+                        {c.method ? ` · ${c.method}` : ""}
                       </div>
                     </td>
                     <td className="num">{figure(signed(c) * (multiple ? 1 : way))}</td>

@@ -841,6 +841,8 @@ export type Candidate = {
   moneyIn?: boolean;
   /** Transfer candidates (#339): the pair Banking would suggest. */
   suggested?: boolean;
+  /** A payment's or other income's payment method (Check, Bank Transfer, Stripe…) (#1519). */
+  method?: string;
 };
 
 const MARKS: Array<{ type: string; label: string }> = [
@@ -1053,7 +1055,14 @@ export function MatchModal({
             {records.map((c) => (
               <tr key={`${c.type}-${c.sourceId}`}>
                 <td>{formatDate(c.date)}</td>
-                <td>{c.label}</td>
+                <td>
+                  {c.label}
+                  {c.method ? (
+                    <div className="muted" style={{ fontSize: 13 }}>
+                      {c.method}
+                    </div>
+                  ) : null}
+                </td>
                 <td style={{ textAlign: "right" }}>{money(c.amount, tx.currencyCode)}</td>
                 <td style={{ textAlign: "right" }}>
                   <button
