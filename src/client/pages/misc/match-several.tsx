@@ -13,6 +13,13 @@ import type { Candidate, Tx } from "./reconciliation";
 const keyOf = (r: { type: string; sourceId: string }) => `${r.type}-${r.sourceId}`;
 /** The most the server lists (findMatchCandidates). */
 const SEVERAL_LIMIT = 200;
+/** Oldest first, as the server lists them, so ticked and searched records fall in place (#1553). */
+const oldestFirst = (a: Candidate, b: Candidate) =>
+  (!a.date === !b.date ? 0 : a.date ? -1 : 1) ||
+  a.date.localeCompare(b.date) ||
+  a.label.localeCompare(b.label) ||
+  a.sourceId.localeCompare(b.sourceId) ||
+  a.type.localeCompare(b.type);
 /** Thousandths, money in positive, so every currency adds up exactly. */
 const signed = (c: Candidate) => (c.moneyIn ? 1 : -1) * toMinor(c.amount, 3);
 
@@ -88,7 +95,7 @@ export function MatchSeveralModal({
         .concat(found)
         .map((c) => [keyOf(c), c]),
     ).values(),
-  ];
+  ].sort(oldestFirst);
   const figure = (minor: number) => money(fromMinor(minor, 3), tx.currencyCode);
   // Shown as the bank does: a withdrawal of $50 is made of $30 and $20, not of -$30 and -$20.
   const way = wanted < 0 ? -1 : 1;
