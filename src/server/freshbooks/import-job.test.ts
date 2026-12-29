@@ -665,7 +665,7 @@ describe("Import from FreshBooks (in-app)", () => {
     // The text other projects report (#20 has the rows-read one); Cloudflare's docs give none.
     const REFUSED = "Exceeded allowed rows written in Durable Objects free tier.";
     const MESSAGE =
-      "This import reached the daily database limit of Cloudflare's free plan. It kept its place: press “Retry from where it stopped” after 00:00 UTC, when the limit resets, or sooner on the Workers Paid plan. Run a new import afterwards if you add anything in FreshBooks before then.";
+      "This import reached the daily database limit of Cloudflare's free plan. It kept its place: press “Retry from where it stopped” after 00:00 UTC, when the limit resets, or sooner on the Workers Paid plan. Run a new import afterwards if anything changes in FreshBooks before then.";
 
     /** What any request says at the limit (../../db/daily-limit.ts). */
     const LIMIT = {

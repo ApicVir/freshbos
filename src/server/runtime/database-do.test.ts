@@ -829,6 +829,21 @@ describe("a FreshBooks import at Cloudflare's daily write limit", () => {
   });
 });
 
+it("answers a request whose work is done when only the alarm after it is refused", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const database = createDatabase(":memory:");
+  database.sqlite.exec(WORKER_SCHEMA_DDL);
+  migrateDatabase(database.sqlite);
+  const setAlarm = vi.fn(async () => {
+    throw new Error("Exceeded allowed rows written in Durable Objects free tier.");
+  });
+  const { object } = await start(database, {}, { setAlarm });
+  // An email waits to be sent.
+  Object.assign(object, { notificationsAt: () => Date.now() });
+  expect((await object.call("system.health", undefined, meta)).ok).toBe(true);
+  expect(setAlarm).toHaveBeenCalled();
+});
+
 describe("push notifications in another business", () => {
   it("are stopped by that business's object: one browser's, or all of the person's", async () => {
     const database = createDatabase(":memory:");

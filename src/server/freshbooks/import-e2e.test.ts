@@ -840,6 +840,42 @@ describe("FreshBooks import end to end", () => {
     expect(paid()).toEqual({ paid: "140.00" });
   });
 
+  it("leaves an overpaid invoice's extra to the credit FreshBooks made for it", async () => {
+    const { app, fb, run } = await setup({ perPage: 50 });
+    // Invoice 73009 (100) was paid 150: FreshBooks says 100 is paid, and keeps credit 95002 of 50.
+    const { creditNotes } = fb.state.data;
+    const [credit] = creditNotes.splice(
+      creditNotes.findIndex((c) => c.id === 95002),
+      1,
+    );
+    const ofClient = () =>
+      app.sqlite
+        .prepare("SELECT source_id AS id, amount FROM credit_notes WHERE client_source_id = '6102'")
+        .all();
+    expect((await run()).status).toBe("completed");
+    expect(ofClient()).toEqual([]);
+    creditNotes.push(credit!);
+    expect((await run("merge")).status).toBe("completed");
+    expect(ofClient()).toEqual([{ id: "95002", amount: "50.00" }]);
+  });
+
+  it("keeps what FreshBooks says is used of a prepayment when it doesn't say on which invoice", async () => {
+    const { app, fb, run } = await setup({ perPage: 50 });
+    // Credit 95003: 75 received with payment 81012, and 30 of it used.
+    const credit = fb.state.data.creditNotes.find((c) => c.id === 95003)!;
+    Object.assign(credit, { paid: { amount: "30.00", code: "USD" }, payment_status: "partial" });
+    const left = () =>
+      app.sqlite
+        .prepare(
+          "SELECT paid_amount AS used, remaining_amount AS left_over FROM credit_notes WHERE source_id = '95003'",
+        )
+        .get();
+    for (const mode of ["merge", "refresh"] as const) {
+      expect((await run(mode)).status).toBe("completed");
+      expect(left(), mode).toEqual({ used: "30.00", left_over: "45.00" });
+    }
+  });
+
   it("lists the clients whose FreshBooks retainer still has to be set up, until each is done or dismissed (#435)", async () => {
     const { app, fb, run } = await setup();
     const names = async () => {

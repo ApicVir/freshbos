@@ -88,7 +88,7 @@ export const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const REFRESH_MARGIN_MS = 5 * 60 * 1000;
 const MAX_STORED_ERRORS = 50;
 export const IMPORT_LIMIT_MESSAGE =
-  "This import reached the daily database limit of Cloudflare's free plan. It kept its place: press “Retry from where it stopped” after 00:00 UTC, when the limit resets, or sooner on the Workers Paid plan. Run a new import afterwards if you add anything in FreshBooks before then.";
+  "This import reached the daily database limit of Cloudflare's free plan. It kept its place: press “Retry from where it stopped” after 00:00 UTC, when the limit resets, or sooner on the Workers Paid plan. Run a new import afterwards if anything changes in FreshBooks before then.";
 
 export type JobStatus = "queued" | "running" | "waiting" | "completed" | "failed" | "cancelled";
 const ACTIVE_STATUSES: JobStatus[] = ["queued", "running", "waiting"];
@@ -681,8 +681,10 @@ async function prepareStep(
 /**
  * Payments that the invoice, credit or bill they belong to doesn't count yet: this run added the
  * payment and kept the record from an earlier import, or replaced the record with FreshBooks' copy,
- * which doesn't know a payment recorded in BosBooks. Or the payments add up to more than the record
+ * which doesn't know a payment recorded in BosBooks. Or the payments cover more of it than the record
  * says is paid: one made in FreshBooks since the record was read, or added by a run that never finished.
+ * What goes beyond its total doesn't count: FreshBooks keeps that as a credit of its own. Nor does the
+ * payment that brought in a prepayment: it says nothing about what was used of the credit.
  */
 function paymentsOutsideBalances(sqlite: SqliteDatabase, jobId: string) {
   const find = (
@@ -696,19 +698,19 @@ function paymentsOutsideBalances(sqlite: SqliteDatabase, jobId: string) {
     endpointId,
     records: sqlite
       .prepare(
-        `WITH recorded AS (
-           SELECT ${column} AS id, SUM(amount) AS total FROM "${table}"
-            WHERE COALESCE(visibility_state, 0) != 1 GROUP BY ${column})
+        `WITH counted AS (
+           SELECT * FROM "${table}" WHERE COALESCE(visibility_state, 0) != 1
+             ${parent === "creditNotes" ? "AND (from_credit = 1 OR invoice_source_id IS NOT NULL)" : ""}),
+         recorded AS (SELECT ${column} AS id, SUM(amount) AS total FROM counted GROUP BY ${column})
          SELECT 1 AS added, p.${column} AS ${as}, ${table === "payments" ? "p.client_source_id" : "NULL"} AS clientid
-           FROM "${table}" p
+           FROM counted p
            JOIN source_records r ON r.endpoint_id = '${parent}' AND r.source_id = p.${column}
            JOIN "${parentTable}" o ON o.source_id = p.${column}
            JOIN recorded ON recorded.id = p.${column}
            LEFT JOIN source_records s ON s.endpoint_id = '${endpointId}' AND s.source_id = p.source_id
-          WHERE COALESCE(p.visibility_state, 0) != 1
-            AND ((s.export_id = @jobId AND r.export_id != @jobId)
-              OR (s.source_id IS NULL AND r.export_id = @jobId)
-              OR recorded.total > COALESCE(o.paid_amount, 0) + 0.0005)`,
+          WHERE (s.export_id = @jobId AND r.export_id != @jobId)
+             OR (s.source_id IS NULL AND r.export_id = @jobId)
+             OR min(recorded.total, CAST(o.amount AS REAL)) > COALESCE(o.paid_amount, 0) + 0.0005`,
       )
       .all({ jobId }) as JsonRecord[],
   });

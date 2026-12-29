@@ -1033,6 +1033,17 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       input,
       meta,
     );
+    try {
+      await this.scheduleAfter(result, meta);
+    } catch (err) {
+      // What was asked for is done and saved, so it isn't reported as failed. The next change or
+      // start sets the alarm.
+      console.error(`[${APP_NAME}] Background work after a request starts later`, err);
+    }
+    return result;
+  }
+
+  private async scheduleAfter(result: OpResult, meta: RequestMeta): Promise<void> {
     // A change may have added uncategorized expenses (an import, a bank sync, a new expense) or
     // turned AI categorization on: wake the background categorizer if it has work.
     // A template (invoice or expense) created, edited or resumed may move the next recurring date.
@@ -1054,7 +1065,6 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     // Any change can queue a webhook delivery too.
     const notifyAt = earliest(this.notificationsAt(), this.webhooksAt());
     if (notifyAt !== null) await this.scheduleAlarm(notifyAt);
-    return result;
   }
 
   /**
