@@ -710,7 +710,7 @@ export function findMatchCandidates(
   const isOwn = new Set(ours.map((r) => `${r.type} ${r.sourceId}`));
   const rank = (c: (typeof out)[number]) => (isOwn.has(`${c.type} ${c.sourceId}`) ? 0 : 1);
   // The closest records are kept (the ones it is matched to now always), then listed oldest
-  // first, as FreshBooks does, rather than in the order they were found per record type (#1553).
+  // first, a statement's order, rather than by distance from the transaction's date (#1553).
   out.sort((a, b) => rank(a) - rank(b) || distance(a.date) - distance(b.date));
   const transaction = describeTransaction(db, tx, baseCurrency);
   return {
