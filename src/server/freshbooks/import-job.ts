@@ -725,6 +725,21 @@ function paymentsOutsideBalances(sqlite: SqliteDatabase, jobId: string) {
       "creditid",
     ),
     find("billPayments", "bill_payments", "bills", "bills", "bill_source_id", "billid"),
+    // FreshBooks doesn't say which credit a use of a prepayment came from. A credit kept from an
+    // earlier import may not count it yet, so the client's are matched with their uses again.
+    {
+      endpointId: "payments",
+      records: sqlite
+        .prepare(
+          `SELECT DISTINCT 1 AS added, 1 AS from_credit, p.client_source_id AS clientid
+             FROM payments p
+             JOIN credit_notes c ON c.client_source_id = p.client_source_id
+             JOIN source_records r ON r.endpoint_id = 'creditNotes' AND r.source_id = c.source_id
+            WHERE p.from_credit = 1 AND p.credit_note_source_id IS NULL
+              AND COALESCE(p.visibility_state, 0) != 1 AND r.export_id != @jobId`,
+        )
+        .all({ jobId }) as JsonRecord[],
+    },
   ];
 }
 

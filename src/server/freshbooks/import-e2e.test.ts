@@ -876,6 +876,39 @@ describe("FreshBooks import end to end", () => {
     }
   });
 
+  it("follows a prepayment used, and given back, in FreshBooks since the last import", async () => {
+    const { app, fb, run } = await setup({ perPage: 50 });
+    expect((await run()).status).toBe("completed");
+    const left = async () => {
+      const credit = (await app.request("GET", "/api/resources/creditNotes/95003")).json.data;
+      const invoice = app.sqlite
+        .prepare("SELECT outstanding FROM invoices WHERE source_id = '73016'")
+        .get();
+      return { credit: credit.remainingAmount, invoice };
+    };
+    expect(await left()).toEqual({ credit: "75.00", invoice: { outstanding: "950.00" } });
+    // Client 6103 pays 30 of invoice 73016 with it. FreshBooks doesn't name the credit on the payment.
+    const use = fb.state.data.payments.find((p) => p.id === 81014)!;
+    fb.state.data.payments.push({
+      ...use,
+      id: 81099,
+      logid: 81099,
+      invoiceid: 73016,
+      clientid: 6103,
+      date: "2025-06-10",
+      amount: { amount: "30.00", code: "USD" },
+    });
+    for (let i = 0; i < 2; i++) {
+      expect((await run("merge")).status).toBe("completed");
+      expect(await left()).toEqual({ credit: "45.00", invoice: { outstanding: "920.00" } });
+      expectReconciled(app, "USD");
+    }
+    fb.deleteRecord("payments", 81099);
+    expect((await run("merge")).status).toBe("completed");
+    expect(await left()).toEqual({ credit: "75.00", invoice: { outstanding: "950.00" } });
+    expectReconciled(app, "USD");
+  });
+
   it("lists the clients whose FreshBooks retainer still has to be set up, until each is done or dismissed (#435)", async () => {
     const { app, fb, run } = await setup();
     const names = async () => {

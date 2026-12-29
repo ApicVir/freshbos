@@ -6426,8 +6426,15 @@ function availableOverpayment(
   return available;
 }
 
-/** Recomputes every active credit note of `clientSourceId` in one matching pass. */
-function recomputeClientCreditBalances(db: DatabaseClient, clientSourceId: string) {
+/**
+ * Recomputes every active credit note of `clientSourceId` in one matching pass. `onlyMore`: a credit
+ * that already says more of it is used stays as it is (FreshBooks may know uses it has no payment for).
+ */
+export function recomputeClientCreditBalances(
+  db: DatabaseClient,
+  clientSourceId: string,
+  onlyMore = false,
+) {
   const baseCurrency = loadReportBusinessInfo(db).baseCurrency;
   const clientCredits = db
     .select()
@@ -6457,6 +6464,7 @@ function recomputeClientCreditBalances(db: DatabaseClient, clientSourceId: strin
       3,
     );
     const usedAmount = round2(appliedAmount + refundedAmount, currency);
+    if (onlyMore && usedAmount <= num(cn.paidAmount)) continue;
     const remainingAmount = round2(Math.max(0, totalCredit - usedAmount), currency);
     const raw = isRecord(cn.rawJson) ? { ...cn.rawJson } : {};
     raw.amount = moneyObj(totalCredit, currency);

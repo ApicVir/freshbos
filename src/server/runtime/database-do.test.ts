@@ -834,14 +834,17 @@ it("answers a request whose work is done when only the alarm after it is refused
   const database = createDatabase(":memory:");
   database.sqlite.exec(WORKER_SCHEMA_DDL);
   migrateDatabase(database.sqlite);
-  const setAlarm = vi.fn(async () => {
-    throw new Error("Exceeded allowed rows written in Durable Objects free tier.");
-  });
+  const setAlarm = vi.fn(async () => {});
   const { object } = await start(database, {}, { setAlarm });
+  setAlarm
+    .mockClear()
+    .mockRejectedValueOnce(
+      new Error("Exceeded allowed rows written in Durable Objects free tier."),
+    );
   // An email waits to be sent.
   Object.assign(object, { notificationsAt: () => Date.now() });
   expect((await object.call("system.health", undefined, meta)).ok).toBe(true);
-  expect(setAlarm).toHaveBeenCalled();
+  expect(setAlarm).toHaveBeenCalledOnce();
 });
 
 describe("push notifications in another business", () => {
