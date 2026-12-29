@@ -630,7 +630,7 @@ const SEVERAL_LIMIT = 200;
 
 /**
  * Records that could stand for a bank transaction: same direction, currency and amount, not
- * matched to another transaction, dated within 90 days. Closest date first. With `several`, records
+ * matched to another transaction, dated within 90 days; the closest kept, listed oldest first. With `several`, records
  * of any amount and direction, to match more than one of them (matchBankTransactionToSeveral);
  * `search` finds those whose name, invoice number, amount or date contains it.
  */
@@ -709,11 +709,13 @@ export function findMatchCandidates(
   }
   const isOwn = new Set(ours.map((r) => `${r.type} ${r.sourceId}`));
   const rank = (c: (typeof out)[number]) => (isOwn.has(`${c.type} ${c.sourceId}`) ? 0 : 1);
+  // The closest records are kept (the ones it is matched to now always), then listed oldest
+  // first, a statement's order, rather than by distance from the transaction's date (#1553).
   out.sort((a, b) => rank(a) - rank(b) || distance(a.date) - distance(b.date));
   const transaction = describeTransaction(db, tx, baseCurrency);
   return {
     transaction,
-    candidates: out.slice(0, limit),
+    candidates: oldestFirst(out.slice(0, limit)),
     // What Reclassify starts from on a reconciled line (#1523).
     ...(transaction.reclassifiable ? { classification: currentClassification(db, tx) } : {}),
     ...(group.length
@@ -752,16 +754,35 @@ export function findMatchCandidates(
                 (t.currency || baseCurrency).toUpperCase() === currency &&
                 parseMinor(t.amount, decimals) !== 0,
             )
-            .sort((a, b) => distance(a.date ?? "") - distance(b.date ?? ""))
             .map((t) => ({
               sourceId: t.sourceId,
               label: t.merchant || t.description || "Bank transaction",
               date: t.date ?? "",
               amount: formatMinor(parseMinor(t.amount, decimals), decimals),
-            })),
+            }))
+            .sort(byDateThenLabel),
         }
       : {}),
   };
+}
+
+/** Oldest first; undated last; then by label and id, so equal dates keep one order (#1553). */
+function byDateThenLabel(
+  a: { date: string; label: string; sourceId: string },
+  b: { date: string; label: string; sourceId: string },
+): number {
+  if (!a.date !== !b.date) return a.date ? -1 : 1;
+  return (
+    a.date.localeCompare(b.date) ||
+    a.label.localeCompare(b.label) ||
+    a.sourceId.localeCompare(b.sourceId)
+  );
+}
+
+function oldestFirst<T extends { type: string; date: string; label: string; sourceId: string }>(
+  list: T[],
+): T[] {
+  return [...list].sort((a, b) => byDateThenLabel(a, b) || a.type.localeCompare(b.type));
 }
 
 /** The records a match is made of: several, one, or none (a transfer, a loan). */

@@ -367,7 +367,7 @@ describe("matching one bank transaction to several records", () => {
     await request("POST", `banking/transactions/${other}/match`, a);
   });
 
-  it("lists nearby records of any amount and direction, closest first", async () => {
+  it("lists nearby records of any amount and direction, oldest first (#1553)", async () => {
     const tx = await line(-240);
     const f = await fee("10.00");
     const a = await income("150.00", { date: "2026-03-10" });
@@ -380,8 +380,8 @@ describe("matching one bank transaction to several records", () => {
         c.amount,
       ]),
     ).toEqual([
-      [a.sourceId, true, "150.00"],
       [f.sourceId, false, "10.00"],
+      [a.sourceId, true, "150.00"],
     ]);
     // Without it, only records of the same amount, as before.
     expect((await request("GET", `banking/transactions/${tx}/match`)).candidates).toEqual([]);
