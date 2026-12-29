@@ -564,6 +564,81 @@ test("API tokens and the MCP address belong to one business", async ({ page, bro
   await owner.context.close();
 });
 
+test("an owner deletes a business, and restores it from My Account exactly as it was", async ({
+  page,
+  browser,
+}, testInfo) => {
+  const owner = await newLogin(page, browser, { role: "owner" });
+  const name = uniq("Copper Heron Studio");
+  const id = await createBusiness(owner.page, name, owner.home.id);
+  const client = await apiIn(owner.page, id, "POST", "/api/resources/clients", {
+    organization: "Initech",
+  });
+  const invoice = await apiIn(owner.page, id, "POST", "/api/resources/invoices", {
+    clientSourceId: client.data.sourceId,
+    status: "sent",
+    lines: [{ name: "Design", qty: 3, unitCost: 125.5 }],
+  });
+  const invoicePath = `/api/resources/invoices/${invoice.data.sourceId}`;
+  const share = await apiIn(
+    owner.page,
+    id,
+    "GET",
+    `/api/invoices/${invoice.data.sourceId}/share-link`,
+  );
+  const books = () =>
+    Promise.all(
+      [invoicePath, "/api/reports/profit-loss", "/api/reports/accounts-aging"].map((path) =>
+        // A report also says when it was made.
+        apiIn(owner.page, id, "GET", path).then((r) => ({ ...r, generatedAt: null })),
+      ),
+    );
+  const before = await books();
+  expect(JSON.stringify(before)).toContain("376.50");
+
+  await owner.page.goto("/");
+  await switchTo(owner.page, name);
+  await owner.page.goto("/settings/business");
+  await owner.page.getByRole("button", { name: "Delete business" }).click();
+  const dialog = owner.page.getByRole("dialog", { name: `Delete ${name}` });
+  const confirm = dialog.getByRole("button", { name: "Delete business" });
+  await expectNoSeriousViolations(owner.page, "delete-business dialog", testInfo);
+  await dialog.getByLabel("Your password").fill(owner.password);
+  await expect(confirm).toBeDisabled();
+  await dialog.getByLabel(`Type ${name} to confirm`).fill(name);
+  await confirm.click();
+
+  // The tab moves to a business they still have; the deleted one is in no menu.
+  await expect(switcher(owner.page)).toContainText(owner.home.name);
+  const menu = await openSwitcher(owner.page);
+  await expect(menu.getByRole("menuitem").filter({ hasText: name })).toHaveCount(0);
+  // The client's link says so too, without naming the business.
+  const visitor = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  const clientPage = await visitor.newPage();
+  await clientPage.goto(share.url);
+  await expect(clientPage.getByRole("heading", { name: "Invoice not found" })).toBeVisible();
+  await expect(clientPage.locator("body")).not.toContainText("Copper Heron");
+
+  await menu.getByRole("menuitem", { name: "My Account" }).click();
+  const deleted = owner.page.locator("section").filter({ hasText: "Deleted businesses" });
+  await expect(deleted).toContainText(name);
+  await deleted.getByRole("button", { name: "Restore" }).click();
+  const restore = owner.page.getByRole("dialog", { name: `Restore ${name}` });
+  await expect(restore).toContainText("Nothing is billed for the time it was deleted.");
+  await expectNoSeriousViolations(owner.page, "restore-business dialog", testInfo);
+  await restore.getByRole("button", { name: "Restore business" }).click();
+  await expect(owner.page.getByText(`${name} is restored.`)).toBeVisible();
+  await expect(deleted).toHaveCount(0);
+
+  await switchTo(owner.page, name);
+  expect(await books()).toEqual(before);
+  await clientPage.goto(share.url);
+  await expect(clientPage.getByText(name).first()).toBeVisible();
+
+  await visitor.close();
+  await owner.context.close();
+});
+
 test("signing out and changing the password stop push notifications in every business", async ({
   page,
   browser,

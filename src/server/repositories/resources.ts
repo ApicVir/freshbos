@@ -7356,6 +7356,41 @@ function changedSince(
 }
 
 /**
+ * Refuses (400) lines that bill work tracked for another client: their time, or their flat-rate
+ * project. Work already on the invoice stays, and restoring one brings back what was on it.
+ */
+function assertOwnClientsWork(
+  db: DatabaseClient,
+  invoiceSourceId: string,
+  clientSourceId: string | null,
+  lines: NormalizedLineItem[],
+  projectsBefore?: Set<string>,
+): void {
+  if (!clientSourceId) return;
+  const project = (id: string | null) =>
+    id ? db.select().from(projects).where(eq(projects.sourceId, id)).get() : undefined;
+  for (const id of new Set(lines.flatMap((l) => l.modernTimeEntries))) {
+    const te = db.select().from(timeEntries).where(eq(timeEntries.sourceId, id)).get();
+    if (!te || te.invoiceSourceId === invoiceSourceId) continue;
+    const client = te.clientSourceId ?? project(te.projectSourceId)?.clientSourceId;
+    if (client && client !== clientSourceId)
+      throw httpError(
+        400,
+        "This invoice has time tracked for another client on it. Remove that line, or choose the client the time is for.",
+      );
+  }
+  for (const id of new Set(lines.map((l) => l.projectSourceId))) {
+    if (!id || projectsBefore?.has(id)) continue;
+    const p = project(id);
+    if (p?.clientSourceId && p.clientSourceId !== clientSourceId && isFlatRateProject(p))
+      throw httpError(
+        400,
+        `The flat-rate project ${p.title || id} belongs to another client. Remove its line, or choose the project's client.`,
+      );
+  }
+}
+
+/**
  * Marks time entries billed on an invoice. Refuses (409) an entry that is already billed, on
  * another invoice or marked billed by hand, so time is never invoiced twice.
  */
@@ -10107,6 +10142,7 @@ function createTypedResourceImpl(
         if (l.expenseSourceId) markExpenseInvoiced(db, l.expenseSourceId, sourceId);
       }
 
+      assertOwnClientsWork(db, sourceId, clientSourceId, math.lines);
       // Time listed on the lines is billed on this invoice (refused if it's already billed).
       linkTimeEntriesToInvoice(
         db,
@@ -12752,6 +12788,7 @@ function updateTypedResourceImpl(
         // again, newly listed time is billed here (refused when it is billed elsewhere).
         // A deleted invoice bills nothing until it's restored, which links them itself.
         const billed = Number(existing.visibilityState ?? 0) === 1 ? [] : math.lines;
+        assertOwnClientsWork(db, sourceId, clientSourceId, billed, projectsBefore);
         const listed = new Set(billed.flatMap((l) => l.modernTimeEntries));
         const dropped = db
           .select({ id: timeEntries.sourceId })

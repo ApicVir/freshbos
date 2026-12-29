@@ -448,16 +448,18 @@ const PAYPAL_UNKNOWN_CHECK_MS = 5 * 60 * 1000;
  * anything else when it's still not known what happened.
  */
 async function captureKnowingly(paypal: PayPalConfig, orderId: string): Promise<PayPalOrder> {
-  for (let tries = 0; tries < 2; tries++) {
+  // Not asked again once the business is deleted: whether the first try captured it stays unknown.
+  for (let tries = 0; tries < 2 && !(tries && paypal.closed?.()); tries++) {
     try {
       return await capturePayPalOrder(paypal, orderId);
     } catch (err) {
-      if (isPayPalRefusal(err)) throw err;
+      // One a delete stopped says nothing about the try before it.
+      if (isPayPalRefusal(err) && !(tries && paypal.closed?.())) throw err;
     }
   }
   // Read it back: captured means done; otherwise still not known (a capture may be in flight).
-  const order = await getPayPalOrder(paypal, orderId);
-  if (order.status === "COMPLETED") return order;
+  const order = await getPayPalOrder(paypal, orderId).catch(() => null);
+  if (order?.status === "COMPLETED") return order;
   throw new Error("PayPal's capture answer was lost");
 }
 
@@ -889,6 +891,8 @@ async function handleWebhookEvent(
     const inv = loadInvoice(ctx, invoiceSourceId);
     if (!orderId || !inv || currentOrder(inv)?.id !== orderId)
       return { ok: true as const, ignored: true };
+    // Approved, not charged yet: a deleted business takes no money it can still leave alone.
+    if (ctx.services.isDeleted?.()) return { ok: true as const, ignored: true };
     try {
       const res = await oneAtATime(ctx.db, inv.sourceId, () =>
         captureForInvoice(ctx, paypal, inv.sourceId, orderId),

@@ -1,4 +1,4 @@
-import { api, create, createClient, expect, pickClient, test } from "./helpers";
+import { api, create, createClient, expect, pickClient, test, today, uniq } from "./helpers";
 
 test("going from one template straight to another from the bell, then saving", async ({ page }) => {
   const client = await createClient(page);
@@ -131,4 +131,174 @@ test("a new template is due on the picked client's payment terms, until days are
   );
   await page.getByRole("button", { name: "Save Recurring Template" }).click();
   expect((await saved).request().postDataJSON().dueOffsetDays).toBe(60);
+});
+
+test("Make Recurring on a sent invoice bills nothing twice", async ({ page }) => {
+  const client = await createClient(page);
+  const entry = await create(page, "timeEntries", {
+    clientSourceId: client.sourceId,
+    duration: 10 * 3600,
+    billable: true,
+    startedAt: `${today()}T09:00:00`,
+    isLogged: true,
+  });
+  const invoice = await create(page, "invoices", {
+    clientSourceId: client.sourceId,
+    createDate: today(),
+    status: "sent",
+    lines: [
+      { name: "Hosting", qty: 1, unitCost: 50 },
+      { name: "Website, 10 hours", qty: 10, unitCost: 100, modernTimeEntries: [entry.sourceId] },
+      { name: "Logo", qty: 1, unitCost: 500, flatRate: "full" },
+      // Written off on this invoice only.
+      { name: "Bad Debt", qty: 1, unitCost: -20, description: "Written off as uncollectible" },
+    ],
+  });
+  await page.goto(`/invoices/${invoice.sourceId}`);
+  await page.getByRole("button", { name: "More Actions" }).first().click();
+  await page.getByText("Make Recurring", { exact: true }).click();
+
+  // The hours and the flat price were billed once, so only the hosting is repeated.
+  const item = page.getByRole("combobox", { name: "Item name" });
+  await expect(item).toHaveCount(1);
+  await expect(item).toHaveValue("Hosting");
+  await expect(page.getByRole("note").filter({ hasText: "2 lines" })).toContainText("left off");
+  await expect(page.getByLabel("Add the client's unbilled time")).toBeChecked();
+  await expect(page.getByLabel("Add the client's unbilled expenses")).not.toBeChecked();
+
+  const saved = page.waitForResponse(
+    (r) => r.url().endsWith("/api/resources/recurringProfiles") && r.request().method() === "POST",
+  );
+  await page.getByRole("button", { name: "Save Recurring Template" }).click();
+  const body = (await saved).request().postDataJSON();
+  expect(body.lines.map((l: { name: string }) => l.name)).toEqual(["Hosting"]);
+  expect(body.unbilled).toMatchObject({ time: true, expenses: false });
+  // It starts a month after the invoice it came from, so no second invoice goes out today.
+  expect(body.nextDate > today(27)).toBe(true);
+  await expect(page).toHaveURL(/\/recurring-templates$/);
+  const { data } = await api(
+    page,
+    "GET",
+    `/api/resources/invoices?clientSourceId=${client.sourceId}`,
+  );
+  expect(data).toHaveLength(1);
+});
+
+test("Make Recurring on a new invoice shows what the template will bill", async ({ page }) => {
+  const client = await createClient(page);
+  const hourly = await create(page, "projects", {
+    title: uniq("Website"),
+    clientSourceId: client.sourceId,
+    projectType: "hourly_rate",
+    billingMethod: "project_rate",
+    rate: 130,
+  });
+  await create(page, "projects", {
+    title: uniq("Logo"),
+    clientSourceId: client.sourceId,
+    projectType: "fixed_price",
+    fixedPriceAmount: 425,
+  });
+  await create(page, "timeEntries", {
+    clientSourceId: client.sourceId,
+    projectSourceId: hourly.sourceId,
+    duration: 3600,
+    billable: true,
+    startedAt: `${today()}T09:00:00`,
+    isLogged: true,
+  });
+  await page.goto("/invoices/new");
+  await pickClient(page, client.organization);
+  await page.getByRole("button", { name: /Unbilled Time/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Add 2 Lines" }).click();
+  const main = page.getByRole("main");
+  await expect(main).toContainText("$555.00");
+
+  const recurring = page.getByText("Make Recurring", { exact: true });
+  const save = page.getByRole("button", { name: "Save Recurring Template" });
+  const time = page.getByLabel("Add the client's unbilled time");
+  const note = page.getByRole("note").filter({ hasText: "2 lines" });
+  await recurring.click();
+  await expect(note).toContainText("flat price needs an invoice of its own");
+  await expect(main).not.toContainText("$555.00");
+  await expect(time).toBeChecked();
+  // Off again, the lines are back.
+  await recurring.click();
+  await expect(note).toBeHidden();
+  await expect(main).toContainText("$555.00");
+  await recurring.click();
+
+  await time.uncheck();
+  await save.click();
+  await expect(page.getByText(/^Add a line, or turn on/)).toBeVisible();
+  // The person's own choice stays, whatever the switch would turn on.
+  await recurring.click();
+  await recurring.click();
+  await expect(time).not.toBeChecked();
+  await time.check();
+  await page.getByRole("combobox", { name: "Item name" }).fill(" ");
+  await page.getByRole("radio", { name: "Save it as a draft for me to review and send" }).check();
+  const saved = page.waitForResponse(
+    (r) => r.url().endsWith("/api/resources/recurringProfiles") && r.request().method() === "POST",
+  );
+  await save.click();
+  const template = (await (await saved).json()).data;
+  expect(Number(template.amount)).toBe(0);
+  // Today's invoice bills the hour, once.
+  await expect(page.getByText("Generated a draft invoice from the template.")).toBeVisible();
+  const { data } = await api(
+    page,
+    "GET",
+    `/api/resources/invoices?clientSourceId=${client.sourceId}`,
+  );
+  expect(data.map((i: { amount: string }) => Number(i.amount))).toEqual([130]);
+});
+
+test("Make Recurring takes back what it turned on, and leaves the schedule out", async ({
+  page,
+}) => {
+  const client = await createClient(page);
+  const project = await create(page, "projects", {
+    title: uniq("Website"),
+    clientSourceId: client.sourceId,
+    projectType: "hourly_rate",
+    billingMethod: "project_rate",
+    rate: 130,
+  });
+  await create(page, "timeEntries", {
+    clientSourceId: client.sourceId,
+    projectSourceId: project.sourceId,
+    duration: 3600,
+    billable: true,
+    startedAt: `${today()}T09:00:00`,
+    isLogged: true,
+  });
+  await page.goto("/invoices/new");
+  await pickClient(page, client.organization);
+  await page.getByRole("combobox", { name: "Item name" }).fill("Dues");
+  await page.getByLabel("Rate").first().fill("50");
+  await page.getByRole("button", { name: /Unbilled Time/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Add 1 Line" }).click();
+  await page.getByRole("button", { name: "Add a Payment Schedule" }).click();
+  const schedule = page.getByLabel("Payment schedule");
+  await expect(schedule).toBeVisible();
+
+  const recurring = page.getByText("Make Recurring", { exact: true });
+  const time = page.getByLabel("Add the client's unbilled time");
+  await recurring.click();
+  await expect(schedule).toBeHidden();
+  await expect(time).toBeChecked();
+  await recurring.click();
+  await expect(schedule).toBeVisible();
+  // Without the hour, there is no reason to bill the client's time.
+  await page.getByRole("button", { name: "Delete line 2" }).click();
+  await recurring.click();
+  await expect(time).not.toBeChecked();
+  const saved = page.waitForResponse(
+    (r) => r.url().endsWith("/api/resources/recurringProfiles") && r.request().method() === "POST",
+  );
+  await page.getByRole("button", { name: "Save Recurring Template" }).click();
+  const template = (await (await saved).json()).data;
+  expect(Number(template.amount)).toBe(50);
+  expect((await saved).request().postDataJSON().unbilled).toBeNull();
 });

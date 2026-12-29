@@ -1037,6 +1037,24 @@ describe("a scheduled retry due while Stripe can't be reached", () => {
       expect(s.retryRows(inv)[0].status).toBe("skipped");
     });
 
+    it("isn't called unpaid when the client paid another way before it's given up", async () => {
+      const { s, inv, due } = await cutOff();
+      const paid = await s.t.request("POST", "/api/resources/payments", {
+        invoiceSourceId: inv,
+        amount: s.invoice(inv).outstanding,
+        date: "2027-01-02",
+        type: "Check",
+      });
+      expect(paid.status, JSON.stringify(paid.json)).toBe(201);
+      const told = s.events("invoice.autobill_failed").length;
+      await s.retries(new Date(due + 72 * HOUR));
+      expect(s.events("invoice.autobill_failed")).toHaveLength(told);
+      expect(s.retryRows(inv)[0]).toMatchObject({
+        status: "skipped",
+        detail: "The invoice is paid.",
+      });
+    });
+
     it("isn't charged again when its charge may have been sent", async () => {
       const { s, stripe, inv, again } = await cutOff();
       setAutoBillState(s.t.db, inv, { status: "pending", attempt: 2 });

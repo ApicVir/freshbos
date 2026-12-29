@@ -31,7 +31,7 @@ import { paymentTermsDaysFor } from "../repositories/payment-terms";
 import { trackAutomaticChanges } from "../audit/record-changes";
 import { and, eq, sql } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
-import { clients, invoices, payments, recurringProfiles } from "../../db/schema";
+import { clients, invoices, payments, projects, recurringProfiles } from "../../db/schema";
 import { autoBillInvoice, autoBillStateOf, isDraftInvoice } from "../payments/saved-cards";
 import { oneAtATime } from "../payments/charge-lock";
 import type { AutoBillResult } from "../payments/saved-cards";
@@ -546,6 +546,29 @@ function templateLines(profile: Profile, issueDate: string, locale: string) {
 }
 
 /**
+ * A line is billed as it is when the template or the project has moved to another client, but it
+ * no longer counts as billing that project.
+ */
+function withOwnProjects(
+  db: DatabaseClient,
+  profile: Profile,
+  lines: Array<Record<string, unknown>>,
+) {
+  return lines.map((l) => {
+    const id = l.projectSourceId ?? l.project_id;
+    if (!id) return l;
+    const project = db
+      .select({ client: projects.clientSourceId })
+      .from(projects)
+      .where(eq(projects.sourceId, String(id)))
+      .get();
+    return project?.client && project.client !== profile.clientSourceId
+      ? { ...l, projectSourceId: null, project_id: null }
+      : l;
+  });
+}
+
+/**
  * A template's "unbilled time and expenses" line (FreshBooks: Add a Line → Import Unbilled Time and
  * Expenses on a recurring template): what to pull onto each invoice it makes. Kept in rawJson.unbilled.
  */
@@ -753,7 +776,10 @@ function createIssuedInvoice(
         createDate: issueDate,
         dueDate: addDays(issueDate, dueOffsetDays(deps.db, profile)),
         status: "draft",
-        lines: [...templateLines(profile, issueDate, locale), ...unbilled],
+        lines: [
+          ...withOwnProjects(deps.db, profile, templateLines(profile, issueDate, locale)),
+          ...unbilled,
+        ],
         ...discountCopied(profile),
         notes: fill(profile.notes),
         terms: fill(profile.terms),
@@ -1171,7 +1197,7 @@ function running(p: { status?: unknown; visibilityState?: unknown }): boolean {
 
 /**
  * Resuming a paused template, or restoring a deleted one, picks up at its first scheduled date on or
- * after today (same cadence and day of the month): the dates it missed while stopped aren't billed
+ * after today, or `from` (same cadence and day of the month): the dates it missed while stopped aren't billed
  * (#325), as a resumed recurring expense isn't back-filled (#321). An issue date that failed
  * (rawJson.issue_error) is kept, so it's issued on resume. `before` is the template before the
  * change; returns the new next issue date, or null when nothing moved.
@@ -1180,6 +1206,7 @@ export function resumeTemplateSchedule(
   db: DatabaseClient,
   profileSourceId: string,
   before: { status?: unknown; visibilityState?: unknown; rawJson?: unknown } | null | undefined,
+  from?: string,
 ): string | null {
   if (!before || running(before)) return null;
   const p = db
@@ -1188,8 +1215,8 @@ export function resumeTemplateSchedule(
     .where(eq(recurringProfiles.sourceId, profileSourceId))
     .get();
   if (!p || !running(p) || !p.nextDate || !parseFrequency(p.frequency)) return null;
-  const today = businessToday(loadReportBusinessInfo(db));
-  if (p.nextDate >= today) return null;
+  const first = from ?? businessToday(loadReportBusinessInfo(db));
+  if (p.nextDate >= first) return null;
   const raw = isRecord(p.rawJson) ? p.rawJson : {};
   // Read from before the change: saving the template clears the error so the date is retried.
   const failed = isRecord(before.rawJson) ? before.rawJson.issue_error : null;
@@ -1197,7 +1224,7 @@ export function resumeTemplateSchedule(
   const anchorDay = scheduleAnchorDay({ ...p, anchorDay: Number(raw.anchor_day) || null });
   let next: string | null = p.nextDate;
   // Bounded: a daily schedule stopped for decades is still a few thousand steps.
-  for (let i = 0; next && next < today && i < 40_000; i++)
+  for (let i = 0; next && next < first && i < 40_000; i++)
     next = nextIssueDate(next, p.frequency, anchorDay);
   // A date already issued (today's invoice went out before the template was paused or deleted) isn't
   // issued again: the scheduler would skip it, so the template's next date is the one after it.

@@ -18,7 +18,8 @@ import { serialize } from "node:v8";
 import { vi } from "vite-plus/test";
 import { APP_COMMIT, APP_VERSION } from "../shared/version";
 import type { AppServices } from "./app-context";
-import { forwardAuthRequest } from "./directory/identity";
+import { forwardAuthRequest, UNKNOWN_BUSINESS_RESPONSE } from "./directory/identity";
+import type { Deletion } from "./runtime/deletion";
 import { handleRecovery, recoveryOpResult } from "./backups/recovery";
 import type { HoldStore, RecoveryInput, RecoveryState } from "./backups/recovery";
 import { applyRestoreCarry } from "./backups/restore-points";
@@ -53,6 +54,8 @@ export type StartBackend = {
   recovery?: RecoveryState | null;
   /** The migration hold store (the R2 bucket). */
   hold?: HoldStore | null;
+  /** Whether this business is deleted, as the Durable Object keeps it. */
+  deletion?: Deletion;
   /** Counts `restart()` calls (the Durable Object's ctx.abort()). */
   restarts?: number;
   /** The next this many `call()`s fail as workerd fails a call to an object a deploy just reset. */
@@ -121,6 +124,8 @@ const databaseNamespace = {
     const run = async (op: string, input: unknown, meta: RequestMeta) => {
       const recovery = backend().recovery;
       if (recovery) return recoveryOpResult(recovery);
+      const deleted = await backend().deletion?.refuses(op);
+      if (deleted) return deleted;
       checkRpcSize(input);
       return executeOp(
         {
@@ -153,7 +158,9 @@ const databaseNamespace = {
         return body ? { ...rpcCopy(rest), body } : rpcCopy(rest);
       },
       auth: async (request: SerializedRequest) =>
-        rpcCopy(await forwardAuthRequest(backend().services, rpcCopy(request))),
+        (await backend().deletion?.closed())
+          ? UNKNOWN_BUSINESS_RESPONSE
+          : rpcCopy(await forwardAuthRequest(backend().services, rpcCopy(request))),
       recoveryRequest: async (input: RecoveryInput | null, meta: { clientIp: string }) =>
         rpcCopy(
           await handleRecovery(backend().recovery ?? null, rpcCopy(input), {
@@ -188,7 +195,9 @@ const databaseNamespace = {
         world.backends.delete(name);
       },
       receiveReceiptEmail: async (email: InboundReceiptEmail) =>
-        rpcCopy(await ingestReceiptEmail(backend().services, rpcCopy(email))),
+        (await backend().deletion?.closed())
+          ? { ok: false, reason: "Unknown recipient." }
+          : rpcCopy(await ingestReceiptEmail(backend().services, rpcCopy(email))),
     };
   },
 };

@@ -15,6 +15,8 @@ import { stopPush } from "./notifications/push";
 import { configureEmailBinding, configureEmailRuntime } from "./services/email-service";
 import { writeSettingsSection } from "./settings-store";
 import { createSqliteFileStorage } from "./storage/sqlite-file-storage";
+import { Deletion } from "./runtime/deletion";
+import { resumeBusiness } from "./recurring/resume-business";
 import { startFetch } from "./start-test-harness";
 import type { StartBackend, TestWorld } from "./start-test-harness";
 import { createTestDirectory } from "./directory/test-directory";
@@ -136,7 +138,25 @@ export function createTestApp(
       const other = world.backends.get(name);
       if (other) recordMemberAuthEvent(other.services, event);
     },
+    isDeleted: () => deletion.since !== null,
+    closeBusiness: (tellDirectory) => deletion.close(tellDirectory),
+    reopenIn: async (name) => {
+      await world.backends.get(name)!.deletion!.open();
+    },
   };
+  const marks = new Map<string, unknown>();
+  const deletion = new Deletion({
+    storage: {
+      get: async (key: string) => marks.get(key),
+      put: async (key: string, value: unknown) => void marks.set(key, value),
+      delete: async (key: string) => marks.delete(key),
+    } as unknown as DurableObjectStorage,
+    ask: () => directory.client.deletionOf(doName),
+    tellOpen: () => directory.client.businessOpened(doName),
+    resume: (deleted) => resumeBusiness({ ...services, ...deleted }),
+    armAlarm: async () => {},
+    askLater: async () => {},
+  });
   configureEmailRuntime({ runtime: env.runtime, env: env.vars });
   // Process-wide, like the Durable Object's startup: an app without the key really has no encryption.
   configureSecretKey(
@@ -167,6 +187,7 @@ export function createTestApp(
     backupToken: options.backupToken ?? null,
     vars,
     world,
+    deletion,
   };
   world.backends.set(doName, backend);
   /** `app.request(url, init)` for raw requests (non-JSON bodies, binary responses). */

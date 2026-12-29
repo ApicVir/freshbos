@@ -38,6 +38,7 @@ import { accessItems, markAccessReview } from "./access-review";
 import { hasRecentSignIn } from "./fresh-auth";
 import { businessLinkParam, nonPrimaryBusinessId } from "../business-context";
 import { BUSINESS_COOKIE } from "../business-id";
+import { ONLY_DELETED } from "../directory/service";
 import type { PersonalProfile } from "../directory/service";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
@@ -222,6 +223,7 @@ export const login = defineOp({
         ? await identity.signInAnywhere(identifier, password, requestInfo(ctx))
         : (await identity.verifyPassword("__none__", password), null);
       if (elsewhere?.retryAfterSeconds) throw tooManySignIns(elsewhere.retryAfterSeconds);
+      if (elsewhere?.onlyDeleted) throw new OpError(403, ONLY_DELETED);
       if (!elsewhere?.ok || !elsewhere.businessId) throw await failed();
       return openElsewhere(elsewhere);
     }
@@ -255,6 +257,7 @@ export const login = defineOp({
           )
         : null;
       if (elsewhere?.ok && elsewhere.businessId) return openElsewhere(elsewhere);
+      if (elsewhere?.onlyDeleted) throw new OpError(403, ONLY_DELETED);
       throw new OpError(
         403,
         unconfirmedInvite

@@ -92,6 +92,35 @@ revokes them in every business.
 - Suspending or removing someone in one business doesn't affect the others,
   or sign them out of them.
 
+## Deleting and restoring a business
+
+- An **Owner** deletes the business they're in under **Settings → Basic
+  Information → Delete this business**, by typing its name and their password.
+  Tokens and connected apps can't.
+- **Deleting hides the business and stops everything it does. Its records stay
+  on the install,** and there is no way to erase them from BosBooks. Old
+  entries in its activity log still expire, as they always do.
+- While it's deleted, nobody can open it: it's in nobody's business menu, and
+  its API, tokens, connected apps, client portal and client links answer that
+  there's nothing there, without naming it. It sends no email or webhooks,
+  issues no recurring invoices, charges no cards, reads no bank or emailed
+  receipts, runs no plugins and makes no backups.
+- A payment a client made on Stripe or PayPal just before is still recorded
+  when Stripe or PayPal reports it. You see it in Payments and on its invoice
+  after a restore.
+- **Any of its Owners can restore it at any time**, from **My Account →
+  Deleted businesses**. It comes back as it was: its records and reports,
+  members and roles, invitations, tokens and connected apps.
+- What came due while it was deleted never happens, not later either: no
+  invoice, no charge, no email to a client. Recurring invoices, retainers,
+  reminders and automatic charges continue with the next one that comes due
+  after you restore it. A retainer continues with its next full period.
+- The **first business** on an install can't be deleted: sign-in and setup run
+  in it. Nor can your only active business: create another one first.
+- Someone whose only business was deleted can't sign in until an Owner who also
+  has another business restores it. Keep that other business for as long as you
+  may want the deleted one back.
+
 ## What's shared and what's separate
 
 | Shared by every business (one per person)                                  | Separate in each business                                               |
@@ -170,7 +199,7 @@ set up before you added a business keeps working.
 
 ## Limits
 
-- A business can't be archived or deleted yet.
+- A business can be deleted and restored, but not archived.
 - Only an Owner can create a business, from a business they own. Team Members
   → Access → **Create New Business Entities** can give it to someone else.
   **Switch & Manage Multiple Businesses** (on for every role) can be turned off

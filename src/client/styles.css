@@ -468,6 +468,11 @@ select,
 textarea {
   font: inherit;
 }
+/* The browser's own gray is only 3.75:1 on a dark card. */
+::placeholder {
+  color: var(--text-faint);
+  opacity: 1;
+}
 /* One-line selects draw the same chevron as the Select component (.ctl-trigger) in place of the
    browser's arrow. !important because some selects (the currency pickers, the editor's small selects)
    set an inline background or padding, which would otherwise drop the chevron or run text under it. */

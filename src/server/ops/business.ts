@@ -29,6 +29,7 @@ import {
   writeSettingsSection,
 } from "../settings-store";
 import { assertBusinessEmailChangeAllowed } from "./settings";
+import { FreshAuthInput, requireFreshUserAuth, requireOwnerSession } from "./fresh-auth";
 import { defineOp, OpError } from "./types";
 
 /** GET /api/business-profile: the BusinessProfile from settings, with neutral defaults. */
@@ -98,7 +99,11 @@ export const listBusinesses = defineOp({
     if (name && listed && listed.name !== name) await ctx.services.identity.setBusinessName(name);
     const switches = mayListOtherBusinesses(auth);
     const data = list
-      .filter((b) => switches || b.businessId === current || b.status === "invited")
+      .filter(
+        (b) =>
+          b.status !== "deleted" &&
+          (switches || b.businessId === current || b.status === "invited"),
+      )
       .map((b) => ({
         ...b,
         name: b.businessId === current ? name || b.name : b.name,
@@ -107,6 +112,16 @@ export const listBusinesses = defineOp({
     return {
       ok: true as const,
       data,
+      /** Deleted ones this person can restore (My Account); never for a token or connected app. */
+      deleted: list
+        .filter(
+          (b) =>
+            b.status === "deleted" &&
+            b.roleLabel === "Owner" &&
+            !auth.apiTokenId &&
+            !auth.oauthGrantId,
+        )
+        .map((b) => ({ businessId: b.businessId, name: b.name, deletedAt: b.deletedAt })),
       current,
       activeBusiness: data.find((b) => b.current) ?? null,
       canCreate: !ctx.env.demo && mayCreateBusiness(auth),
@@ -368,5 +383,75 @@ export const leaveBusiness = defineOp({
     // Still signed in: their other businesses stay open.
     ctx.services.recordEvent("team_members.left", "team-api", { userSourceId: auth.userSourceId });
     return { ok: true as const };
+  },
+});
+
+export const DeleteBusinessInput = FreshAuthInput.extend({ name: z.string().max(200) });
+
+/**
+ * POST /api/businesses/:id/delete: an owner deletes the business they're in, with its name and their
+ * password. Only its state changes (src/server/runtime/deletion.ts); restoreBusiness undoes it.
+ */
+export const deleteBusiness = defineOp({
+  access: "session",
+  input: DeleteBusinessInput,
+  run: async (ctx, input) => {
+    const { identity } = ctx.services;
+    const { userSourceId } = requireOwnerSession(ctx, "delete the business", "Deleting a business");
+    const refused = await identity.whyNotDelete(userSourceId);
+    if (refused) throw new OpError(409, refused);
+    if (input.name.trim() !== getBusinessProfile(ctx.db).name.trim())
+      throw new OpError(400, "Type the business name exactly as it's shown.");
+    await requireFreshUserAuth(ctx, input, {
+      feature: "Deleting a business",
+      failedEvent: "business.password_check_failed",
+      source: "settings-api",
+    });
+    await ctx.services.closeBusiness!(async () => {
+      const { error } = await identity.deleteBusiness(userSourceId);
+      if (error) throw new OpError(409, error);
+    });
+    ctx.services.recordEvent("business.deleted", "settings-api", { userSourceId });
+    const [next] = (await identity.listBusinessesOf(userSourceId))
+      .filter((b) => b.status === "active")
+      .sort((a, b) => String(b.lastUsedAt ?? "").localeCompare(String(a.lastUsedAt ?? "")));
+    return { ok: true as const, nextBusinessId: next?.businessId ?? null };
+  },
+});
+
+export const RestoreBusinessInput = z.object({ businessId: z.string().max(40) });
+
+/**
+ * POST /api/businesses/:id/restore: any of a deleted business's owners brings it back, from the
+ * business they're in (My Account). The directory checks that they own it.
+ */
+export const restoreBusiness = defineOp({
+  access: "session",
+  input: RestoreBusinessInput,
+  run: async (ctx, { businessId }) => {
+    const auth = ctx.session!;
+    if (auth.apiTokenId || auth.oauthGrantId)
+      throw new OpError(403, "Restore a business while signed in to BosBooks.");
+    const restored = await ctx.services.identity.restoreBusiness(businessId, auth.userSourceId);
+    if (!restored) throw new OpError(404, "There's no deleted business of yours to restore here.");
+    try {
+      await ctx.services.reopenIn!(restored.doName);
+    } catch (err) {
+      console.warn("Couldn't open the restored business yet:", err);
+      throw new OpError(
+        503,
+        "BosBooks couldn't open the business yet. It's still under Deleted businesses: try again in a minute.",
+      );
+    }
+    try {
+      await ctx.services.recordAuthEventIn!(restored.doName, {
+        type: "business.restored",
+        source: "settings-api",
+        payload: { userSourceId: auth.userSourceId },
+      });
+    } catch (err) {
+      console.warn("Couldn't record the restore in the business's audit log:", err);
+    }
+    return { ok: true as const, businessId, name: restored.name };
   },
 });

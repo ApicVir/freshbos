@@ -61,7 +61,7 @@ export async function personsBusiness(
 }
 
 /** Durable Object names by business id, kept briefly (the same for every request of the install). */
-const doNames = new Map<string, { doName: string | null; at: number }>();
+const doNames = new Map<string, { doName: string | null; deleted: boolean; at: number }>();
 const DO_NAME_TTL_MS = 60_000;
 const DO_NAME_MAX_ENTRIES = 1_000;
 
@@ -92,6 +92,8 @@ export type BusinessTarget = {
   source?: BusinessSource;
   /** The cookie named a business that doesn't exist (any more): ignored, and to be cleared. */
   staleCookie?: boolean;
+  /** Deleted, as of up to DO_NAME_TTL_MS ago: its object is what refuses (runtime/deletion.ts). */
+  deleted?: boolean;
 };
 
 /** Where a request goes, or null when it names a business that doesn't exist. */
@@ -107,22 +109,25 @@ export async function businessTarget(request: Request): Promise<BusinessTarget |
   return { ...target, source };
 }
 
-/** The Durable Object of a business id, or null when there's no such (active) business. */
+/** The Durable Object of a business id (a deleted business's too), or null when there's none. */
 export async function targetOf(businessId: string): Promise<BusinessTarget | null> {
   const now = Date.now();
   const cached = doNames.get(businessId);
   let doName: string | null;
+  let deleted: boolean;
   if (cached && now - cached.at < DO_NAME_TTL_MS) {
-    doName = cached.doName;
+    ({ doName, deleted } = cached);
     doNames.delete(businessId);
     doNames.set(businessId, cached);
   } else {
     if (cached) doNames.delete(businessId);
-    doName = (await directory().resolveBusiness(businessId))?.doName ?? null;
+    const found = await directory().resolveBusiness(businessId);
+    doName = found?.doName ?? null;
+    deleted = found?.deleted ?? false;
     trimDoNames(now);
-    doNames.set(businessId, { doName, at: now });
+    doNames.set(businessId, { doName, deleted, at: now });
   }
-  return doName ? { businessId, doName } : null;
+  return doName ? { businessId, doName, ...(deleted ? { deleted } : {}) } : null;
 }
 
 /** Forgets where a business lives (a demo that was just deleted). */
@@ -133,7 +138,7 @@ export function forgetTarget(businessId: string): void {
 /** The R2 key of `key` for the request's business (src/server/file-storage.ts businessBucketKey). */
 export async function requestBucketKey(request: Request, key: string): Promise<string> {
   const target = await businessTarget(request);
-  if (!target) throw new Error("Unknown business");
+  if (!target || target.deleted) throw new Error("Unknown business");
   return businessBucketKey(target.businessId, key);
 }
 
@@ -143,5 +148,5 @@ export async function requestBucketKey(request: Request, key: string): Promise<s
  */
 export async function isBusinessMcpEndpoint(businessId: string): Promise<boolean> {
   const target = await targetOf(businessId);
-  return Boolean(target && target.doName !== PRIMARY_DO_NAME);
+  return Boolean(target && !target.deleted && target.doName !== PRIMARY_DO_NAME);
 }
