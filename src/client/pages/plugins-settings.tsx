@@ -14,6 +14,7 @@ import { AlertCircle, CheckCircle2, RefreshCw } from "lucide-react";
 import { APP_NAME } from "../../shared/app-info";
 import { PLUGIN_PERMISSIONS } from "../../shared/plugins";
 import type { PluginInfo, PluginList, PluginReport } from "../../shared/plugins";
+import { Field } from "../components/form-bits";
 import { Loading } from "../components/ui";
 import { useToast } from "../components/toast";
 import { apiGet, apiSend, errorMessage } from "../lib/api";
@@ -191,8 +192,11 @@ function PluginCard({ plugin }: { plugin: PluginInfo }) {
           </div>
           {connection ? <LastRun connection={connection} /> : null}
           <form onSubmit={save} style={{ display: "grid", gap: 12 }}>
-            <label style={{ display: "grid", gap: 4 }}>
-              <span style={{ fontWeight: 600, fontSize: 13.5 }}>{plugin.key.label}</span>
+            <Field
+              label={plugin.key.label}
+              required={!connection}
+              hint={`${plugin.key.help} It's stored encrypted, and the plugin itself never sees it.`}
+            >
               <input
                 className="input"
                 type="password"
@@ -202,23 +206,16 @@ function PluginCard({ plugin }: { plugin: PluginInfo }) {
                 value={key}
                 onChange={(e) => setKey(e.target.value)}
               />
-              <span className="muted" style={{ fontSize: 12.5 }}>
-                {plugin.key.help} It's stored encrypted, and the plugin itself never sees it.
-              </span>
-            </label>
+            </Field>
             {plugin.settings.map((s) => (
-              <label key={s.id} style={{ display: "grid", gap: 4 }}>
-                <span style={{ fontWeight: 600, fontSize: 13.5 }}>{s.label}</span>
+              <Field key={s.id} label={s.label} hint={s.help}>
                 <input
                   className="input"
                   maxLength={200}
                   value={settings[s.id] ?? ""}
                   onChange={(e) => setSettings({ ...settings, [s.id]: e.target.value })}
                 />
-                <span className="muted" style={{ fontSize: 12.5 }}>
-                  {s.help}
-                </span>
-              </label>
+              </Field>
             ))}
             {error ? (
               <div className="notice warn" role="alert">
