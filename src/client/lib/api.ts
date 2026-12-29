@@ -112,6 +112,8 @@ export type ClientRow = {
   language?: string | null;
   visibilityState: number | null;
   updatedAt: string | null;
+  /** Copied onto the client's new invoices, estimates and recurring templates (#1556). */
+  poNumber?: string | null;
   /** The client's own late-payment reminders and late fee, when set (src/shared/late-payments). */
   lateRemindersJson?: unknown;
   lateFeeJson?: unknown;

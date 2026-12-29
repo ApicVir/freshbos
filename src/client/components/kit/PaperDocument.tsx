@@ -31,6 +31,11 @@ import { isValidHex } from "../../pages/settings/options";
 import { currencyOptions } from "../../pages/documents/locale";
 import { splitBilledWork } from "../../pages/documents/recurring-template";
 import { appendLines } from "../../pages/documents/unbilled-lines";
+import {
+  documentProjectId,
+  prefilledPoNumber,
+  suggestedPoNumber,
+} from "../../pages/documents/po-number";
 import { apiGet, useResourceList } from "../../lib/api";
 import {
   LateFeeEditor,
@@ -185,6 +190,8 @@ export interface PaperClientInfo {
   lateFee?: LateFee | null;
   /** The client's own payment terms (days to pay); null when they use Settings → Invoices (#735). */
   paymentTermsDays?: number | null;
+  /** The client's PO number: a new document for them starts with it (#1556). */
+  poNumber?: string;
 }
 
 export interface PaperCompanyInfo {
@@ -1330,6 +1337,11 @@ export interface PaperDocumentEditorProps {
   onCreateInlineClient?: (client: PaperClientInfo) => Promise<PaperClientInfo>;
   /** "edit" changes the page title from "New …" to "Edit …". */
   mode?: "new" | "edit";
+  /**
+   * Each project's PO number, by project id: a new document billing one project starts with its PO
+   * number rather than the client's (#1556).
+   */
+  projectPoNumbers?: ReadonlyMap<string, string>;
   /** The document's Attachments section (pages/documents/attachments.tsx), under Notes and Terms. */
   attachmentsSlot?: ReactNode;
   /** A file is uploading in `attachmentsSlot`: Save and Send wait for it. */
@@ -1420,6 +1432,7 @@ export function PaperDocumentEditor({
   onSend,
   onCreateInlineClient,
   mode = "new",
+  projectPoNumbers,
   attachmentsSlot,
   attaching = false,
   renderUnbilledImport,
@@ -1593,6 +1606,21 @@ export function PaperDocumentEditor({
   const [lines, setLines] = useState<PaperLineItem[]>(
     initialData?.lines && initialData.lines.length > 0 ? initialData.lines : [STARTER_LINE],
   );
+  // A new document takes its project's PO number, else its client's, while the field is empty or
+  // still shows the one filled in; a PO number typed here is kept (#1556).
+  const lineProject = documentProjectId(lines);
+  const poSuggestion = suggestedPoNumber({
+    clientPoNumber: selectedClient?.poNumber,
+    projectPoNumber: lineProject ? projectPoNumbers?.get(lineProject) : undefined,
+  });
+  const lastPoSuggestion = useRef("");
+  useEffect(() => {
+    if (mode !== "new") return;
+    const previous = lastPoSuggestion.current;
+    if (poSuggestion === previous) return;
+    lastPoSuggestion.current = poSuggestion;
+    setPoNumber((current) => prefilledPoNumber(current, previous, poSuggestion));
+  }, [mode, poSuggestion]);
   const leftOff = useRef<PaperLineItem[]>([]);
   useEffect(() => {
     if (!onLinesLeftOff) return;

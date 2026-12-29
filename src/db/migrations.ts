@@ -2364,6 +2364,21 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 74,
+    name: "client_project_po_numbers",
+    // A PO number on a client and on a project, copied onto their new invoices, estimates and
+    // recurring templates (#1556). Safe to re-run.
+    up(db) {
+      for (const table of ["clients", "projects"]) {
+        const columns = db.prepare(`PRAGMA table_info("${table}")`).all() as Array<{
+          name: string;
+        }>;
+        if (!columns.some((c) => c.name === "po_number"))
+          db.exec(`ALTER TABLE ${table} ADD COLUMN po_number TEXT`);
+      }
+    },
+  },
 ];
 
 /** Migration 72's indexes (also in ./schema.ts). */

@@ -1,7 +1,7 @@
 /**
  * The client CSV: every column Export Clients writes, and how Import Clients reads it back, so an
  * export → import round trip keeps every client field (contact details, billing and shipping
- * address, tax ID, currency, language and notes).
+ * address, tax ID, PO number, currency, language and notes).
  *
  * FreshBooks parity: its client import maps name, email, phone and the address fields (Address
  * Line 1/2, City, State, Zip Code, Country); https://support.freshbooks.com/hc/en-us/articles/360003248452.
@@ -36,6 +36,7 @@ type ClientField =
   | "s_country"
   | "vat_name"
   | "vat_number"
+  | "po_number"
   | "note";
 
 type Column = {
@@ -161,6 +162,12 @@ export const CLIENT_CSV_COLUMNS: Column[] = [
     field: "vat_number",
     aliases: ["tax number", "vat number", "vat", "business number", "tax id number"],
     column: "vatNumber",
+  },
+  {
+    header: "PO Number",
+    field: "po_number",
+    aliases: ["po", "po #", "purchase order", "purchase order number"],
+    column: "poNumber",
   },
   { header: "Notes", field: "note", aliases: ["note", "internal notes"], column: "note" },
 ];
