@@ -1064,7 +1064,10 @@ function ReportDetailView() {
   const appliedPeriod = periodFromSearch(search, filters, today, calendar);
   const appliedStart = appliedPeriod.start;
   const appliedEnd = appliedPeriod.end;
-  const appliedMethod: "accrual" | "cash" = search.method ?? "accrual";
+  // Not in the URL: the business's accounting method (Settings → Accounting, #1554). Switching it
+  // here is for this viewing only, kept in the URL; the business's method stays as it is.
+  const defaultMethod = profile.accountingMethod;
+  const appliedMethod: "accrual" | "cash" = search.method ?? defaultMethod;
   // Reports that ignore the currency don't offer it (#962).
   // All Currencies (#969) is `allCurrencies=1` in the URL, ALL_CURRENCIES here.
   const appliedCurrency = !filters.currency
@@ -1132,7 +1135,7 @@ function ReportDetailView() {
 
   const handleResetSettings = () => {
     setDraftPeriod(periodFromSearch({}, filters, today, calendar));
-    setDraftMethod("accrual");
+    setDraftMethod(defaultMethod);
     setDraftCurrency("");
     setDraftFilters({});
     applySearch({});
@@ -1145,7 +1148,7 @@ function ReportDetailView() {
       return;
     }
     const next: ReportSearch = periodToSearch(draftPeriod, filters);
-    if (draftMethod === "cash") next.method = "cash";
+    if (hasMethod && draftMethod !== defaultMethod) next.method = draftMethod;
     if (draftCurrency === ALL_CURRENCIES && filters.allCurrencies) next.allCurrencies = 1;
     else if (draftCurrency && draftCurrency !== ALL_CURRENCIES && filters.currency)
       next.currency = draftCurrency;
@@ -1184,10 +1187,11 @@ function ReportDetailView() {
 
   const reportQuery = () => {
     const qs = new URLSearchParams(
-      asOfMode
-        ? { asOf: appliedEnd, end: appliedEnd, method: appliedMethod }
-        : { start: appliedStart, end: appliedEnd, method: appliedMethod },
+      asOfMode ? { asOf: appliedEnd, end: appliedEnd } : { start: appliedStart, end: appliedEnd },
     );
+    // Left out, the server uses the business's method, so a report isn't read twice while the
+    // business profile loads.
+    if (search.method) qs.set("method", search.method);
     if (appliedCurrency === ALL_CURRENCIES) qs.set("allCurrencies", "1");
     else if (appliedCurrency) qs.set("currency", appliedCurrency);
     for (const [param, value] of Object.entries(appliedFilters)) if (value) qs.set(param, value);

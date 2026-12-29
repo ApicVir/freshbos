@@ -810,3 +810,45 @@ test("the Reports page fills its width and shows favorites once there are any", 
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await columns()).toBe(1);
 });
+
+// #1554: reports start on the business's accounting method (Settings → Accounting). The business is
+// shown as on the cash method here (the profile is answered in the browser), so other specs running
+// at the same time keep the accrual default.
+test("reports start on the business's accounting method, and one viewing can switch it", async ({
+  page,
+}) => {
+  await page.route("**/api/business-profile", async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as Record<string, unknown> & { data?: Record<string, unknown> };
+    const data = { ...(body.data ?? body), accountingMethod: "cash" };
+    await route.fulfill({ response: res, json: body.data ? { ...body, data } : data });
+  });
+  const asked: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("/api/reports/profit-loss")) asked.push(r.url());
+  });
+
+  await page.goto("/reports/profit-loss");
+  await page.getByRole("button", { name: "Report Settings" }).click();
+  const drawer = page.getByRole("dialog", { name: "Report Settings" });
+  await expect(drawer.getByRole("radio", { name: /Cash/ })).toBeChecked();
+  // The business's method isn't asked for by name: the server uses it.
+  expect(asked.length).toBeGreaterThan(0);
+  expect(asked.every((u) => !u.includes("method="))).toBe(true);
+
+  // Accrual for this viewing: kept in the URL only.
+  await drawer.getByRole("radio", { name: /Accrual/ }).check();
+  await drawer.getByRole("button", { name: "Apply" }).click();
+  await expect(page).toHaveURL(/method=(%22)?accrual/);
+  await expect(page.getByRole("main")).toContainText("Accrual");
+
+  // Back on the business's method: no method in the URL.
+  await page.getByRole("button", { name: "Report Settings" }).click();
+  await drawer.getByRole("radio", { name: /Cash/ }).check();
+  await drawer.getByRole("button", { name: "Apply" }).click();
+  await expect(page).not.toHaveURL(/method=/);
+
+  // Settings → Accounting offers the method (this install's own is still accrual).
+  await page.goto("/settings/accounting");
+  await expect(page.getByLabel("Accounting method")).toHaveValue("accrual");
+});

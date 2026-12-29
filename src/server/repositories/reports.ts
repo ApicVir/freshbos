@@ -1906,8 +1906,13 @@ function buildReport(
   }
   const currency = (rawCurrency || baseCurrency).toUpperCase();
   reportScale = moneyScale(currency);
+  // Not asked for: the business's accounting method (Settings → Accounting, #1554).
   const accountingMethod: "accrual" | "cash" =
-    methodParam === "cash" || methodParam === "collected" ? "cash" : "accrual";
+    methodParam === "cash" || methodParam === "collected"
+      ? "cash"
+      : methodParam === "accrual"
+        ? "accrual"
+        : getBusinessProfile(db).accountingMethod;
 
   // Point-in-time reports accept `asOf` (alias for `end`) and are labelled "As of".
   if (params.asOf && !params.end) params = { ...params, end: params.asOf };
