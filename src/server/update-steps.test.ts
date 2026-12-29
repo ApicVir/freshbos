@@ -100,14 +100,15 @@ describe("steps to do by hand after an update", () => {
     // Imported templates can have no visibility at all.
     t.sqlite.exec("UPDATE recurring_profiles SET visibility_state = NULL");
     updateFromBeforeSteps(t);
-    expect(await pending(t)).toEqual(["0.8.51"]);
+    // Any active template also brings the 0.8.58 step (templates made with Make Recurring).
+    expect(await pending(t)).toEqual(["0.8.51", "0.8.58"]);
     t.sqlite.exec("UPDATE recurring_profiles SET visibility_state = 1"); // deleted
     expect(await pending(t)).toEqual([]);
     t.sqlite.exec("UPDATE recurring_profiles SET visibility_state = 0");
     await t.request("PUT", `/api/resources/recurringProfiles/${template.json.data.sourceId}`, {
       email: { to: "jane@example.com" },
     });
-    expect(await pending(t)).toEqual([]);
+    expect(await pending(t)).toEqual(["0.8.58"]);
     t.close();
   });
 
