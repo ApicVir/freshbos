@@ -14,7 +14,7 @@ import { eq } from "drizzle-orm";
 import type { DatabaseClient } from "../db/client";
 import { businessSettings, businesses } from "../db/schema";
 import { nonPrimaryBusinessId } from "./business-context";
-import { EMPTY_BUSINESS_PROFILE } from "../shared/business";
+import { EMPTY_BUSINESS_PROFILE, normalizeAccountingMethod } from "../shared/business";
 import type { BusinessProfile } from "../shared/business";
 import { documentBrandFrom } from "../shared/document-style";
 import { formatBusinessDate, normalizeDateFormat } from "../shared/field-date-format";
@@ -202,7 +202,8 @@ const DEFAULT_SETTINGS: Record<string, Section> = {
   "recurring-templates": { autoApplyCredits: true },
   // Settings → Invoices → Payment terms (#735): days from issue to due for new invoices.
   invoices: { paymentTermsDays: 30 },
-  accounting: { advancedAccounting: false, financialLockDate: "" },
+  // accountingMethod (#1554): the reports' default, "accrual" or "cash".
+  accounting: { advancedAccounting: false, financialLockDate: "", accountingMethod: "accrual" },
   apps: { connectedApps: [] },
 };
 
@@ -662,6 +663,7 @@ export function getBusinessProfile(db: DatabaseClient): BusinessProfile {
     expenseAmountsIncludeTax: expenseAmountsIncludeTax(db),
     paymentTermsDays:
       normalizePaymentTermsDays(all.invoices?.paymentTermsDays) ?? DEFAULT_INVOICE_DUE_DAYS,
+    accountingMethod: normalizeAccountingMethod(all.accounting?.accountingMethod),
   };
 }
 
@@ -704,6 +706,7 @@ const PROFILE_TO_SETTINGS: Record<keyof BusinessProfile, [string, string] | null
   defaultProjectServiceIds: null,
   expenseAmountsIncludeTax: null,
   paymentTermsDays: null,
+  accountingMethod: null,
 };
 
 export function updateBusinessProfile(

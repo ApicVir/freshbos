@@ -478,6 +478,15 @@ export const updateSection = defineOp({
         if (lock && !isCalendarDate(lock))
           throw new OpError(400, "Lock date must be a date (YYYY-MM-DD), or empty to unlock");
       }
+      // Settings → Accounting → Accounting method (#1554): the reports' default.
+      if (
+        section === "accounting" &&
+        body.accountingMethod !== undefined &&
+        body.accountingMethod !== "accrual" &&
+        body.accountingMethod !== "cash"
+      ) {
+        throw new OpError(400, "Accounting method must be accrual or cash");
+      }
       // Settings → Invoices → Payment terms (#735): whole days, 0 (due on receipt) to 365.
       if (section === "invoices" && body.paymentTermsDays !== undefined) {
         const days = normalizePaymentTermsDays(body.paymentTermsDays);

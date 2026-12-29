@@ -330,7 +330,7 @@ const TOOLS: ToolDef[] = [
         method: {
           type: "string",
           enum: ["accrual", "cash"],
-          description: "Accounting method (default: accrual)",
+          description: "Accounting method (default: the business's, Settings → Accounting)",
         },
         compare: {
           type: "string",

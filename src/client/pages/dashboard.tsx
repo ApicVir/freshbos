@@ -260,7 +260,10 @@ export function DashboardPage() {
   const [plCurrencySel, setPlCurrency] = useState<CurrencyCode>("");
   const [plPeriod, setPlPeriod] = useState("thisYear");
   const [plGroup, setPlGroup] = useState<"month" | "quarter">("month");
-  const [plAccountingMethod, setPlAccountingMethod] = useState<"accrual" | "cash">("accrual");
+  // Empty: the business's accounting method (Settings → Accounting, #1554); a change here is for
+  // this visit only.
+  const [plMethodSel, setPlAccountingMethod] = useState<"" | "accrual" | "cash">("");
+  const plAccountingMethod = plMethodSel || profile.accountingMethod;
   const [revenueCurrencySel, setRevenueCurrency] = useState<CurrencyCode>("");
   const [revenuePeriod, setRevenuePeriod] = useState("thisYear");
   const [spendingCurrencySel, setSpendingCurrency] = useState<CurrencyCode>("");

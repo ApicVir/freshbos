@@ -153,7 +153,7 @@ export const ReportInput = z.object({
   start: reportParam,
   end: reportParam,
   currency: reportParam,
-  /** "accrual" (default) or "cash". */
+  /** "accrual" or "cash"; left out: the business's accounting method (Settings → Accounting, #1554). */
   method: reportParam,
   asOf: reportParam,
   /** Profit and Loss: "previous-period" or "previous-year". */
