@@ -922,6 +922,44 @@ describe("FreshBooks import end to end", () => {
     expectReconciled(app, "USD");
   });
 
+  it("counts a prepayment's use once when an older prepayment is imported after it", async () => {
+    const { app, fb, run } = await setup({ perPage: 50 });
+    expect((await run()).status).toBe("completed");
+    const data = fb.state.data;
+    const credit = data.creditNotes.find((c) => c.id === 95003)!;
+    data.payments.push({
+      ...data.payments.find((p) => p.id === 81014)!,
+      id: 81099,
+      logid: 81099,
+      invoiceid: 73016,
+      clientid: 6103,
+      date: "2025-06-10",
+      amount: { amount: "30.00", code: "USD" },
+    });
+    const left = () =>
+      app.sqlite
+        .prepare(
+          `SELECT sum(remaining_amount) AS n FROM credit_notes
+            WHERE client_source_id = '6103' AND currency_code = 'USD'`,
+        )
+        .get();
+    expect((await run("merge")).status).toBe("completed");
+    expect(left()).toEqual({ n: 45 });
+    data.creditNotes.push({
+      ...credit,
+      id: 95099,
+      creditid: 95099,
+      credit_number: "CR-0099",
+      create_date: "2025-01-05",
+      amount: { amount: "100.00", code: "USD" },
+    });
+    for (let i = 0; i < 2; i++) {
+      expect((await run("merge")).status).toBe("completed");
+      expect(left()).toEqual({ n: 145 });
+    }
+    expectReconciled(app, "USD");
+  });
+
   it("gives back only the deleted use of a prepayment that FreshBooks says is used for more", async () => {
     const { app, fb, run } = await setup({ perPage: 50 });
     // Credit 95003: 75 received, 50 used. Only 30 of that came with a payment.

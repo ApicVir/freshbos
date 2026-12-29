@@ -6428,8 +6428,8 @@ function availableOverpayment(
 
 /**
  * Recomputes every active credit note of `clientSourceId` in one matching pass. `givenBack`: after an
- * import, what deleted uses give back per currency. FreshBooks may count uses it has no payment for,
- * so no more than that comes off what a credit says is used.
+ * import, what deleted uses give back per currency. When FreshBooks' credits together count more uses
+ * than there are payments for, no more than that comes off what each says is used.
  */
 export function recomputeClientCreditBalances(
   db: DatabaseClient,
@@ -6449,10 +6449,12 @@ export function recomputeClientCreditBalances(
     .all();
   if (clientCredits.length === 0) return;
   const byNote = clientCreditPaymentsByNote(db, clientSourceId, undefined, clientCredits);
-  for (const cn of clientCredits) {
+  const ids = clientCredits.map((cn) => cn.sourceId);
+  const imported = givenBack ? loadImportedCreditPaid(db, ids) : new Map<string, number>();
+  const unexplained = new Map<string, number>();
+  const balances = clientCredits.map((cn) => {
     const creditPays = byNote.get(cn.sourceId) ?? [];
     const currency = cn.currencyCode || baseCurrency;
-    const totalCredit = round2(num(cn.amount), currency);
     const appliedAmount = round2(
       fromMinor(
         creditPays.reduce((s, p) => s + p.amountMinor, 0),
@@ -6464,14 +6466,23 @@ export function recomputeClientCreditBalances(
       creditRefunds(cn.rawJson).reduce((s, r) => s + toMinor(num(r.amount), 3), 0),
       3,
     );
-    let usedAmount = round2(appliedAmount + refundedAmount, currency);
-    if (givenBack) {
-      const recorded = num(cn.paidAmount);
+    const usedAmount = round2(appliedAmount + refundedAmount, currency);
+    if (imported.has(cn.sourceId)) {
+      const before = unexplained.get(currency) ?? -(givenBack?.get(currency) ?? 0);
+      unexplained.set(currency, before + num(cn.paidAmount) - usedAmount);
+    }
+    return { cn, currency, appliedAmount, refundedAmount, usedAmount };
+  });
+  for (const { cn, currency, appliedAmount, refundedAmount, ...matched } of balances) {
+    const totalCredit = round2(num(cn.amount), currency);
+    const recorded = num(cn.paidAmount);
+    let { usedAmount } = matched;
+    if (givenBack && imported.has(cn.sourceId) && unexplained.get(currency)! > 0.0005) {
       const back = givenBack.get(currency) ?? 0;
       usedAmount = Math.max(usedAmount, round2(recorded - back, currency));
-      if (usedAmount === recorded) continue;
       givenBack.set(currency, back - Math.max(0, recorded - usedAmount));
     }
+    if (givenBack && usedAmount === recorded) continue;
     const remainingAmount = round2(Math.max(0, totalCredit - usedAmount), currency);
     const raw = isRecord(cn.rawJson) ? { ...cn.rawJson } : {};
     raw.amount = moneyObj(totalCredit, currency);
