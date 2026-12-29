@@ -205,6 +205,35 @@ describe("generate_invoice", () => {
     expect(te.billed).toBe(true);
     expect(te.invoiceSourceId).toBe(inv.sourceId);
   });
+
+  it("an invoice bills only its own client's work", () => {
+    const db = setup();
+    const bakery = create(db, "clients", { organization: "Sample Bakery" });
+    const studio = create(db, "clients", { organization: "Example Studio" });
+    const hour = entry(db, { clientSourceId: bakery.sourceId, duration: 3600 });
+    const logo = create(db, "projects", {
+      title: "Logo",
+      clientSourceId: bakery.sourceId,
+      projectType: "fixed_price",
+      fixedPriceAmount: 425,
+    });
+    const time = { name: "Time", qty: 1, unitCost: 130, modernTimeEntries: [hour.sourceId] };
+    const flat = { name: "Logo", qty: 1, unitCost: 425, projectSourceId: logo.sourceId };
+    const own = { name: "Hosting", qty: 1, unitCost: 50 };
+    const inv = create(db, "invoices", { clientSourceId: studio.sourceId, lines: [own] });
+    for (const line of [time, { ...flat, flatRate: "full" }]) {
+      const lines = [own, line];
+      expect(() => create(db, "invoices", { clientSourceId: studio.sourceId, lines })).toThrow(
+        /another client/,
+      );
+      expect(() => updateTypedResource(db, "invoices", inv.sourceId, { lines })).toThrow(
+        /another client/,
+      );
+    }
+    expect(any(getResource(db, "timeEntries", hour.sourceId)).billed).toBe(false);
+    create(db, "invoices", { clientSourceId: bakery.sourceId, lines: [time, flat] });
+    expect(any(getResource(db, "timeEntries", hour.sourceId)).billed).toBe(true);
+  });
 });
 
 describe("timers and project totals", () => {

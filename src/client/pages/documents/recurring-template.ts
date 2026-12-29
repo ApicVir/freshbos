@@ -7,6 +7,7 @@
  */
 import { scheduleFromCode, schedulePayload } from "../recurring-schedule";
 import type { ScheduleValues } from "../recurring-schedule";
+import { addMonths } from "../../../shared/payment-schedule";
 
 /** FreshBooks frequency codes, as stored; older templates may hold the label instead. */
 export const RECURRING_FREQUENCIES: Array<{ code: string; label: string }> = [
@@ -133,6 +134,19 @@ export function templateSettingsFrom(
 }
 
 /**
+ * The first issue date of a template made from a saved invoice: a month after an invoice that was
+ * sent, because a template that starts today bills and emails the same work again at once. Today for a
+ * draft, or when that date has passed.
+ */
+export function firstIssueDate(
+  invoice: { createDate?: string | null; draft: boolean },
+  today: string,
+): string {
+  const next = invoice.draft ? "" : addMonths(invoice.createDate ?? "", 1);
+  return next > today ? next : today;
+}
+
+/**
  * FreshBooks doesn't backdate a recurring template: its next issue date must be today or later.
  * A past date would bill every missed period at once. An existing template may keep a past date it
  * already has (the schedule catches it up); only a new or changed date is checked.
@@ -174,32 +188,27 @@ const INVOICE_ONLY_KEYS = [
   "attachments",
 ] as const;
 
+type BilledWork = { modernTimeEntries?: unknown[]; expenseSourceId?: unknown; flatRate?: unknown };
+const billsTime = (l: BilledWork) => Boolean(l.modernTimeEntries?.length);
+
 /**
- * Lines imported from unbilled time or expenses (they carry the time or the expense they bill).
- * A template can't keep them: the time is billed once, so every invoice after the first would fail
- * with "already billed" (#313). They are left off, and the template's unbilled time and expenses
- * line bills new time and expenses on each invoice instead (FreshBooks: Import Unbilled Time and
- * Expenses on a recurring template).
+ * Takes the lines off that bill tracked time, a flat-rate project's price or an expense (they carry what
+ * they bill). That work is billed once, so a template can't keep them: each invoice it makes would bill
+ * it again (#313). The template's unbilled time and expenses line bills new time and expenses instead
+ * (FreshBooks: Import Unbilled Time and Expenses on a recurring template).
+ *
+ * The editor does it before it shows the lines, so its total is what the template bills.
  */
-export function splitImportedUnbilled(lines: unknown): {
-  lines: Array<Record<string, unknown>>;
-  time: boolean;
-  expenses: boolean;
-} {
-  const out: Array<Record<string, unknown>> = [];
-  let time = false;
-  let expenses = false;
-  for (const l of Array.isArray(lines) ? (lines as Array<Record<string, unknown>>) : []) {
-    const hasTime = Array.isArray(l.modernTimeEntries) && l.modernTimeEntries.length > 0;
-    const hasExpense = l.expenseSourceId != null && l.expenseSourceId !== "";
-    time ||= hasTime;
-    expenses ||= hasExpense;
-    if (!hasTime && !hasExpense) {
-      const { modernTimeEntries: _t, expenseSourceId: _e, ...rest } = l;
-      out.push(rest);
-    }
-  }
-  return { lines: out, time, expenses };
+export function splitBilledWork<L extends BilledWork>(lines: L[]) {
+  const left = lines.filter((l) => billsTime(l) || l.expenseSourceId || l.flatRate);
+  return {
+    kept: lines.filter((l) => !left.includes(l)),
+    left,
+    time: left.some(billsTime),
+    expenses: left.some((l) => l.expenseSourceId),
+    /** A flat price without time on it: a template never bills one, so it needs its own invoice. */
+    flatPrice: left.some((l) => l.flatRate && !billsTime(l)),
+  };
 }
 
 /**
@@ -222,13 +231,7 @@ export function templateBody(
   for (const key of INVOICE_ONLY_KEYS) delete body[key];
   // A new template is described by its first line (invoiceBody's description); a saved one keeps its own.
   if (!opts.isNew) body.description = opts.description ?? "";
-  const imported = splitImportedUnbilled(body.lines);
-  if (Array.isArray(body.lines)) body.lines = imported.lines;
-  const unbilled = {
-    ...settings.unbilled,
-    time: settings.unbilled.time || imported.time,
-    expenses: settings.unbilled.expenses || imported.expenses,
-  };
+  const { unbilled } = settings;
   const { frequency, nextDate, totalOccurrences } = schedulePayload(
     settings.schedule,
     opts.occurrences ?? 0,

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  firstIssueDate,
   frequencyCode,
   pastNextDateProblem,
+  splitBilledWork,
   templateBody,
   templateSettingsFrom,
   templateSettingsProblem,
@@ -179,21 +181,43 @@ describe("recurring template unbilled line and email (#244)", () => {
   });
 
   // #313 (reported by tommyent): Make Recurring kept imported time, so later issue dates failed.
-  it("leaves imported unbilled time and expenses off a template and turns its unbilled line on", () => {
-    const body = templateBody(
-      {
-        description: "Hosting",
-        lines: [
-          { name: "Hosting", qty: 1, unitCost: 50, modernTimeEntries: [], expenseSourceId: null },
-          { name: "Website", qty: 2, unitCost: 100, modernTimeEntries: ["te-1"] },
-          { name: "Fonts", qty: 1, unitCost: 40, modernTimeEntries: [], expenseSourceId: "e-1" },
-        ],
-      },
-      templateSettingsFrom(null, "2027-01-01"),
-      { createDate: "2027-01-01", isNew: true },
-    );
-    expect(body.lines).toEqual([{ name: "Hosting", qty: 1, unitCost: 50 }]);
-    expect(body.unbilled).toEqual({ time: true, expenses: true, format: "detailed" });
+  it("takes off the lines that bill work once, and says what they billed", () => {
+    // A project link alone isn't billed work: an estimate's own lines can have one.
+    const hosting = { name: "Hosting", projectSourceId: "p-1", modernTimeEntries: [] };
+    const hours = { name: "Website", modernTimeEntries: ["te-1"] };
+    const fonts = { name: "Fonts", modernTimeEntries: [], expenseSourceId: "e-1" };
+    const flat = { name: "Logo", flatRate: "full" };
+    const nothing = { time: false, expenses: false, flatPrice: false };
+    expect(splitBilledWork([hosting])).toEqual({ kept: [hosting], left: [], ...nothing });
+    expect(splitBilledWork([hours, hosting, fonts])).toEqual({
+      kept: [hosting],
+      left: [hours, fonts],
+      ...nothing,
+      time: true,
+      expenses: true,
+    });
+    expect(splitBilledWork([flat])).toEqual({
+      kept: [],
+      left: [flat],
+      ...nothing,
+      flatPrice: true,
+    });
+    // With time on it, the template bills the price with that time.
+    expect(splitBilledWork([{ ...flat, ...hours }])).toMatchObject({
+      time: true,
+      flatPrice: false,
+    });
+  });
+
+  it("starts a template made from a sent invoice a month after that invoice", () => {
+    const from = (createDate: string | null, draft = false) =>
+      firstIssueDate({ createDate, draft }, "2027-01-31");
+    expect(from("2027-01-31")).toBe("2027-02-28");
+    expect(from("2027-01-10")).toBe("2027-02-10");
+    // Its next one is already due, or it was never sent: today.
+    expect(from("2026-11-10")).toBe("2027-01-31");
+    expect(from("2027-01-31", true)).toBe("2027-01-31");
+    expect(from(null)).toBe("2027-01-31");
   });
 
   it("keeps a saved template's description, and the count left on a completed one (#313)", () => {

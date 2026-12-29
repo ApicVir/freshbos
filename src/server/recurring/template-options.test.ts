@@ -305,6 +305,28 @@ describe("unbilled line and flat-rate projects (#313, reported by tommyent)", ()
       .get()!;
     expect(Number(project.billedAmount)).toBe(600);
   });
+
+  it("keeps billing its line, but not another client's project", async () => {
+    const { t, deps, template, profile, invoice } = setup();
+    flatProject(t, "p-care", "Site care", "300");
+    createTypedResource(t.db, "clients", { sourceId: "c-other", organization: "Example Studio" });
+    const tpl = template({
+      lines: [{ name: "Site care", qty: 1, unitCost: 300, projectSourceId: "p-care" }],
+    });
+    t.db
+      .update(schema.projects)
+      .set({ clientSourceId: "c-other" })
+      .where(eq(schema.projects.sourceId, "p-care"))
+      .run();
+    const [run] = await runProfile(deps, profile(tpl.sourceId), { today: "2027-01-31" });
+    expect(Number(invoice(run.invoiceSourceId!).amount)).toBe(300);
+    const project = t.db
+      .select()
+      .from(schema.projects)
+      .where(eq(schema.projects.sourceId, "p-care"))
+      .get()!;
+    expect(Number(project.billedAmount ?? 0)).toBe(0);
+  });
 });
 
 describe("a template whose lines bill time that's already billed (#313)", () => {

@@ -9,6 +9,7 @@ import { paperDocToApiBody, templateEditorData } from "../../client/pages/forms"
 import type { RecurringTemplateRow } from "../../client/pages/forms";
 import { computeDocumentTotals } from "../../client/pages/documents/totals";
 import {
+  splitBilledWork,
   templateBody,
   templateSettingsFrom,
 } from "../../client/pages/documents/recurring-template";
@@ -375,4 +376,22 @@ describe("recurring template options (#244)", () => {
       .run(tpl.sourceId);
     expect(due()).not.toContain(tpl.sourceId);
   });
+});
+
+it("finds work that is billed once in a template stored earlier", async () => {
+  const { t, client } = await owner();
+  const tpl = await create(t, {
+    clientSourceId: client.sourceId,
+    frequency: "m",
+    lines: [
+      { name: "Dues", qty: 1, unitCost: 40 },
+      { name: "Time", qty: 1, unitCost: 130, modernTimeEntries: ["7"] },
+      { name: "Logo", qty: 1, unitCost: 425, flatRate: "full", projectSourceId: "9" },
+    ],
+  });
+  const lines = templateEditorData(tpl as RecurringTemplateRow, undefined).lines ?? [];
+  const { kept, left, time } = splitBilledWork(lines);
+  expect(kept.map((l) => l.name)).toEqual(["Dues"]);
+  expect(left.map((l) => l.projectSourceId)).toEqual([undefined, "9"]);
+  expect(time).toBe(true);
 });
