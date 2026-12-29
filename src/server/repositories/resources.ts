@@ -684,6 +684,41 @@ function sentId(body: Record<string, unknown>, key: string, alias: string) {
   return value === undefined ? undefined : str(value);
 }
 
+/**
+ * A new invoice's, estimate's or recurring template's PO number (#1556): the one the request sends
+ * (an empty one stays empty), else its project's, else its client's. The project is the one sent,
+ * or the one project its lines bill.
+ */
+function newDocumentPoNumber(
+  db: DatabaseClient,
+  body: Record<string, unknown>,
+  clientSourceId: string | null,
+  projectSourceId: string | null,
+  lines: ReadonlyArray<{ projectSourceId?: string | null }> = [],
+): string | null {
+  const sent = sentId(body, "poNumber", "po_number");
+  if (sent !== undefined) return sent;
+  const lineProjects = new Set(lines.map((l) => l.projectSourceId).filter(Boolean));
+  const project =
+    projectSourceId ?? (lineProjects.size === 1 ? String([...lineProjects][0]) : null);
+  const fromProject = project
+    ? db
+        .select({ poNumber: projects.poNumber })
+        .from(projects)
+        .where(eq(projects.sourceId, project))
+        .get()?.poNumber
+    : null;
+  if (fromProject?.trim()) return fromProject.trim();
+  const fromClient = clientSourceId
+    ? db
+        .select({ poNumber: clients.poNumber })
+        .from(clients)
+        .where(eq(clients.sourceId, clientSourceId))
+        .get()?.poNumber
+    : null;
+  return fromClient?.trim() || null;
+}
+
 function num(value: unknown): number {
   if (isRecord(value) && "amount" in value) {
     const inner = Number(value.amount);
@@ -9783,6 +9818,7 @@ function createTypedResourceImpl(
         language,
         vat_name: str(body.vatName ?? body.vat_name),
         vat_number: str(body.vatNumber ?? body.vat_number) ?? "",
+        po_number: str(body.poNumber ?? body.po_number) ?? "",
         note: str(body.note ?? body.notes),
         allow_late_fees: Boolean(body.allowLateFees ?? body.allow_late_fees ?? false),
         allow_late_notifications: Boolean(
@@ -9827,6 +9863,7 @@ function createTypedResourceImpl(
           fax: str(rawJson.fax),
           vatName: str(body.vatName ?? body.vat_name),
           vatNumber: str(body.vatNumber ?? body.vat_number),
+          poNumber: str(body.poNumber ?? body.po_number),
           note: str(body.note ?? body.notes),
           language,
           allowLateFees: Boolean(body.allowLateFees ?? body.allow_late_fees ?? false),
@@ -9977,6 +10014,7 @@ function createTypedResourceImpl(
         str(body.description) ?? math.lines[0]?.description ?? math.lines[0]?.name ?? "";
       const projectSourceId = str(body.projectSourceId ?? body.project_id ?? body.projectid);
       assertInvoiceProject(db, projectSourceId, clientSourceId);
+      const poNumber = newDocumentPoNumber(db, body, clientSourceId, projectSourceId, math.lines);
 
       // A payment schedule takes the place of a deposit (its first installment is the deposit).
       const schedule = paymentScheduleFromBody(
@@ -10025,7 +10063,7 @@ function createTypedResourceImpl(
         outstanding: moneyObj(math.totalAmount, currency),
         discount_value: String(math.discountRate),
         discount_total: moneyObj(math.discountAmount > 0 ? -math.discountAmount : 0, currency),
-        po_number: str(body.poNumber ?? body.po_number),
+        po_number: poNumber,
         description,
         notes: str(body.notes) ?? "",
         terms: str(body.terms) ?? "",
@@ -10074,7 +10112,7 @@ function createTypedResourceImpl(
           description: str(description),
           notes: str(body.notes),
           terms: str(body.terms),
-          poNumber: str(body.poNumber ?? body.po_number),
+          poNumber,
           discountValue: String(math.discountRate),
           discountTotal: fmt2(math.discountAmount > 0 ? -math.discountAmount : 0, currency),
           currencyCode: currency,
@@ -10189,6 +10227,13 @@ function createTypedResourceImpl(
       );
       const uiStatus = str(body.uiStatus ?? body.ui_status ?? body.status) ?? "draft";
       const displayStatus = uiStatus === "draft" ? "draft" : "sent";
+      const poNumber = newDocumentPoNumber(
+        db,
+        body,
+        clientSourceId,
+        str(body.projectSourceId ?? body.project_id),
+        math.lines,
+      );
       const statusInt =
         uiStatus === "invoiced"
           ? 6
@@ -10286,7 +10331,7 @@ function createTypedResourceImpl(
         amount: moneyObj(math.totalAmount, currency),
         discount_total: moneyObj(math.discountAmount > 0 ? -math.discountAmount : 0, currency),
         discount_value: String(math.discountRate),
-        po_number: str(body.poNumber ?? body.po_number),
+        po_number: poNumber,
         description,
         notes: str(body.notes) ?? "",
         terms: str(body.terms) ?? "",
@@ -10322,7 +10367,7 @@ function createTypedResourceImpl(
           description: str(description),
           notes: str(body.notes),
           terms: str(body.terms),
-          poNumber: str(body.poNumber ?? body.po_number),
+          poNumber,
           discountValue: String(math.discountRate),
           discountTotal: fmt2(math.discountAmount > 0 ? -math.discountAmount : 0, currency),
           accepted: uiStatus === "accepted",
@@ -10918,6 +10963,7 @@ function createTypedResourceImpl(
         description: str(body.description) ?? "",
         due_date: str(body.dueDate ?? body.due_date),
         client_id: clientSourceId ? Number(clientSourceId) || clientSourceId : null,
+        po_number: str(body.poNumber ?? body.po_number),
         internal,
         budget,
         fixed_price: fixedPriceAmount,
@@ -10948,6 +10994,7 @@ function createTypedResourceImpl(
           budget: budget !== null ? String(budget) : null,
           dueDate: str(body.dueDate ?? body.due_date),
           internal,
+          poNumber: str(body.poNumber ?? body.po_number),
           projectManagerId: str(body.projectManagerId ?? body.project_manager_id),
           // Internal projects have no client to invite.
           clientAccess: !internal && Boolean(body.clientAccess ?? false),
@@ -11711,7 +11758,7 @@ function createTypedResourceImpl(
           description: str(body.description),
           notes: str(body.notes),
           terms: str(body.terms),
-          poNumber: str(body.poNumber),
+          poNumber: newDocumentPoNumber(db, body, clientSourceId, null, math.lines),
           discountValue: String(math.discountRate),
           discountTotal: fmt2(math.discountAmount, currency),
           amount: fmt2(math.totalAmount, currency),
@@ -11953,6 +12000,7 @@ const CLIENT_EXTRA_FIELDS = [
   ["sCountry", "s_country"],
   ["vatName", "vat_name"],
   ["vatNumber", "vat_number"],
+  ["poNumber", "po_number"],
   ["homePhone", "home_phone"],
   ["fax", "fax"],
 ] as const;
@@ -12201,7 +12249,7 @@ function updateTypedResourceImpl(
       if (!organization && !firstName && !lastName && !email) {
         throw httpError(400, "A client needs a name, a company name or an email address.");
       }
-      // Shipping address, tax ID, home phone and fax: kept unless the body sets them.
+      // Shipping address, tax ID, PO number, home phone and fax: kept unless the body sets them.
       const extra = Object.fromEntries(
         CLIENT_EXTRA_FIELDS.map(([column, rawKey]) => {
           const given = body[column] ?? body[rawKey];
@@ -14006,6 +14054,8 @@ function updateTypedResourceImpl(
             : (existing.rateAmount as string | null);
       const dueSent = sentId(body, "dueDate", "due_date");
       const dueDate = dueSent !== undefined ? dueSent : (existing.dueDate as string | null);
+      const poSent = sentId(body, "poNumber", "po_number");
+      const poNumber = poSent !== undefined ? poSent : (existing.poNumber as string | null);
       const manager = sentId(body, "projectManagerId", "project_manager_id");
       const projectManagerId =
         manager === undefined ? (existing.projectManagerId as string | null) : manager;
@@ -14034,6 +14084,7 @@ function updateTypedResourceImpl(
         rate: rateAmount,
         budget,
         due_date: dueDate,
+        po_number: poNumber,
         ...(projectManagerId !== existing.projectManagerId
           ? { project_manager_id: projectManagerId, project_manager_name: null }
           : {}),
@@ -14095,6 +14146,7 @@ function updateTypedResourceImpl(
           rateAmount,
           budget: budget !== null ? String(budget) : null,
           dueDate,
+          poNumber,
           complete,
           active,
           projectManagerId,

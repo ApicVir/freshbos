@@ -551,7 +551,7 @@ const TOOLS: ToolDef[] = [
         data: {
           type: "object",
           description:
-            "Client fields (e.g. organization, firstName, lastName, email, phone, currencyCode, street, city, province, postalCode, country, note)",
+            "Client fields (e.g. organization, firstName, lastName, email, phone, currencyCode, street, city, province, postalCode, country, note, poNumber: copied onto their new invoices and estimates)",
         },
       },
       required: ["data"],
@@ -1161,7 +1161,7 @@ const TOOLS: ToolDef[] = [
         data: {
           type: "object",
           description:
-            "Project fields (e.g. title, clientSourceId, projectType hourly_rate|fixed_price, billingMethod project_rate|service_rate|team_member_rate|business_rate, rate, fixedPrice, budgetHours, dueDate, description)",
+            "Project fields (e.g. title, clientSourceId, projectType hourly_rate|fixed_price, billingMethod project_rate|service_rate|team_member_rate|business_rate, rate, fixedPrice, budgetHours, dueDate, description, poNumber: copied onto its new invoices ahead of the client's)",
         },
       },
       required: ["data"],

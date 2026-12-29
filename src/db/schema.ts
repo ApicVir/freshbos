@@ -203,6 +203,8 @@ export const clients = sqliteTable(
     visibilityState: integer("visibility_state"),
     updatedAt: text("updated_at"),
     rawJson: text("raw_json", { mode: "json" }).notNull(),
+    /** Copied onto the client's new invoices, estimates and recurring templates (migration 74, #1556). */
+    poNumber: text("po_number"),
   },
   (table) => ({
     hiddenIdx: index("clients_hidden_idx")
@@ -763,6 +765,8 @@ export const projects = sqliteTable(
     rawJson: text("raw_json", { mode: "json" }).notNull(),
     /** The client was invited to the project: its discussion and files show in their client account (migration 19). */
     clientAccess: integer("client_access", { mode: "boolean" }),
+    /** Copied onto the project's new invoices and estimates ahead of the client's (migration 74, #1556). */
+    poNumber: text("po_number"),
   },
   (table) => ({
     clientIdx: index("projects_client_idx").on(table.clientSourceId),

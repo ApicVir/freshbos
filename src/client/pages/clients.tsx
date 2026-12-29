@@ -1788,6 +1788,9 @@ export function ClientDetailPage() {
   const effectiveNote = relationship.note ?? clientNote(client);
   const effectiveVatName = relationship.vat_name ?? String(raw.vat_name ?? "VAT / GST");
   const effectiveVatNumber = relationship.vat_number ?? String(raw.vat_number ?? "");
+  const effectivePoNumber =
+    relationship.po_number ??
+    ((client as unknown as { poNumber?: string | null }).poNumber || String(raw.po_number ?? ""));
   const effectiveStreet = relationship.p_street ?? String(raw.p_street ?? "");
   const effectiveCity = relationship.p_city ?? String(raw.p_city ?? "");
   const effectiveProvince = relationship.p_province ?? String(raw.p_province ?? "");
@@ -2175,6 +2178,14 @@ export function ClientDetailPage() {
               placeholder="e.g. tax registration number"
               value={effectiveVatNumber}
               onChange={editRelationship("vat_number")}
+            />
+
+            <TextField
+              label="PO Number"
+              placeholder="Optional"
+              hint="Added to new invoices and estimates for this client."
+              value={effectivePoNumber}
+              onChange={editRelationship("po_number")}
             />
 
             {/* Billing Address */}
