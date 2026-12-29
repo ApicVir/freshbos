@@ -1313,3 +1313,101 @@ describe("FreshBooks import end to end", () => {
     expect(categoryOfLocal()).toBe("5009");
   });
 });
+
+/**
+ * Only a goodwill credit's lines say how much of it is tax. The fake sends them only when asked
+ * (include[]=lines) and can refuse to (rejectIncludes). Its one goodwill credit, 95001, is an
+ * untaxed USD 100.00; its other credits are money on account, which needs no lines.
+ */
+describe("FreshBooks import: the tax on a goodwill credit", () => {
+  type Fake = ReturnType<typeof createFakeFreshBooks>;
+  const ID = "95001";
+  // The same 100.00, as 95.24 and 4.76 GST.
+  const TAXED = [{ amount: { amount: "95.24", code: "USD" }, taxName1: "GST", taxAmount1: "5" }];
+  const SPLIT = [{ amount: "95.24", tax: "GST", taxAmount: "4.76" }];
+
+  /** The fake's goodwill credit, whose lines a test changes between runs. */
+  const goodwill = (fb: Fake): { lines: unknown[] } =>
+    fb.state.data.creditNotes.find((credit) => String(credit.id) === ID)!;
+  /** The credit's imported lines and source record, and 2025's USD profit and GST billed (cents). */
+  const stored = (app: App) => {
+    const b = books(app, "USD");
+    return {
+      lines: app.sqlite
+        .prepare(
+          `SELECT amount, tax_name_1 AS tax, tax_amount_1 AS taxAmount
+             FROM credit_note_lines WHERE credit_note_source_id = ?`,
+        )
+        .all(ID),
+      source: app.sqlite
+        .prepare(
+          "SELECT raw_json FROM source_records WHERE endpoint_id = 'creditNotes' AND source_id = ?",
+        )
+        .get(ID),
+      profit: b.profit2025,
+      gst: b.taxCollected.GST ?? 0,
+    };
+  };
+  /** The credits a finished job reports as not imported. */
+  const notImported = (job: ImportJobView) => {
+    expect(job.status, JSON.stringify(job.errors)).toBe("completed");
+    const credits = job.progress.resources.find((r) => r.id === "creditNotes")!;
+    return (credits.notImported ?? []).flatMap((n) => n.ids);
+  };
+
+  it("asks for the lines, so a taxed credit reduces sales and GST billed; a credit deleted in FreshBooks leaves the books", async () => {
+    const { app, fb, run } = await setup({ perPage: 50 });
+    goodwill(fb).lines = TAXED;
+    expect(notImported(await run())).toEqual([]);
+    const lists = fb.calls.filter((c) => c.url.pathname.endsWith("/credit_notes/credit_notes"));
+    expect(lists.length).toBeGreaterThan(0);
+    for (const { url } of lists) expect(url.searchParams.getAll("include[]")).toEqual(["lines"]);
+    const taxed = stored(app);
+    expect(taxed.lines).toEqual(SPLIT);
+
+    // Deleted credits need no lines: this one is not reported, and its sales and tax come back.
+    fb.deleteRecord("creditNotes", ID);
+    expect(notImported(await run())).toEqual([]);
+    const deleted = stored(app);
+    expect({ profit: taxed.profit - deleted.profit, gst: taxed.gst - deleted.gst }).toEqual({
+      profit: -9524,
+      gst: -476,
+    });
+  });
+
+  it("when the lines are refused (400): leaves the goodwill credit out, keeps its split on a failed refresh, and takes a correction", async () => {
+    const { app, fb, run, count } = await setup({ perPage: 50, rejectIncludes: ["credit_notes"] });
+    const untaxed = goodwill(fb).lines;
+    goodwill(fb).lines = TAXED;
+    // The request is retried without the include, which still brings the money on account.
+    expect(notImported(await run())).toEqual([ID]);
+    expect(count("credit_notes")).toBe(fb.state.data.creditNotes.length - 1);
+    const without = stored(app);
+    expect(without).toMatchObject({ lines: [], source: undefined });
+
+    // Once the lines arrive, a re-run adds the credit with its tax.
+    fb.state.rejectIncludes.clear();
+    expect(notImported(await run())).toEqual([]);
+    const split = stored(app);
+    expect(split).toMatchObject({
+      lines: SPLIT,
+      profit: without.profit - 9524,
+      gst: without.gst - 476,
+    });
+
+    // Refused again on a refresh: nothing about the credit changes.
+    fb.state.rejectIncludes.add("credit_notes");
+    expect(notImported(await run("refresh"))).toEqual([ID]);
+    expect(stored(app)).toEqual(split);
+
+    // A correction that does arrive is taken: the credit is one untaxed line again.
+    fb.state.rejectIncludes.clear();
+    goodwill(fb).lines = untaxed;
+    expect(notImported(await run("refresh"))).toEqual([]);
+    expect(stored(app)).toMatchObject({
+      lines: [{ amount: "100.00", tax: null, taxAmount: "0.00" }],
+      profit: without.profit - 10000,
+      gst: without.gst,
+    });
+  });
+});

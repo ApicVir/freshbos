@@ -2,6 +2,7 @@ import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { migrateDatabase } from "../db/migrations";
 import { importDomainRecord } from "./index";
+import { importRecordBatch, recordSourceExport } from "./records";
 
 let sqlite: Database.Database | undefined;
 afterEach(() => {
@@ -137,5 +138,99 @@ describe("importing a credit's remaining amount", () => {
       { id: "9", r: "1000" },
       { id: "10", r: "50.250" },
     ]);
+  });
+});
+
+/**
+ * Only a goodwill credit's lines say how much of it is tax, so importRecordBatch leaves out one
+ * whose lines it can't use (creditNoteLinesMissing) instead of importing it as untaxed sales.
+ */
+describe("importing a goodwill credit's lines", () => {
+  const usd = (amount: string) => ({ amount, code: "USD" });
+  const goodwill = { ...credit, credit_type: "goodwill", amount: usd("105.00"), paid: usd("0.00") };
+  const TAXED = { amount: usd("100.00"), taxName1: "GST", taxAmount1: "5" };
+  const UNTAXED = { amount: usd("105.00") };
+  const SPLIT = [{ amount: "100.00", tax: "5.00" }];
+  const LEFT_OUT = "left out";
+
+  /** Imports one export's credits and returns the ids it reports as not imported. */
+  function importCredits(
+    c: ReturnType<typeof ctx>,
+    exportId: string,
+    records: unknown[],
+    mode: "merge" | "refresh" = "merge",
+  ) {
+    recordSourceExport(c.sqlite, { id: exportId, createdAt: c.importedAt });
+    const result = importRecordBatch(c, { exportId, mode }, "creditNotes", records);
+    return (result.failed ?? []).map((f) => f.id);
+  }
+  /** The credit's stored lines: the amount and the tax worked out from its rate. */
+  const stored = (id: number) =>
+    sqlite!
+      .prepare(
+        `SELECT amount, tax_amount_1 AS tax FROM credit_note_lines
+          WHERE credit_note_source_id = ? ORDER BY id`,
+      )
+      .all(String(id)) as Array<{ amount: string; tax: string }>;
+
+  // The lines of a 105.00 credit, and the first line's tax once imported.
+  const cases: Array<[string, unknown, string]> = [
+    ["a taxed line", [TAXED], "5.00"],
+    ["an untaxed line with no tax fields", [UNTAXED], "0.00"],
+    ["a named tax at a zero rate", [{ ...UNTAXED, taxName1: "GST", taxAmount1: "0" }], "0.00"],
+    ["a rate without a tax name", [{ ...TAXED, taxName1: "" }], "5.00"],
+    ["a taxed line and a zero line", [TAXED, { ...UNTAXED, amount: usd("0.00") }], "5.00"],
+    [
+      "a quantity and unit cost in place of an amount",
+      [{ ...TAXED, amount: undefined, qty: "2", unit_cost: usd("50.00") }],
+      "5.00",
+    ],
+    ["no lines field", undefined, LEFT_OUT],
+    ["null lines", null, LEFT_OUT],
+    ["an empty list", [], LEFT_OUT],
+    ["a null line", [null], LEFT_OUT],
+    ["a non-numeric amount", [{ ...TAXED, amount: usd("not-an-amount") }], LEFT_OUT],
+    [
+      "no amount and a non-numeric unit cost",
+      [{ ...TAXED, amount: undefined, unit_cost: usd("not-an-amount") }],
+      LEFT_OUT,
+    ],
+    ["a named tax at a non-numeric rate", [{ ...TAXED, taxAmount1: "unknown" }], LEFT_OUT],
+    ["a named tax without a rate", [{ ...TAXED, taxAmount1: undefined }], LEFT_OUT],
+    ["a named second tax without a rate", [{ ...TAXED, taxName2: "PST" }], LEFT_OUT],
+    ["an unnamed second tax at a non-numeric rate", [{ ...TAXED, taxAmount2: "?" }], LEFT_OUT],
+  ];
+
+  it("imports usable lines and leaves out a credit whose lines are missing or invalid", () => {
+    // One batch: credit 100 has the first case's lines, 101 the second's, and so on.
+    const failed = importCredits(
+      ctx(),
+      "x",
+      cases.map(([, lines], i) => ({ ...goodwill, id: 100 + i, creditid: 100 + i, lines })),
+    );
+    const outcome = cases.map(([label], i) => [
+      label,
+      failed.includes(String(100 + i)) ? LEFT_OUT : stored(100 + i)[0]?.tax,
+    ]);
+    expect(outcome).toEqual(cases.map(([label, , expected]) => [label, expected]));
+  });
+
+  it("an older export has no lines: money on account and a deleted credit still import, and a split is never replaced", () => {
+    const c = ctx();
+    // `goodwill` (credit 7) has no lines, like every credit in an export made before they were asked for.
+    const overpayment = { ...credit, id: 8, creditid: 8 };
+    const deleted = { ...goodwill, id: 9, creditid: 9, vis_state: 1 };
+    expect(importCredits(c, "older", [goodwill, overpayment, deleted])).toEqual(["7"]);
+    expect(
+      sqlite!.prepare("SELECT source_id AS id FROM credit_notes ORDER BY source_id").all(),
+    ).toEqual([{ id: "8" }, { id: "9" }]);
+
+    // A newer export has the lines.
+    expect(importCredits(c, "newer", [{ ...goodwill, lines: [TAXED] }])).toEqual([]);
+    expect(stored(7)).toEqual(SPLIT);
+
+    // A refresh from an export without them changes nothing.
+    expect(importCredits(c, "older-again", [goodwill], "refresh")).toEqual(["7"]);
+    expect(stored(7)).toEqual(SPLIT);
   });
 });

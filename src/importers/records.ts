@@ -10,6 +10,8 @@ import { foldSeededExpenseCategory } from "./expenses";
 import { journalEntryDate } from "./journal-and-team";
 import { importDomainRecord, normalizeEstimateStatus, normalizeInvoiceStatus } from "./index";
 import {
+  CREDIT_LINES_MISSING,
+  creditNoteLinesMissing,
   decodeJwtPayload,
   isRecord,
   money,
@@ -319,6 +321,11 @@ export function importRecordBatch(
     }
     if (issuedHere?.get(id)) {
       (result.issuedHere ??= []).push(id);
+      return;
+    }
+    // Nothing is written, so an earlier import of this credit stays as it is.
+    if (endpointId === "creditNotes" && creditNoteLinesMissing(raw)) {
+      (result.failed ??= []).push({ id, message: CREDIT_LINES_MISSING });
       return;
     }
     if (posting && lockDate) {
