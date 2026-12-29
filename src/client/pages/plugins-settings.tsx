@@ -10,10 +10,11 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
+import { AlertCircle, CheckCircle2, RefreshCw } from "lucide-react";
 import { APP_NAME } from "../../shared/app-info";
 import { PLUGIN_PERMISSIONS } from "../../shared/plugins";
 import type { PluginInfo, PluginList, PluginReport } from "../../shared/plugins";
+import { Field } from "../components/form-bits";
 import { Loading } from "../components/ui";
 import { useToast } from "../components/toast";
 import { apiGet, apiSend, errorMessage } from "../lib/api";
@@ -47,9 +48,14 @@ function LastRun({ connection }: { connection: NonNullable<PluginInfo["connectio
         <strong>The last sync didn't work</strong> ({at}). {lastError}
       </div>
     );
+  const refused = Boolean(lastReport?.refused);
+  const Icon = refused ? AlertCircle : CheckCircle2;
   return (
-    <div role="status" style={{ fontSize: 13.5 }}>
-      <strong>Last synced {at}.</strong> {lastReport ? summary(lastReport) : null}
+    <div style={{ fontSize: 13.5 }}>
+      <strong style={{ color: refused ? "var(--amber-text)" : "var(--green-text)" }}>
+        <Icon size={15} aria-hidden="true" style={{ verticalAlign: "-2.5px" }} /> Last synced {at}.
+      </strong>{" "}
+      {lastReport ? summary(lastReport) : null}
       {[...(lastReport?.reasons ?? []), ...(lastReport?.notes ?? [])].map((line) => (
         <div key={line} className="muted" style={{ marginTop: 4 }}>
           {line}
@@ -103,7 +109,13 @@ function PluginCard({ plugin }: { plugin: PluginInfo }) {
       setBusy(null);
     }
   };
-  const syncNow = () => apiSend(`${url}/sync`, "POST");
+  const syncNow = async () => {
+    const { data } = await apiSend<{ data: PluginInfo }>(`${url}/sync`, "POST");
+    // A sync that failed has no report: the card says why.
+    const report = data.connection?.lastReport;
+    if (report)
+      toast(`${plugin.name} synced. ${summary(report)}`, report.refused ? "default" : "success");
+  };
   const save = (e: FormEvent) => {
     e.preventDefault();
     void act("save", async () => {
@@ -180,8 +192,11 @@ function PluginCard({ plugin }: { plugin: PluginInfo }) {
           </div>
           {connection ? <LastRun connection={connection} /> : null}
           <form onSubmit={save} style={{ display: "grid", gap: 12 }}>
-            <label style={{ display: "grid", gap: 4 }}>
-              <span style={{ fontWeight: 600, fontSize: 13.5 }}>{plugin.key.label}</span>
+            <Field
+              label={plugin.key.label}
+              required={!connection}
+              hint={`${plugin.key.help} It's stored encrypted, and the plugin itself never sees it.`}
+            >
               <input
                 className="input"
                 type="password"
@@ -191,23 +206,16 @@ function PluginCard({ plugin }: { plugin: PluginInfo }) {
                 value={key}
                 onChange={(e) => setKey(e.target.value)}
               />
-              <span className="muted" style={{ fontSize: 12.5 }}>
-                {plugin.key.help} It's stored encrypted, and the plugin itself never sees it.
-              </span>
-            </label>
+            </Field>
             {plugin.settings.map((s) => (
-              <label key={s.id} style={{ display: "grid", gap: 4 }}>
-                <span style={{ fontWeight: 600, fontSize: 13.5 }}>{s.label}</span>
+              <Field key={s.id} label={s.label} hint={s.help}>
                 <input
                   className="input"
                   maxLength={200}
                   value={settings[s.id] ?? ""}
                   onChange={(e) => setSettings({ ...settings, [s.id]: e.target.value })}
                 />
-                <span className="muted" style={{ fontSize: 12.5 }}>
-                  {s.help}
-                </span>
-              </label>
+              </Field>
             ))}
             {error ? (
               <div className="notice warn" role="alert">
@@ -232,7 +240,11 @@ function PluginCard({ plugin }: { plugin: PluginInfo }) {
                     disabled={busy !== null}
                     onClick={() => void act("sync", syncNow)}
                   >
-                    <RefreshCw size={14} aria-hidden="true" />{" "}
+                    <RefreshCw
+                      size={14}
+                      aria-hidden="true"
+                      className={busy === "sync" ? "spin" : undefined}
+                    />{" "}
                     {busy === "sync" ? "Syncing…" : "Sync now"}
                   </button>
                   <button
