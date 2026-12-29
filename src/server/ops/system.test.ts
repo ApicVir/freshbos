@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { SECURITY_ADVISORY_WHERE_SQL } from "../../db/security-advisory-index";
 import { REPO_URL } from "../../shared/app-info";
-import { compareVersions } from "../../shared/version";
+import { APP_REPOSITORY, compareVersions } from "../../shared/version";
 import { claimNotificationAlert } from "../notifications/preferences";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { resetReleaseCache, updateChecksOff, updateLinks } from "./system";
@@ -118,21 +118,35 @@ describe("update check", () => {
 });
 
 describe("update links", () => {
+  const upstream = new URL(REPO_URL).pathname.slice(1);
+  const linksFor = (repo: string) => ({
+    pullRequest: `https://github.com/${repo}/pulls?q=is%3Apr%20is%3Aopen%20head%3Afreshbos-update%20author%3Aapp%2Fgithub-actions`,
+    runWorkflow: `https://github.com/${repo}/actions/workflows/update-freshbos.yml`,
+    compare: `https://github.com/${repo}/compare/freshbos-update`,
+  });
+  // Without a configured owner/name, the links are those of the repository this build came from
+  // (vite.config.ts): none for upstream's or an unknown one, a fork's own for a fork.
+  const buildLinks =
+    !APP_REPOSITORY || APP_REPOSITORY.toLowerCase() === upstream.toLowerCase()
+      ? null
+      : linksFor(APP_REPOSITORY);
+
   it("links to the copy's workflow-authored update pull request, compare branch, and workflow, never the upstream repository", () => {
     const links = updateLinks({ BOSBOOKS_REPOSITORY: "jane/freshbos" });
-    expect(links).toEqual({
-      pullRequest:
-        "https://github.com/jane/freshbos/pulls?q=is%3Apr%20is%3Aopen%20head%3Afreshbos-update%20author%3Aapp%2Fgithub-actions",
-      runWorkflow: "https://github.com/jane/freshbos/actions/workflows/update-freshbos.yml",
-      compare: "https://github.com/jane/freshbos/compare/freshbos-update",
-    });
+    expect(links).toEqual(linksFor("jane/freshbos"));
     const query = new URL(links!.pullRequest).searchParams.get("q");
     expect(query).toContain("head:freshbos-update");
     expect(query).toContain("author:app/github-actions");
-    const upstream = new URL(REPO_URL).pathname.slice(1);
     expect(updateLinks({ BOSBOOKS_REPOSITORY: upstream })).toBeNull();
+  });
+
+  it("never uses a URL as the repository: it falls back to the repository the build came from", () => {
+    expect(updateLinks(undefined)).toEqual(buildLinks);
+    expect(updateLinks({})).toEqual(buildLinks);
     // Only owner/name: never a URL (which could hold a token).
-    expect(updateLinks({ BOSBOOKS_REPOSITORY: "https://github.com/jane/freshbos" })).toBeNull();
+    for (const name of ["BOSBOOKS_REPOSITORY", "FRESHBOS_REPOSITORY"]) {
+      expect(updateLinks({ [name]: "https://github.com/jane/freshbos" }), name).toEqual(buildLinks);
+    }
   });
 
   it("still reads the repository from FRESHBOS_REPOSITORY, its name before the rename", () => {
