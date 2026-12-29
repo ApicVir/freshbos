@@ -315,12 +315,64 @@ export class DirectoryService {
     return { businessId: id, identityImportedAt: null, membersChecked: false };
   }
 
-  /** The Durable Object name of an active business, or null when there's no such business. */
-  resolveBusiness(businessId: string): { doName: string } | null {
+  /** A business's Durable Object name (a deleted one's too: it refuses for itself), or null. */
+  resolveBusiness(businessId: string): { doName: string; deleted: boolean } | null {
     const row = this.sqlite
       .prepare("SELECT do_name, status FROM businesses WHERE id = ?")
       .get(businessId) as { do_name: string; status: string } | undefined;
-    return row && row.status === "active" ? { doName: row.do_name } : null;
+    return row ? { doName: row.do_name, deleted: row.status === "deleted" } : null;
+  }
+
+  /** What the Durable Object `doName` asks about its business (src/server/runtime/deletion.ts). */
+  deletionOf(doName: string): { deleted: boolean; restoredAt: string | null } {
+    const row = this.sqlite
+      .prepare("SELECT status, restored_at FROM businesses WHERE do_name = ?")
+      .get(doName) as { status: string; restored_at: string | null } | undefined;
+    return { deleted: row?.status === "deleted", restoredAt: row?.restored_at ?? null };
+  }
+
+  /** The Durable Object `doName` opened its restored business. */
+  businessOpened(doName: string): void {
+    this.sqlite
+      .prepare("UPDATE businesses SET status = 'active', deleted_at = NULL WHERE do_name = ?")
+      .run(doName);
+  }
+
+  /** Why this person can't delete this business, or null when they can. */
+  whyNotDelete(businessId: string, userId: string): string | null {
+    const mine = this.listBusinessesOf(userId).filter((b) => b.status === "active");
+    const business = mine.find((b) => b.businessId === businessId);
+    if (business?.roleLabel !== "Owner") return "Only an owner can delete the business.";
+    if (business.primary)
+      return "This is the first business on this install. Sign-in and setup run in it, so it can't be deleted.";
+    if (mine.length < 2)
+      return "This is your only active business. Create another one before you delete it.";
+    return null;
+  }
+
+  /** Marks a business deleted. Only its state changes, so restoreBusiness brings back all of it. */
+  deleteBusiness(businessId: string, userId: string): { error: string | null } {
+    const error = this.whyNotDelete(businessId, userId);
+    if (!error)
+      this.sqlite
+        .prepare(
+          "UPDATE businesses SET status = 'deleted', deleted_at = ?, restored_at = NULL WHERE id = ?",
+        )
+        .run(nowIso(), businessId);
+    return { error };
+  }
+
+  /**
+   * Any of a deleted business's owners asks for it back: its object then opens it (businessOpened).
+   * Asked again, when that failed, it still counts from the first time. Null when it isn't theirs.
+   */
+  restoreBusiness(businessId: string, userId: string): { doName: string; name: string } | null {
+    const business = this.listBusinessesOf(userId).find((b) => b.businessId === businessId);
+    if (business?.status !== "deleted" || business.roleLabel !== "Owner") return null;
+    this.sqlite
+      .prepare("UPDATE businesses SET restored_at = COALESCE(restored_at, ?) WHERE id = ?")
+      .run(nowIso(), businessId);
+    return { doName: this.resolveBusiness(businessId)!.doName, name: business.name };
   }
 
   /**
@@ -584,29 +636,35 @@ export class DirectoryService {
       : { firstName: name.slice(0, space), lastName: name.slice(space + 1).trim() };
   }
 
-  /** A person's businesses: the ones they belong to, and the ones they're invited to. */
+  /**
+   * A person's businesses: the ones they belong to, and the ones they're invited to. "deleted": one
+   * they belong to that was deleted (an invitation to one isn't listed).
+   */
   listBusinessesOf(userId: string): Array<{
     businessId: string;
     name: string;
     primary: boolean;
-    status: "active" | "invited";
+    status: "active" | "invited" | "deleted";
     roleLabel: string | null;
     lastUsedAt: string | null;
+    deletedAt: string | null;
   }> {
     const rows = this.sqlite
       .prepare(
-        `SELECT b.id, b.name, b.do_name, m.status, m.role_label, m.last_used_at
+        `SELECT b.id, b.name, b.do_name, m.role_label, m.last_used_at, b.deleted_at,
+                CASE b.status WHEN 'active' THEN m.status ELSE 'deleted' END AS status
          FROM business_memberships m JOIN businesses b ON b.id = m.business_id
-         WHERE m.user_id = ? AND b.status = 'active' AND m.status IN ('active', 'invited')
+         WHERE m.user_id = ? AND (m.status = 'active' OR (m.status = 'invited' AND b.status = 'active'))
          ORDER BY b.created_at`,
       )
       .all(userId) as Array<{
       id: string;
       name: string;
       do_name: string;
-      status: "active" | "invited";
+      status: "active" | "invited" | "deleted";
       role_label: string | null;
       last_used_at: string | null;
+      deleted_at: string | null;
     }>;
     return rows.map((r) => ({
       businessId: r.id,
@@ -615,6 +673,7 @@ export class DirectoryService {
       status: r.status,
       roleLabel: r.role_label,
       lastUsedAt: r.last_used_at,
+      deletedAt: r.deleted_at,
     }));
   }
 
@@ -769,12 +828,16 @@ export class DirectoryService {
 
   /**
    * The person's other businesses, including the ones they're invited to (to bring their profile
-   * there, #753).
+   * there, #753) and deleted ones (a browser signed out meanwhile gets no pushes after a restore).
    */
   otherBusinessesOf(userId: string, businessId: string): string[] {
-    return this.listBusinessesOf(userId)
-      .filter((b) => b.businessId !== businessId)
-      .map((b) => b.businessId);
+    return (
+      this.sqlite
+        .prepare(
+          "SELECT business_id AS id FROM business_memberships WHERE user_id = ? AND business_id != ? AND status IN ('active', 'invited')",
+        )
+        .all(userId, businessId) as Array<{ id: string }>
+    ).map((r) => r.id);
   }
 
   /** The business was opened: the next sign-in starts there. Answers the person's profile. */
@@ -824,6 +887,8 @@ export class DirectoryService {
     businessId: string | null;
     /** Better Auth's sign-in limiter refused the try (#754): seconds until it may be tried again. */
     retryAfterSeconds?: number;
+    /** The password is right, but the only businesses they belong to are deleted. */
+    onlyDeleted?: boolean;
   }> {
     const failed = { ok: false, twoFactorRequired: false, cookies: [], businessId: null };
     const user = this.findUserByEmail(email);
@@ -831,9 +896,12 @@ export class DirectoryService {
       verifyPassword(this.sqlite, "__none__", password);
       return failed;
     }
-    const businesses = this.listBusinessesOf(user.userId).filter(
+    const all = this.listBusinessesOf(user.userId);
+    const businesses = all.filter(
       (b) => b.status === "active" && b.businessId !== excludeBusinessId,
     );
+    if (!businesses.length && all.some((b) => b.status === "deleted"))
+      return { ...failed, onlyDeleted: verifyPassword(this.sqlite, user.userId, password) };
     if (!businesses.length) {
       verifyPassword(this.sqlite, "__none__", password);
       return failed;
@@ -2967,10 +3035,12 @@ export class DirectoryService {
           .prepare("UPDATE oidc_links SET email = ? WHERE issuer = ? AND subject = ?")
           .run(verified.email, verified.iss, verified.sub);
       }
-      const activeBusinesses = this.listBusinessesOf(existingLink.user_id)
+      const all = this.listBusinessesOf(existingLink.user_id);
+      const activeBusinesses = all
         .filter((b) => b.status === "active")
         .sort((a, b) => String(b.lastUsedAt ?? "").localeCompare(String(a.lastUsedAt ?? "")));
       if (!activeBusinesses.length) {
+        if (all.some((b) => b.status === "deleted")) return fail(ONLY_DELETED);
         return fail("This account is disabled. Ask an owner to reactivate it.");
       }
       const target = activeBusinesses[0]!;
@@ -3061,10 +3131,11 @@ export class DirectoryService {
       return fail("OIDC default role configuration is invalid.");
     }
     const businesses = this.listActiveBusinesses();
-    const targetBiz =
-      businesses.find((b) => b.id === config.default_business_id) ??
-      businesses.find((b) => b.primary) ??
-      businesses[0];
+    const chosen = businesses.find((b) => b.id === config.default_business_id);
+    // New people never land in another business because the chosen one was deleted.
+    if (!chosen && this.resolveBusiness(config.default_business_id)?.deleted)
+      return fail("No active business is configured for provisioning.");
+    const targetBiz = chosen ?? businesses.find((b) => b.primary) ?? businesses[0];
     if (!targetBiz) return fail("No active business is configured for provisioning.");
     const resolved = this.resolveBusiness(targetBiz.id);
     if (!resolved) return fail("No active business is configured for provisioning.");
@@ -3268,6 +3339,11 @@ export class DirectoryService {
 export const DIRECTORY_METHODS = [
   "registerBusiness",
   "resolveBusiness",
+  "deletionOf",
+  "businessOpened",
+  "whyNotDelete",
+  "deleteBusiness",
+  "restoreBusiness",
   "createBusiness",
   "importIdentity",
   "finishIdentityImport",
@@ -3403,6 +3479,10 @@ function retryAfterOf(response: Response): number {
   const seconds = Number(response.headers.get("x-retry-after"));
   return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : 60;
 }
+
+/** What someone signing in reads when every business they belong to is deleted. */
+export const ONLY_DELETED =
+  "The business you sign in to was deleted. An owner of it can restore it from My Account.";
 
 /** How long a password sign-in waits for its two-factor code before its join is forgotten. */
 const PENDING_JOIN_MS = 15 * 60 * 1000;

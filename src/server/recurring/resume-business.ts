@@ -1,0 +1,60 @@
+/**
+ * A deleted business was restored: what came due while it was deleted is never billed, charged or
+ * mailed to a client, not later either. Invoices, payments and expenses stay as they were; only what
+ * comes next moves. Runs before the alarm is armed (src/server/runtime/deletion.ts), and running it
+ * again changes nothing.
+ */
+import { and, eq, lte } from "drizzle-orm";
+import { notificationEmails, recurringProfiles } from "../../db/schema";
+import { todayISO } from "../../shared/business";
+import { REOPENED_AT_KEY } from "../agreements/agreements";
+import type { AppServices } from "../app-context";
+import { stopPassedRetries } from "../payments/autobill-retries";
+import { skipPassedSteps } from "../reminders/reminders";
+import { loadReportBusinessInfo } from "../repositories/business-info";
+import { setMeta } from "../services/auth-store";
+import { resumeRecurringExpenses } from "./recurring-expenses";
+import { addDays, resumeTemplateSchedule, zonedMorning } from "./recurring";
+import { resumeRetainers } from "./retainers";
+
+/** `since`: when it was deleted. `at`: when its restore was asked for. */
+export function resumeBusiness({
+  db,
+  sqlite,
+  recordEvent,
+  since,
+  at,
+}: Pick<AppServices, "db" | "sqlite" | "recordEvent"> & { since: Date; at: Date }): void {
+  // What has a time of its own.
+  stopPassedRetries({ db, sqlite, recordEvent }, at);
+  // The owner's own notices still go out.
+  db.update(notificationEmails)
+    .set({ status: "skipped", lastError: "The business was deleted when this was due." })
+    .where(
+      and(
+        eq(notificationEmails.status, "pending"),
+        eq(notificationEmails.recipient, "client"),
+        lte(notificationEmails.nextAttemptAt, at.toISOString()),
+      ),
+    )
+    .run();
+  setMeta(sqlite, REOPENED_AT_KEY, at.toISOString());
+
+  // What has a date runs that morning (scheduleAlarmAt).
+  const { timezone } = loadReportBusinessInfo(db);
+  const firstDateAfter = (time: Date) => {
+    const day = todayISO(timezone, time);
+    return zonedMorning(day, timezone) > time.getTime() ? day : addDays(day, 1);
+  };
+  const [from, next] = [firstDateAfter(since), firstDateAfter(at)];
+  if (from === next) return;
+  // As if each template had been deleted. A paused one skips the dates it missed by itself.
+  for (const { sourceId } of db
+    .select({ sourceId: recurringProfiles.sourceId })
+    .from(recurringProfiles)
+    .all())
+    resumeTemplateSchedule(db, sourceId, { visibilityState: 1 }, next);
+  resumeRetainers(db, next);
+  resumeRecurringExpenses(db, next);
+  skipPassedSteps(db, sqlite, from, next);
+}

@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { runReport } from "../repositories/reports";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
-import { clearPayPalTokens } from "../paypal";
+import { capturePayPalOrder, clearPayPalTokens } from "../paypal";
 import {
   PAYPAL_WEBHOOK_MAX_IN_FLIGHT,
   PAYPAL_WEBHOOK_PER_MINUTE,
@@ -960,6 +960,60 @@ describe("PayPal", () => {
     expect(await runPayPalReconcileStep(deps, { now: Date.now() + 3_600_000 })).toBeNull();
     expect(paypal.posts(/\/capture$/)).toHaveLength(0);
     expect(s.t.db.select().from(schema.creditNotes).all()).toHaveLength(0);
+  });
+
+  it("captures nothing newly approved while the business is deleted, and still records a capture", async () => {
+    const s = await setup();
+    const paypal = fakePayPal();
+    const inv = s.sentInvoice(100);
+    await s.portal(inv).pay();
+    await s.t.backend.deletion!.close(() => {
+      s.t.directory.sqlite.prepare("UPDATE businesses SET status = 'deleted'").run();
+      return Promise.resolve();
+    });
+    const event = (id: string, event_type: string, resource: Record<string, unknown>) =>
+      s.webhook({ id, event_type, resource });
+    const approved = await event("WH-EVT-A", "CHECKOUT.ORDER.APPROVED", {
+      id: "ORDER1",
+      status: "APPROVED",
+      purchase_units: [{ custom_id: inv }],
+    });
+    expect(approved.status).toBe(200);
+    // Nor by a request that was already under way.
+    const config = getPayPalConfig(s.t.services)!;
+    await expect(capturePayPalOrder(config, "ORDER1")).rejects.toMatchObject({ status: 403 });
+    expect(paypal.posts(/\/capture$/)).toHaveLength(0);
+    const captured = await event("WH-EVT-B", "PAYMENT.CAPTURE.COMPLETED", {
+      id: "CAP1",
+      status: "COMPLETED",
+      amount: { value: "100.00", currency_code: "USD" },
+      custom_id: inv,
+      supplementary_data: { related_ids: { order_id: "ORDER1" } },
+    });
+    expect(captured.status, JSON.stringify(captured.json)).toBe(200);
+    expect(s.payments(inv)).toMatchObject([{ amount: "100.00", gateway: "PayPal" }]);
+  });
+
+  it("records a capture whose answer was lost, when the business is deleted before it asks again", async () => {
+    const s = await setup();
+    fakePayPal();
+    const inv = s.sentInvoice(100);
+    await s.portal(inv).pay();
+    const send = globalThis.fetch;
+    let captured = false;
+    vi.stubGlobal("fetch", async (url: string | URL, init?: RequestInit) => {
+      const { pathname } = new URL(String(url));
+      if (captured && pathname === "/v1/oauth2/token")
+        await s.t.backend.deletion!.close(() => Promise.resolve()).catch(() => {});
+      const answer = await send(url, init);
+      if (!pathname.endsWith("/capture")) return answer;
+      captured = true;
+      clearPayPalTokens();
+      throw new TypeError("The connection was lost");
+    });
+    const res = await s.portal(inv).capture("ORDER1");
+    expect(res.json).toMatchObject({ status: "paid", recorded: 1 });
+    expect(s.payments(inv)).toMatchObject([{ amount: "100.00", gateway: "PayPal" }]);
   });
 
   it("verifies webhooks with PayPal, passing the body through untouched, and captures approved orders", async () => {

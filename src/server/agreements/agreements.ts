@@ -24,7 +24,7 @@
  * Signer emails carry the signing link, so they go straight through the transport; the copy kept
  * in the client's email history has the link left out.
  */
-import { and, asc, desc, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import type { SqliteDatabase } from "../../db/d1-adapter";
 import {
@@ -2336,10 +2336,30 @@ export async function resendCompletionEmail(
 // Background: expiry and reminders (the Durable Object alarm)
 // ---------------------------------------------------------------------------
 
-function reminderDueAt(row: AgreementRow, s: SignerRow): number | null {
+/** app_meta: when a deleted business was restored. Read only for a reminder that is overdue. */
+export const REOPENED_AT_KEY = "business_reopened_at";
+
+function reopenedAt(db: DatabaseClient): number {
+  const row = db.get<{ value: string }>(
+    sql`SELECT value FROM app_meta WHERE key = ${REOPENED_AT_KEY}`,
+  );
+  return Date.parse(row?.value ?? "") || 0;
+}
+
+function reminderDueAt(
+  db: DatabaseClient,
+  row: AgreementRow,
+  s: SignerRow,
+  now: number,
+): number | null {
   if (!row.reminderDays || s.reminderCount >= MAX_AUTO_REMINDERS) return null;
   const last = Date.parse(s.remindedAt ?? s.sentAt ?? "");
-  return Number.isFinite(last) ? last + row.reminderDays * DAY_MS : null;
+  if (!Number.isFinite(last)) return null;
+  const every = row.reminderDays * DAY_MS;
+  if (last + every > now) return last + every;
+  // Overdue: those that came due while the business was deleted are skipped.
+  const missed = Math.max(0, Math.floor((reopenedAt(db) - last) / every));
+  return last + (missed + 1) * every;
 }
 
 /**
@@ -2400,7 +2420,7 @@ export function agreementsPendingAt(
         .filter((x) => x.agreementSourceId === row.sourceId)
         .sort((a, b) => a.position - b.position),
     ))
-      if (s.status === "sent" || s.status === "viewed") consider(reminderDueAt(row, s));
+      if (s.status === "sent" || s.status === "viewed") consider(reminderDueAt(db, row, s, now));
   }
   if (next === null) return null;
   return next > now ? next : now + retryMs;
@@ -2556,7 +2576,7 @@ export async function runAgreementsStep(
       const current = expireIfDue(deps, row);
       if (current.status !== "sent" || !current.reminderDays) continue;
       const due = currentSigners(current, loadSigners(deps.db, current.sourceId)).filter((s) => {
-        const at = reminderDueAt(current, s);
+        const at = reminderDueAt(deps.db, current, s, now.getTime());
         return (s.status === "sent" || s.status === "viewed") && at !== null && at <= now.getTime();
       });
       for (const s of due)

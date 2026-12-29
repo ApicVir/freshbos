@@ -1197,7 +1197,7 @@ function running(p: { status?: unknown; visibilityState?: unknown }): boolean {
 
 /**
  * Resuming a paused template, or restoring a deleted one, picks up at its first scheduled date on or
- * after today (same cadence and day of the month): the dates it missed while stopped aren't billed
+ * after today, or `from` (same cadence and day of the month): the dates it missed while stopped aren't billed
  * (#325), as a resumed recurring expense isn't back-filled (#321). An issue date that failed
  * (rawJson.issue_error) is kept, so it's issued on resume. `before` is the template before the
  * change; returns the new next issue date, or null when nothing moved.
@@ -1206,6 +1206,7 @@ export function resumeTemplateSchedule(
   db: DatabaseClient,
   profileSourceId: string,
   before: { status?: unknown; visibilityState?: unknown; rawJson?: unknown } | null | undefined,
+  from?: string,
 ): string | null {
   if (!before || running(before)) return null;
   const p = db
@@ -1214,8 +1215,8 @@ export function resumeTemplateSchedule(
     .where(eq(recurringProfiles.sourceId, profileSourceId))
     .get();
   if (!p || !running(p) || !p.nextDate || !parseFrequency(p.frequency)) return null;
-  const today = businessToday(loadReportBusinessInfo(db));
-  if (p.nextDate >= today) return null;
+  const first = from ?? businessToday(loadReportBusinessInfo(db));
+  if (p.nextDate >= first) return null;
   const raw = isRecord(p.rawJson) ? p.rawJson : {};
   // Read from before the change: saving the template clears the error so the date is retried.
   const failed = isRecord(before.rawJson) ? before.rawJson.issue_error : null;
@@ -1223,7 +1224,7 @@ export function resumeTemplateSchedule(
   const anchorDay = scheduleAnchorDay({ ...p, anchorDay: Number(raw.anchor_day) || null });
   let next: string | null = p.nextDate;
   // Bounded: a daily schedule stopped for decades is still a few thousand steps.
-  for (let i = 0; next && next < today && i < 40_000; i++)
+  for (let i = 0; next && next < first && i < 40_000; i++)
     next = nextIssueDate(next, p.frequency, anchorDay);
   // A date already issued (today's invoice went out before the template was paused or deleted) isn't
   // issued again: the scheduler would skip it, so the template's next date is the one after it.

@@ -8,7 +8,7 @@
  */
 import { metadataKey, metadataValue } from "./payments/metadata";
 import { PRIMARY_DO_NAME } from "./directory/identity";
-import { gatewayFetch } from "./gateway-fetch";
+import { BUSINESS_DELETED, gatewayFetch } from "./gateway-fetch";
 import { fromStripeAmount, toStripeAmount, toStripeAmountExact } from "../shared/gateway-amounts";
 
 export type StripeConfig = {
@@ -25,7 +25,13 @@ export type StripeConfig = {
    * never records the other's payments (#826).
    */
   business?: string | null;
+  /** Whether the business was deleted: no new charge is started then (src/server/runtime/deletion.ts). */
+  closed?: () => boolean;
 };
+
+function refuseIfClosed(config: StripeConfig): void {
+  if (config.closed?.()) throw Object.assign(new Error(BUSINESS_DELETED), { status: 409 });
+}
 
 /**
  * Metadata key naming the business a Stripe object belongs to (#826). Objects made before the
@@ -147,6 +153,7 @@ export async function createStripeCheckoutSession(
     };
   },
 ): Promise<{ id: string; url: string; expiresAt: number | null }> {
+  refuseIfClosed(config);
   const params = new URLSearchParams();
   params.set("mode", "payment");
   params.set("success_url", input.successUrl);
@@ -461,6 +468,13 @@ export async function chargeSavedCard(
     metadata: Record<string, string>;
   },
 ): Promise<OffSessionChargeResult> {
+  if (config.closed?.())
+    return {
+      outcome: "failed",
+      paymentIntentId: null,
+      code: "business_deleted",
+      message: BUSINESS_DELETED,
+    };
   const params = new URLSearchParams();
   params.set("amount", String(toStripeAmount(input.amount, input.currency)));
   params.set("currency", input.currency.toLowerCase());
@@ -563,6 +577,8 @@ export async function chargeSavedCardPatiently(
   for (const pause of CHARGE_RETRY_BACKOFF_MS) {
     if (!(result.outcome === "failed" && result.code === "network_error")) break;
     await new Promise((r) => setTimeout(r, pause));
+    // Not asked again once the business is deleted: whether it was charged stays unknown.
+    if (config.closed?.()) break;
     result = await chargeSavedCard(config, input);
     if (result.outcome === "failed" && result.stripeHasIt) stripeHasIt = true;
     if (result.outcome === "failed" && result.replay) replay = result.replay;
@@ -897,6 +913,7 @@ export async function createCardPaymentIntent(
     metadata: Record<string, string>;
   },
 ): Promise<{ id: string; clientSecret: string; status: string }> {
+  refuseIfClosed(config);
   const params = new URLSearchParams();
   params.set("amount", String(toStripeAmount(input.amount, input.currency)));
   params.set("currency", input.currency.toLowerCase());

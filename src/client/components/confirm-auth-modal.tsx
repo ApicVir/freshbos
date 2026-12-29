@@ -12,6 +12,8 @@ export function ConfirmAuthModal({
   description,
   confirmLabel = "Confirm",
   busyLabel = "Confirming…",
+  confirmClass = "btn primary",
+  typeName,
   needsPassword = true,
   needsCode: initialNeedsCode = false,
   onClose,
@@ -21,11 +23,15 @@ export function ConfirmAuthModal({
   description: string;
   confirmLabel?: string;
   busyLabel?: string;
+  confirmClass?: string;
+  /** Something named here must also be typed exactly, e.g. a business about to be deleted. */
+  typeName?: string;
   needsPassword?: boolean;
   needsCode?: boolean;
   onClose: () => void;
   onConfirm: (auth: { password: string; code?: string }) => Promise<void>;
 }) {
+  const [typed, setTyped] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [needsCode, setNeedsCode] = useState(initialNeedsCode);
@@ -49,7 +55,11 @@ export function ConfirmAuthModal({
     }
   };
 
-  const disabled = busy || (needsPassword && !password) || (needsCode && !code.trim());
+  const disabled =
+    busy ||
+    (typeName !== undefined && typed.trim() !== typeName.trim()) ||
+    (needsPassword && !password) ||
+    (needsCode && !code.trim());
 
   return (
     <Modal
@@ -63,7 +73,7 @@ export function ConfirmAuthModal({
           <button
             type="submit"
             form="fresh-auth-confirm"
-            className="btn primary"
+            className={confirmClass}
             disabled={disabled}
           >
             {busy ? busyLabel : confirmLabel}
@@ -77,6 +87,21 @@ export function ConfirmAuthModal({
         style={{ display: "grid", gap: 12, fontSize: 13.5, lineHeight: 1.5 }}
       >
         <p style={{ margin: 0 }}>{description}</p>
+        {typeName !== undefined ? (
+          <label style={{ display: "grid", gap: 4 }}>
+            <span>
+              Type <strong>{typeName}</strong> to confirm
+            </span>
+            <input
+              className="input"
+              autoComplete="off"
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              disabled={busy}
+              autoFocus
+            />
+          </label>
+        ) : null}
         {needsPassword ? (
           <label style={{ display: "grid", gap: 4 }}>
             <span>Your password</span>
@@ -87,7 +112,7 @@ export function ConfirmAuthModal({
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               disabled={busy}
-              autoFocus
+              autoFocus={typeName === undefined}
             />
           </label>
         ) : null}

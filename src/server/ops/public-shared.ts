@@ -91,24 +91,21 @@ export function settingsOf(services: Pick<AppServices, "db">): Record<string, an
   return readSettings(services.db) as Record<string, any>;
 }
 
+/** An op's context has these under `services`; background work passes the services themselves. */
+type BusinessState = Partial<Pick<AppServices, "businessDoName" | "isDeleted">>;
+
 /** Stripe is configured through Worker secrets, or the Payments section in Settings. */
 /**
  * The business this database is (its Durable Object name: "primary" for business #1): put on every
  * Stripe object and PayPal order BosBooks makes, so two businesses sharing one Stripe or PayPal
  * account never record each other's payments (#826).
  */
-export function businessTagOf(services: {
-  businessDoName?: string;
-  services?: { businessDoName?: string };
-}): string {
+export function businessTagOf(services: BusinessState & { services?: BusinessState }): string {
   return services.businessDoName ?? services.services?.businessDoName ?? PRIMARY_DO_NAME;
 }
 
 export function getStripeConfig(
-  services: Pick<AppServices, "db" | "env"> & {
-    businessDoName?: string;
-    services?: { businessDoName?: string };
-  },
+  services: Pick<AppServices, "db" | "env"> & BusinessState & { services?: BusinessState },
 ): StripeConfig | null {
   const settings = settingsOf(services);
   const secretKey =
@@ -126,6 +123,7 @@ export function getStripeConfig(
     ...(apiBase !== STRIPE_API_BASE ? { apiBase } : {}),
     // Named on every Stripe object it makes, and checked on every event (#826).
     business: businessTagOf(services),
+    closed: services.isDeleted ?? services.services?.isDeleted,
   };
 }
 
@@ -187,7 +185,9 @@ export function getStripeStatus(services: Pick<AppServices, "db" | "env">): Stri
  * PayPal (Settings → Payments): the app's client ID and secret (the secret encrypted at rest, like
  * the Stripe key), the webhook ID used to verify PayPal's webhooks, and sandbox or live.
  */
-export function getPayPalConfig(services: Pick<AppServices, "db">): PayPalConfig | null {
+export function getPayPalConfig(
+  services: Pick<AppServices, "db"> & BusinessState & { services?: BusinessState },
+): PayPalConfig | null {
   const payments = settingsOf(services).payments ?? {};
   const clientId = stringOrNull(payments.paypalClientId);
   const clientSecret = stringOrNull(payments.paypalClientSecret);
@@ -199,6 +199,7 @@ export function getPayPalConfig(services: Pick<AppServices, "db">): PayPalConfig
     clientSecret,
     webhookId: stringOrNull(payments.paypalWebhookId),
     sandbox: payments.paypalSandbox === true,
+    closed: services.isDeleted ?? services.services?.isDeleted,
   };
 }
 

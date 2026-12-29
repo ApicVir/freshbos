@@ -112,3 +112,11 @@ export type OpResult<T = unknown> =
       details?: Record<string, unknown>;
       headers: Array<[string, string]>;
     };
+
+/** No such business: also what a deleted one answers, so nobody learns it was there. */
+export const UNKNOWN_BUSINESS: Extract<OpResult<never>, { ok: false }> = {
+  ok: false,
+  status: 404,
+  error: "Unknown business",
+  headers: [],
+};

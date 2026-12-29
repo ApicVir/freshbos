@@ -12,7 +12,14 @@ export type MyBusiness = {
   current: boolean;
 };
 
-export type MyBusinesses = { data: MyBusiness[]; current: string; canCreate: boolean };
+export type DeletedBusiness = { businessId: string; name: string; deletedAt: string | null };
+
+export type MyBusinesses = {
+  data: MyBusiness[];
+  deleted: DeletedBusiness[];
+  current: string;
+  canCreate: boolean;
+};
 
 export function useMyBusinesses(enabled = true) {
   return useQuery({
@@ -42,6 +49,21 @@ export function useBusinessActions() {
     },
     leave: async (b: Pick<MyBusiness, "businessId">) => {
       await apiSend(`/api/businesses/${encodeURIComponent(b.businessId)}/leave`, "POST", {});
+      await refresh();
+    },
+    remove: async (
+      businessId: string,
+      input: { name: string; password: string; code?: string },
+    ) => {
+      const res = await apiSend<{ nextBusinessId: string | null }>(
+        `/api/businesses/${encodeURIComponent(businessId)}/delete`,
+        "POST",
+        input,
+      );
+      switchBusiness(res.nextBusinessId);
+    },
+    restore: async (b: DeletedBusiness) => {
+      await apiSend(`/api/businesses/${encodeURIComponent(b.businessId)}/restore`, "POST", {});
       await refresh();
     },
     create: async (input: {

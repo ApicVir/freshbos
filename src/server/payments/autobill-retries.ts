@@ -288,15 +288,65 @@ function scheduleAgain(
   );
 }
 
-/** Stops a scheduled retry without charging. The owner is told; the client isn't emailed. */
+/** A deleted business restored: retries that came due meanwhile are stopped, and the owner told. */
+export function stopPassedRetries(deps: Omit<RetryDeps, "stripe">, at: Date): void {
+  const due = deps.db
+    .select({ attempt: autobillRetries.attempt, invoice: invoices })
+    .from(autobillRetries)
+    .innerJoin(invoices, eq(invoices.sourceId, autobillRetries.invoiceSourceId))
+    .where(
+      and(eq(autobillRetries.status, "scheduled"), lte(autobillRetries.dueAt, at.toISOString())),
+    )
+    .all();
+  for (const { attempt, invoice } of due)
+    giveUp(
+      deps,
+      invoice,
+      attempt,
+      "The business was deleted when the declined payment was due to be retried, so nothing was charged. Use Retry payment on the invoice to charge it.",
+    );
+}
+
+/** Why nothing is left to charge on an invoice, or null when it's still owed. */
+function nothingToCharge(
+  db: DatabaseClient,
+  inv: typeof invoices.$inferSelect | undefined,
+): string | null {
+  // Archived invoices are still owed (#217) and keep being retried; deleted ones stop (#342).
+  if (!inv || inv.visibilityState === 1) return "The invoice was deleted.";
+  // A deleted client is charged nothing more, retries already scheduled included (#342).
+  if (
+    inv.clientSourceId &&
+    db
+      .select({ v: clients.visibilityState })
+      .from(clients)
+      .where(eq(clients.sourceId, inv.clientSourceId))
+      .get()?.v === 1
+  )
+    return "The client was deleted.";
+  const outstanding =
+    inv.outstanding !== null && inv.outstanding !== "" ? inv.outstanding : inv.amount;
+  // In thousandths: a KWD 0.004 balance is still owed (#460).
+  if (parseMinor(outstanding ?? 0, 3) <= 0) return "The invoice is paid.";
+  if (autoBillStateOf(inv)?.status === "paid" || isSavedChargePending(inv))
+    return "A payment for the invoice is already going through.";
+  return null;
+}
+
+/**
+ * Stops a scheduled retry without charging. The owner is told, unless there's nothing left to
+ * charge; the client isn't emailed.
+ */
 function giveUp(
-  deps: RetryDeps,
+  deps: Omit<RetryDeps, "stripe">,
   inv: typeof invoices.$inferSelect,
   attempt: number,
   message: string,
 ): RetryOutcome {
+  const settled = nothingToCharge(deps.db, inv);
+  finish(deps.db, inv.sourceId, attempt, "skipped", settled ?? message);
+  if (settled) return { status: "skipped", reason: settled };
   const state = autoBillStateOf(inv);
-  finish(deps.db, inv.sourceId, attempt, "skipped", message);
   setAutoBillState(deps.db, inv.sourceId, { status: "failed", message });
   deps.recordEvent?.("invoice.autobill_failed", "autobill", {
     invoiceSourceId: inv.sourceId,
@@ -436,25 +486,9 @@ async function runHeldAttempt(
     return { status: "skipped", reason };
   };
   const inv = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
-  // Archived invoices are still owed (#217) and keep being retried; deleted ones stop (#342).
-  if (!inv || inv.visibilityState === 1) return skip("The invoice was deleted.");
-  // A deleted client is charged nothing more, retries already scheduled included (#342).
-  if (
-    inv.clientSourceId &&
-    db
-      .select({ v: clients.visibilityState })
-      .from(clients)
-      .where(eq(clients.sourceId, inv.clientSourceId))
-      .get()?.v === 1
-  )
-    return skip("The client was deleted.");
-  const outstanding =
-    inv.outstanding !== null && inv.outstanding !== "" ? inv.outstanding : inv.amount;
-  // In thousandths: a KWD 0.004 balance is still owed (#460).
-  if (parseMinor(outstanding ?? 0, 3) <= 0) return skip("The invoice is paid.");
+  const settled = nothingToCharge(db, inv);
+  if (!inv || settled) return skip(settled ?? "The invoice was deleted.");
   const state = autoBillStateOf(inv);
-  if (state?.status === "paid" || isSavedChargePending(inv))
-    return skip("A payment for the invoice is already going through.");
   if (!stripe) return skip("Stripe isn't set up in Settings → Payments.");
 
   // A scheduled retry charges only the client whose charge was declined, for at most that amount.

@@ -126,6 +126,19 @@ export function resumeNextDate(r: Schedule, today: string) {
   return next ? { nextDate: next, anchorDay } : null;
 }
 
+/** A deleted business restored: running templates pick up at `from`, or are completed if they ended. */
+export function resumeRecurringExpenses(db: DatabaseClient, from: string): void {
+  for (const r of db.select().from(recurringExpenses).all()) {
+    const next = isRunning(r) ? resumeNextDate(r, from) : null;
+    if (!next) continue;
+    const ended = scheduleFinished(scheduleOf(r), r.occurrences, next.nextDate);
+    db.update(recurringExpenses)
+      .set(ended ? { status: "completed", nextDate: null } : next)
+      .where(eq(recurringExpenses.sourceId, r.sourceId))
+      .run();
+  }
+}
+
 /** The member each expense is logged as: the template's owner. */
 function actorFor(db: DatabaseClient, staffSourceId: string | null): ResourceActor | null {
   if (!staffSourceId) return null;

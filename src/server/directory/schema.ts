@@ -474,6 +474,16 @@ export const DIRECTORY_MIGRATIONS: DirectoryMigration[] = [
     // Better Auth's passkey plugin (#1495): a member's WebAuthn credentials, for signing in.
     sql: PASSKEY_TABLE_SQL,
   },
+  {
+    id: 13,
+    name: "deleted businesses",
+    // `status` is 'active' or 'deleted'; a deleted business keeps its rows and can be restored.
+    // `restored_at`: when that was asked for. It's 'deleted' until its object is open.
+    sql: [
+      `ALTER TABLE businesses ADD COLUMN deleted_at TEXT`,
+      `ALTER TABLE businesses ADD COLUMN restored_at TEXT`,
+    ],
+  },
 ];
 
 /**

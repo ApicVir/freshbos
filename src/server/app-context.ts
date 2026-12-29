@@ -131,6 +131,12 @@ export type AppDeps = {
     doName: string,
     event: { type: string; source: string; payload: Record<string, unknown> },
   ) => Promise<void>;
+  /** Whether this business is deleted (./runtime/deletion.ts): only payment webhooks still run. */
+  isDeleted?: () => boolean;
+  /** Closes this business for deletion: `tellDirectory` runs once the object is marked. */
+  closeBusiness?: (tellDirectory: () => Promise<void>) => Promise<void>;
+  /** Opens a restored business again, by its Durable Object's name. Throws when it isn't open yet. */
+  reopenIn?: (doName: string) => Promise<void>;
 };
 
 export type AppServices = AppDeps & {
