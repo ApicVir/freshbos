@@ -10,7 +10,7 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
+import { AlertCircle, CheckCircle2, RefreshCw } from "lucide-react";
 import { APP_NAME } from "../../shared/app-info";
 import { PLUGIN_PERMISSIONS } from "../../shared/plugins";
 import type { PluginInfo, PluginList, PluginReport } from "../../shared/plugins";
@@ -47,9 +47,14 @@ function LastRun({ connection }: { connection: NonNullable<PluginInfo["connectio
         <strong>The last sync didn't work</strong> ({at}). {lastError}
       </div>
     );
+  const refused = Boolean(lastReport?.refused);
+  const Icon = refused ? AlertCircle : CheckCircle2;
   return (
-    <div role="status" style={{ fontSize: 13.5 }}>
-      <strong>Last synced {at}.</strong> {lastReport ? summary(lastReport) : null}
+    <div style={{ fontSize: 13.5 }}>
+      <strong style={{ color: refused ? "var(--amber-text)" : "var(--green-text)" }}>
+        <Icon size={15} aria-hidden="true" style={{ verticalAlign: "-2.5px" }} /> Last synced {at}.
+      </strong>{" "}
+      {lastReport ? summary(lastReport) : null}
       {[...(lastReport?.reasons ?? []), ...(lastReport?.notes ?? [])].map((line) => (
         <div key={line} className="muted" style={{ marginTop: 4 }}>
           {line}
@@ -103,7 +108,13 @@ function PluginCard({ plugin }: { plugin: PluginInfo }) {
       setBusy(null);
     }
   };
-  const syncNow = () => apiSend(`${url}/sync`, "POST");
+  const syncNow = async () => {
+    const { data } = await apiSend<{ data: PluginInfo }>(`${url}/sync`, "POST");
+    // A sync that failed has no report: the card says why.
+    const report = data.connection?.lastReport;
+    if (report)
+      toast(`${plugin.name} synced. ${summary(report)}`, report.refused ? "default" : "success");
+  };
   const save = (e: FormEvent) => {
     e.preventDefault();
     void act("save", async () => {
@@ -232,7 +243,11 @@ function PluginCard({ plugin }: { plugin: PluginInfo }) {
                     disabled={busy !== null}
                     onClick={() => void act("sync", syncNow)}
                   >
-                    <RefreshCw size={14} aria-hidden="true" />{" "}
+                    <RefreshCw
+                      size={14}
+                      aria-hidden="true"
+                      className={busy === "sync" ? "spin" : undefined}
+                    />{" "}
                     {busy === "sync" ? "Syncing…" : "Sync now"}
                   </button>
                   <button
