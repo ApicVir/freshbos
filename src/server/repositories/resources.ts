@@ -6427,13 +6427,14 @@ function availableOverpayment(
 }
 
 /**
- * Recomputes every active credit note of `clientSourceId` in one matching pass. `onlyMore`: a credit
- * that already says more of it is used stays as it is (FreshBooks may know uses it has no payment for).
+ * Recomputes every active credit note of `clientSourceId` in one matching pass. `givenBack`: after an
+ * import, what deleted uses give back per currency. FreshBooks may count uses it has no payment for,
+ * so no more than that comes off what a credit says is used.
  */
 export function recomputeClientCreditBalances(
   db: DatabaseClient,
   clientSourceId: string,
-  onlyMore = false,
+  givenBack?: Map<string, number>,
 ) {
   const baseCurrency = loadReportBusinessInfo(db).baseCurrency;
   const clientCredits = db
@@ -6463,8 +6464,14 @@ export function recomputeClientCreditBalances(
       creditRefunds(cn.rawJson).reduce((s, r) => s + toMinor(num(r.amount), 3), 0),
       3,
     );
-    const usedAmount = round2(appliedAmount + refundedAmount, currency);
-    if (onlyMore && usedAmount <= num(cn.paidAmount)) continue;
+    let usedAmount = round2(appliedAmount + refundedAmount, currency);
+    if (givenBack) {
+      const recorded = num(cn.paidAmount);
+      const back = givenBack.get(currency) ?? 0;
+      usedAmount = Math.max(usedAmount, round2(recorded - back, currency));
+      if (usedAmount === recorded) continue;
+      givenBack.set(currency, back - Math.max(0, recorded - usedAmount));
+    }
     const remainingAmount = round2(Math.max(0, totalCredit - usedAmount), currency);
     const raw = isRecord(cn.rawJson) ? { ...cn.rawJson } : {};
     raw.amount = moneyObj(totalCredit, currency);

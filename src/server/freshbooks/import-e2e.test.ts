@@ -887,6 +887,18 @@ describe("FreshBooks import end to end", () => {
       return { credit: credit.remainingAmount, invoice };
     };
     expect(await left()).toEqual({ credit: "75.00", invoice: { outstanding: "950.00" } });
+    // An older credit, made in BosBooks: FreshBooks can't have used it.
+    const own = await app.request("POST", "/api/resources/creditNotes", {
+      clientSourceId: "6103",
+      date: "2025-01-15",
+      amount: 50,
+      currencyCode: "USD",
+    });
+    expect(own.status, JSON.stringify(own.json)).toBeLessThan(300);
+    const ownLeft = () =>
+      app.sqlite
+        .prepare("SELECT remaining_amount AS n FROM credit_notes WHERE source_id = ?")
+        .get(own.json.data.sourceId);
     // Client 6103 pays 30 of invoice 73016 with it. FreshBooks doesn't name the credit on the payment.
     const use = fb.state.data.payments.find((p) => p.id === 81014)!;
     fb.state.data.payments.push({
@@ -901,12 +913,42 @@ describe("FreshBooks import end to end", () => {
     for (let i = 0; i < 2; i++) {
       expect((await run("merge")).status).toBe("completed");
       expect(await left()).toEqual({ credit: "45.00", invoice: { outstanding: "920.00" } });
+      expect(ownLeft()).toEqual({ n: "50.00" });
       expectReconciled(app, "USD");
     }
     fb.deleteRecord("payments", 81099);
     expect((await run("merge")).status).toBe("completed");
     expect(await left()).toEqual({ credit: "75.00", invoice: { outstanding: "950.00" } });
     expectReconciled(app, "USD");
+  });
+
+  it("gives back only the deleted use of a prepayment that FreshBooks says is used for more", async () => {
+    const { app, fb, run } = await setup({ perPage: 50 });
+    // Credit 95003: 75 received, 50 used. Only 30 of that came with a payment.
+    const credit = fb.state.data.creditNotes.find((c) => c.id === 95003)!;
+    Object.assign(credit, { paid: { amount: "50.00", code: "USD" }, payment_status: "partial" });
+    fb.state.data.payments.push({
+      ...fb.state.data.payments.find((p) => p.id === 81014)!,
+      id: 81099,
+      logid: 81099,
+      invoiceid: 73016,
+      clientid: 6103,
+      date: "2025-06-10",
+      amount: { amount: "30.00", code: "USD" },
+    });
+    const left = () =>
+      app.sqlite
+        .prepare(
+          "SELECT paid_amount AS used, remaining_amount AS left_over FROM credit_notes WHERE source_id = '95003'",
+        )
+        .get();
+    expect((await run()).status).toBe("completed");
+    expect(left()).toEqual({ used: "50.00", left_over: "25.00" });
+    fb.deleteRecord("payments", 81099);
+    for (let i = 0; i < 2; i++) {
+      expect((await run("merge")).status).toBe("completed");
+      expect(left()).toEqual({ used: "20.00", left_over: "55.00" });
+    }
   });
 
   it("lists the clients whose FreshBooks retainer still has to be set up, until each is done or dismissed (#435)", async () => {
