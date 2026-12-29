@@ -242,6 +242,8 @@ export function ImportFreshBooksPage() {
       return result;
     } catch (err) {
       setActionError(errorMessage(err));
+      // It may have changed all the same: an import that was saved but couldn't start offers Retry.
+      void queryClient.invalidateQueries({ queryKey: STATUS_KEY });
       return undefined;
     } finally {
       setBusy(null);

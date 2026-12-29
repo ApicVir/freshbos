@@ -88,7 +88,7 @@ export const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const REFRESH_MARGIN_MS = 5 * 60 * 1000;
 const MAX_STORED_ERRORS = 50;
 export const IMPORT_LIMIT_MESSAGE =
-  "This import reached the database use Cloudflare's free plan allows in a day. It kept its place: press “Retry from where it stopped” after 00:00 UTC, when the limit resets, or sooner if you move to the Workers Paid plan.";
+  "This import reached the daily database limit of Cloudflare's free plan. It kept its place: press “Retry from where it stopped” after 00:00 UTC, when the limit resets, or sooner on the Workers Paid plan. Run a new import afterwards if you add anything in FreshBooks before then.";
 
 export type JobStatus = "queued" | "running" | "waiting" | "completed" | "failed" | "cancelled";
 const ACTIVE_STATUSES: JobStatus[] = ["queued", "running", "waiting"];
@@ -226,7 +226,7 @@ export type ImportJobDeps = {
   /** Default: the real FreshBooks. A local mock only in development (see `freshbooksHosts`). */
   hosts?: FreshBooksHosts;
   now?: () => number;
-  /** Runs once the job completes (the Durable Object records imported invoices' stock: inventory.ts). */
+  /** The import's last work (the Durable Object records imported invoices' stock: inventory.ts). */
   onCompleted?: () => void;
   /**
    * Runs after records deleted in FreshBooks were marked deleted here, with FreshBooks' copies, and
@@ -265,11 +265,16 @@ function nowOf(deps: Pick<ImportJobDeps, "now">): number {
  */
 const unsavedStopOf = perDatabase((): { row: JobRow | null } => ({ row: null }));
 
-function latestRow(sqlite: SqliteDatabase): JobRow | null {
-  const row =
+function savedRow(sqlite: SqliteDatabase): JobRow | null {
+  return (
     (sqlite
       .prepare("SELECT * FROM freshbooks_import_jobs ORDER BY created_at DESC, rowid DESC LIMIT 1")
-      .get() as JobRow | undefined) ?? null;
+      .get() as JobRow | undefined) ?? null
+  );
+}
+
+function latestRow(sqlite: SqliteDatabase): JobRow | null {
+  const row = savedRow(sqlite);
   const stopped = unsavedStopOf(sqlite).row;
   return stopped && stopped.id === row?.id ? stopped : row;
 }
@@ -427,14 +432,16 @@ export function retryImport(deps: ImportJobDeps, startedBy?: string): ImportJobV
 
 export function cancelImport(deps: ImportJobDeps): ImportJobView | null {
   const { sqlite } = deps;
-  const row = activeRow(sqlite);
-  if (!row) return getLatestJob(sqlite);
+  // The saved row: a stop that couldn't be saved (unsavedStopOf) goes on after a restart.
+  const row = savedRow(sqlite);
+  if (!row || !ACTIVE_STATUSES.includes(row.status)) return getLatestJob(sqlite);
   const iso = new Date(nowOf(deps)).toISOString();
   sqlite
     .prepare(
       "UPDATE freshbooks_import_jobs SET status = 'cancelled', next_run_at = NULL, finished_at = ?, updated_at = ? WHERE id = ?",
     )
     .run(iso, iso, row.id);
+  unsavedStopOf(sqlite).row = null;
   return toView(latestRow(sqlite)!);
 }
 
@@ -466,8 +473,10 @@ export async function runImportStep(deps: ImportJobDeps): Promise<{ nextRunAt: n
 
   const step = IMPORT_STEPS[row.step_index];
   if (!step) {
-    finish(deps, row.id, "completed");
-    runOnCompleted(deps);
+    sqlite.transaction(() => {
+      runOnCompleted(deps);
+      finish(deps, row.id, "completed");
+    })();
     return { nextRunAt: null };
   }
 
@@ -491,7 +500,9 @@ export async function runImportStep(deps: ImportJobDeps): Promise<{ nextRunAt: n
   if (!current || current.id !== row.id || !ACTIVE_STATUSES.includes(current.status))
     return { nextRunAt: pendingAlarmAt(sqlite, nowOf(deps)) };
 
-  try {
+  // Together, or not at all: the step's records and their balances, its counts and the import's place.
+  // Whatever stops it halfway (the daily limit), Retry runs the whole step again.
+  const save = sqlite.transaction(() => {
     const state: StepState = {
       row: current,
       progress: parseJson<JobProgress>(current.progress_json, emptyProgress()),
@@ -504,6 +515,7 @@ export async function runImportStep(deps: ImportJobDeps): Promise<{ nextRunAt: n
     const nextIndex = result.advance ? current.step_index + 1 : current.step_index;
     const now = nowOf(deps);
     const done = nextIndex >= IMPORT_STEPS.length;
+    if (done) runOnCompleted(deps);
     sqlite
       .prepare(
         `UPDATE freshbooks_import_jobs SET
@@ -525,8 +537,10 @@ export async function runImportStep(deps: ImportJobDeps): Promise<{ nextRunAt: n
         done ? new Date(now).toISOString() : null,
         current.id,
       );
-    if (done) runOnCompleted(deps);
     return { nextRunAt: done ? null : now };
+  });
+  try {
+    return save();
   } catch (error) {
     return handleFailure(deps, row.id, step, error);
   }
@@ -667,27 +681,48 @@ async function prepareStep(
 /**
  * Payments that the invoice, credit or bill they belong to doesn't count yet: this run added the
  * payment and kept the record from an earlier import, or replaced the record with FreshBooks' copy,
- * which doesn't know a payment recorded in BosBooks.
+ * which doesn't know a payment recorded in BosBooks. Or the payments add up to more than the record
+ * says is paid: one made in FreshBooks since the record was read, or added by a run that never finished.
  */
 function paymentsOutsideBalances(sqlite: SqliteDatabase, jobId: string) {
-  const find = (endpointId: string, table: string, parent: string, column: string, as: string) => ({
+  const find = (
+    endpointId: string,
+    table: string,
+    parent: string,
+    parentTable: string,
+    column: string,
+    as: string,
+  ) => ({
     endpointId,
     records: sqlite
       .prepare(
-        `SELECT 1 AS added, p.${column} AS ${as}, ${table === "payments" ? "p.client_source_id" : "NULL"} AS clientid
+        `WITH recorded AS (
+           SELECT ${column} AS id, SUM(amount) AS total FROM "${table}"
+            WHERE COALESCE(visibility_state, 0) != 1 GROUP BY ${column})
+         SELECT 1 AS added, p.${column} AS ${as}, ${table === "payments" ? "p.client_source_id" : "NULL"} AS clientid
            FROM "${table}" p
            JOIN source_records r ON r.endpoint_id = '${parent}' AND r.source_id = p.${column}
+           JOIN "${parentTable}" o ON o.source_id = p.${column}
+           JOIN recorded ON recorded.id = p.${column}
            LEFT JOIN source_records s ON s.endpoint_id = '${endpointId}' AND s.source_id = p.source_id
           WHERE COALESCE(p.visibility_state, 0) != 1
             AND ((s.export_id = @jobId AND r.export_id != @jobId)
-              OR (s.source_id IS NULL AND r.export_id = @jobId))`,
+              OR (s.source_id IS NULL AND r.export_id = @jobId)
+              OR recorded.total > COALESCE(o.paid_amount, 0) + 0.0005)`,
       )
       .all({ jobId }) as JsonRecord[],
   });
   return [
-    find("payments", "payments", "invoices", "invoice_source_id", "invoiceid"),
-    find("payments", "payments", "creditNotes", "credit_note_source_id", "creditid"),
-    find("billPayments", "bill_payments", "bills", "bill_source_id", "billid"),
+    find("payments", "payments", "invoices", "invoices", "invoice_source_id", "invoiceid"),
+    find(
+      "payments",
+      "payments",
+      "creditNotes",
+      "credit_notes",
+      "credit_note_source_id",
+      "creditid",
+    ),
+    find("billPayments", "bill_payments", "bills", "bills", "bill_source_id", "billid"),
   ];
 }
 
@@ -853,20 +888,15 @@ async function prepareDeleted(
   }
   const fetched = page;
   return (state) => {
-    // Together, or not at all: a retry passes over records already marked deleted, so an error
-    // between the two (the write limit) would leave their balances wrong for good.
-    const result = deps.sqlite.transaction(() => {
-      const batch = importDeletedRecords(
-        importContext(deps, row, identityOf(row)),
-        { exportId: row.id },
-        endpoint.id,
-        fetched.data,
-      );
-      if (batch.deleted.length) deps.refreshBalances?.(endpoint.id, batch.deleted);
-      return batch;
-    })();
+    const result = importDeletedRecords(
+      importContext(deps, row, identityOf(row)),
+      { exportId: row.id },
+      endpoint.id,
+      fetched.data,
+    );
     const resource = state.progress.resources.find((r) => r.id === step.id)!;
     addDeleted(state, resource, result, new Date(nowOf(deps)).toISOString());
+    if (result.deleted.length) deps.refreshBalances?.(endpoint.id, result.deleted);
     const more =
       endpoint.supportsPagination && row.page < (fetched.pages || 1) && fetched.data.length > 0;
     return more ? { advance: false, page: row.page + 1 } : { advance: true };
@@ -1265,8 +1295,8 @@ function isSkippable(error: unknown): boolean {
 }
 
 /**
- * The alarm that would run the job was refused (on Start or Retry, or after a restart, which forgets
- * `unsavedStopOf`): at the write limit the job stops with the message instead of looking like it is
+ * The alarm that would run the job was refused (on Start or Retry, after a run, or after a restart,
+ * which forgets `unsavedStopOf`): at the write limit the job stops with the message instead of looking like it is
  * still importing.
  */
 export function handleAlarmRefused(deps: ImportJobDeps, error: unknown): void {
@@ -1299,18 +1329,22 @@ function handleFailure(
       attempts > 1 ? backoffMs(attempts) : 0,
     );
     const nextRunAt = now + wait;
-    sqlite
-      .prepare(
-        "UPDATE freshbooks_import_jobs SET status = 'waiting', attempts = ?, next_run_at = ?, last_error = ?, errors_json = ?, updated_at = ? WHERE id = ?",
-      )
-      .run(
-        attempts,
-        nextRunAt,
-        message,
-        JSON.stringify(errors.slice(-MAX_STORED_ERRORS)),
-        iso,
-        jobId,
-      );
+    try {
+      sqlite
+        .prepare(
+          "UPDATE freshbooks_import_jobs SET status = 'waiting', attempts = ?, next_run_at = ?, last_error = ?, errors_json = ?, updated_at = ? WHERE id = ?",
+        )
+        .run(
+          attempts,
+          nextRunAt,
+          message,
+          JSON.stringify(errors.slice(-MAX_STORED_ERRORS)),
+          iso,
+          jobId,
+        );
+    } catch (saveError) {
+      return handleFailure(deps, jobId, step, saveError);
+    }
     return { nextRunAt };
   }
   if (
@@ -1351,22 +1385,23 @@ function setStatus(deps: ImportJobDeps, jobId: string, status: JobStatus) {
     .run(status, new Date(nowOf(deps)).toISOString(), jobId);
 }
 
+/** Runs before the import is marked completed: at the daily limit it stops, and Retry does this again. */
 function runOnCompleted(deps: ImportJobDeps) {
-  try {
+  const part = (what: string, fn: () => void) => {
+    try {
+      deps.sqlite.transaction(fn)();
+    } catch (error) {
+      if (isDailyLimitError(error)) throw error;
+      console.error(`FreshBooks import: ${what} failed`, error);
+    }
+  };
+  part("merging Uncategorized categories", () => {
     // One Uncategorized Expenses category after every import and re-import (#430): FreshBooks'
     // own is kept; a category that posts elsewhere (or in a locked period) is left alone.
     if (hasUncategorizedDuplicates(deps.sqlite))
-      deps.sqlite.transaction(() =>
-        mergeUncategorizedCategories(deps.sqlite, { prefer: importedFromFreshBooks(deps.sqlite) }),
-      )();
-  } catch (error) {
-    console.error("FreshBooks import: merging Uncategorized categories failed", error);
-  }
-  try {
-    deps.onCompleted?.();
-  } catch (error) {
-    console.error("FreshBooks import: post-import step failed", error);
-  }
+      mergeUncategorizedCategories(deps.sqlite, { prefer: importedFromFreshBooks(deps.sqlite) });
+  });
+  part("post-import step", () => deps.onCompleted?.());
 }
 
 function finish(deps: ImportJobDeps, jobId: string, status: JobStatus) {

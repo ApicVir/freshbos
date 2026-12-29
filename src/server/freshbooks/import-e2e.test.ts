@@ -15,6 +15,7 @@ import { refreshAfterFreshBooksDeletions } from "./deleted-records";
 import { MAX_ATTEMPTS, runImportStep } from "./import-job";
 import { runProfile } from "../recurring/recurring";
 import { runRecurringExpense } from "../recurring/recurring-expenses";
+import { baselineAllInventory, syncInvoiceInventory } from "../repositories/inventory";
 import * as schema from "../../db/schema";
 import { eq } from "drizzle-orm";
 import type { ImportJobView } from "./import-job";
@@ -63,6 +64,7 @@ async function setup(options: FakeFreshBooksOptions = {}) {
         // What the Durable Object runs (database-do.ts).
         refreshBalances: (endpointId, records) =>
           refreshAfterFreshBooksDeletions(app.db, endpointId, records),
+        onCompleted: () => baselineAllInventory(app.db),
         db: app.db,
       });
       if (nextRunAt === null) return;
@@ -882,31 +884,122 @@ describe("FreshBooks import end to end", () => {
     expect(await names()).toEqual([]);
   });
 
-  it("still corrects a deleted payment's invoice when Cloudflare's daily write limit interrupts it", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    const { app, fb, run, drive, job } = await setup({ perPage: 50 });
-    await run();
-    fb.deleteRecord("payments", 81008); // on 73016 (1050, 100 paid)
-    // The payment can be marked deleted, but the limit is reached before its invoice is corrected.
-    app.sqlite
-      .prepare(
-        `CREATE TEMP TRIGGER refuse BEFORE UPDATE ON main.invoices BEGIN
-           SELECT RAISE(ABORT, 'Exceeded allowed rows written in Durable Objects free tier.'); END`,
-      )
-      .run();
-    expect(await run()).toMatchObject({ status: "failed", step: { id: "payments" } });
-    app.sqlite.exec("DROP TRIGGER temp.refuse");
+  describe("when Cloudflare's daily write limit stops it", () => {
+    /** Refuses the writes `on` names (`UPDATE ON main.invoices`) until the returned function is called. */
+    function refuse(app: App, on: string, when = "1") {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      app.sqlite
+        .prepare(
+          `CREATE TEMP TRIGGER refuse BEFORE ${on} WHEN ${when} BEGIN
+             SELECT RAISE(ABORT, 'Exceeded allowed rows written in Durable Objects free tier.'); END`,
+        )
+        .run();
+      return () => app.sqlite.exec("DROP TRIGGER temp.refuse");
+    }
+    const owed = (app: App) =>
+      app.sqlite
+        .prepare("SELECT paid_amount AS paid, outstanding FROM invoices WHERE source_id = '73002'")
+        .get();
+    /** The client pays 40 of invoice 73002 (472.50) in FreshBooks. */
+    function payInFreshBooks(fb: Awaited<ReturnType<typeof setup>>["fb"]) {
+      fb.state.data.payments.push({
+        ...fb.state.data.payments[0]!,
+        id: 81099,
+        logid: 81099,
+        invoiceid: 73002,
+        clientid: 6102,
+        date: "2025-06-10",
+        amount: { amount: "40.00", code: "USD" },
+      });
+    }
 
-    await app.request("POST", "/api/import/freshbooks/retry");
-    await drive();
-    const done = await job();
-    expect(done.status).toBe("completed");
-    expect(
-      app.sqlite.prepare("SELECT outstanding FROM invoices WHERE source_id = '73016'").get(),
-    ).toEqual({ outstanding: "1050.00" });
-    expect(done.progress.resources.find((r) => r.id === "payments")?.deleted).toEqual({
-      count: 1,
-      ids: ["81008"],
+    it.each([
+      ["before the payment's invoice is corrected", "UPDATE ON main.invoices", "1"],
+      [
+        "before the import's place is saved",
+        "UPDATE OF progress_json ON main.freshbooks_import_jobs",
+        "(SELECT visibility_state FROM payments WHERE source_id = '81008') = 1",
+      ],
+    ])("corrects and counts a deleted payment, stopped %s", async (_, on, when) => {
+      const { app, fb, run, drive, job } = await setup({ perPage: 50 });
+      await run();
+      fb.deleteRecord("payments", 81008); // on 73016 (1050, 100 paid)
+      const allow = refuse(app, on, when);
+      expect(await run()).toMatchObject({ status: "failed", step: { id: "payments" } });
+      allow();
+
+      await app.request("POST", "/api/import/freshbooks/retry");
+      await drive();
+      const done = await job();
+      expect(done.status).toBe("completed");
+      expect(
+        app.sqlite.prepare("SELECT outstanding FROM invoices WHERE source_id = '73016'").get(),
+      ).toEqual({ outstanding: "1050.00" });
+      expect(done.progress.resources.find((r) => r.id === "payments")?.deleted).toEqual({
+        count: 1,
+        ids: ["81008"],
+      });
+    });
+
+    it("counts a payment made in FreshBooks while it was stopped", async () => {
+      const { app, fb, run, drive, job } = await setup({ perPage: 50 });
+      const allow = refuse(app, "INSERT ON main.payments");
+      expect(await run()).toMatchObject({ status: "failed", step: { id: "payments" } });
+      expect(owed(app)).toEqual({ paid: "0.00", outstanding: "472.50" });
+      payInFreshBooks(fb);
+      allow();
+      await app.request("POST", "/api/import/freshbooks/retry");
+      await drive();
+      expect((await job()).status).toBe("completed");
+      expect(owed(app)).toEqual({ paid: "40.00", outstanding: "432.50" });
+      expectReconciled(app, "USD");
+    });
+
+    it("finishes the balances when a new import is started instead of Retry", async () => {
+      const { app, fb, run } = await setup({ perPage: 50 });
+      await run();
+      payInFreshBooks(fb);
+      const allow = refuse(app, "UPDATE ON main.invoices");
+      expect(await run()).toMatchObject({ status: "failed", step: { id: "finalize" } });
+      allow();
+      expect((await run()).status).toBe("completed");
+      expect(owed(app)).toEqual({ paid: "40.00", outstanding: "432.50" });
+      expectReconciled(app, "USD");
+    });
+
+    it("isn't completed before it has recorded the stock its invoices took", async () => {
+      const { app, run, drive, job, count } = await setup({ perPage: 50 });
+      await run();
+      // Item 302 (25 in stock) is on invoice 73002.
+      app.sqlite.exec(
+        `UPDATE invoice_lines SET item_source_id = '302', quantity = '4'
+          WHERE id = (SELECT min(id) FROM invoice_lines WHERE invoice_source_id = '73002')`,
+      );
+      baselineAllInventory(app.db);
+      expect(count("invoice_inventory")).toBe(1);
+
+      const allow = refuse(app, "INSERT ON main.invoice_inventory");
+      expect((await run()).status).toBe("failed");
+      expect(count("invoice_inventory")).toBe(1);
+      allow();
+      await app.request("POST", "/api/import/freshbooks/retry");
+      await drive();
+      expect((await job()).status).toBe("completed");
+      syncInvoiceInventory(app.db, "73002");
+      expect(
+        app.sqlite.prepare("SELECT inventory FROM items WHERE source_id = '302'").get(),
+      ).toEqual({ inventory: "25" });
+    });
+
+    it("doesn't pass over a client deleted in FreshBooks that an invoice needs", async () => {
+      const { app, run, drive, job, count } = await setup({ perPage: 50 });
+      const allow = refuse(app, "INSERT ON main.clients", "NEW.source_id = '6113'");
+      expect(await run()).toMatchObject({ status: "failed", step: { id: "missingClients" } });
+      allow();
+      await app.request("POST", "/api/import/freshbooks/retry");
+      await drive();
+      expect((await job()).status).toBe("completed");
+      expect(count("clients", "source_id = '6113'")).toBe(1);
     });
   });
 

@@ -665,7 +665,14 @@ describe("Import from FreshBooks (in-app)", () => {
     // The text other projects report (#20 has the rows-read one); Cloudflare's docs give none.
     const REFUSED = "Exceeded allowed rows written in Durable Objects free tier.";
     const MESSAGE =
-      "This import reached the database use Cloudflare's free plan allows in a day. It kept its place: press “Retry from where it stopped” after 00:00 UTC, when the limit resets, or sooner if you move to the Workers Paid plan.";
+      "This import reached the daily database limit of Cloudflare's free plan. It kept its place: press “Retry from where it stopped” after 00:00 UTC, when the limit resets, or sooner on the Workers Paid plan. Run a new import afterwards if you add anything in FreshBooks before then.";
+
+    /** What any request says at the limit (../../db/daily-limit.ts). */
+    const LIMIT = {
+      ok: false,
+      error:
+        "BosBooks has used up the database reads or writes Cloudflare's free plan allows in a day. It works again after 00:00 UTC, when the limit resets, or sooner on the Workers Paid plan.",
+    };
 
     /** Refuses every write to these tables (default: all of them) until the returned function is called. */
     function refuseWrites(app: NonNullable<typeof t>, only?: string[]) {
@@ -734,8 +741,7 @@ describe("Import from FreshBooks (in-app)", () => {
 
       // Retry before the reset says the same, and the import stays where it was.
       const early = await app.request("POST", "/api/import/freshbooks/retry");
-      expect(early.status).toBe(503);
-      expect(early.json.error).toBe(MESSAGE);
+      expect(early).toMatchObject({ status: 503, json: LIMIT });
       expect(await job()).toMatchObject({ status: "failed", step: place });
 
       allowWrites();
@@ -771,7 +777,7 @@ describe("Import from FreshBooks (in-app)", () => {
         throw new Error(REFUSED);
       });
       const early = await app.request("POST", "/api/import/freshbooks/retry");
-      expect(early).toMatchObject({ status: 503, json: { error: MESSAGE } });
+      expect(early).toMatchObject({ status: 503, json: LIMIT });
       expect(await job()).toMatchObject({ status: "failed", lastError: MESSAGE, step: place });
 
       refusedAlarm.mockRestore();
@@ -782,18 +788,16 @@ describe("Import from FreshBooks (in-app)", () => {
 
     it("doesn't offer Retry when Connect or Start is refused and there is no import", async () => {
       const { t: app } = await setupApp();
-      const refused = {
-        ok: false,
-        error:
-          "BosBooks has used up the database reads or writes Cloudflare's free plan allows in a day. It works again after 00:00 UTC, when the limit resets, or sooner on the Workers Paid plan.",
-      };
-      let allowWrites = refuseWrites(app);
-      const connecting = await app.request("POST", "/api/import/freshbooks/connect", {
-        clientId: CLIENT_ID,
-        clientSecret: CLIENT_SECRET,
-      });
-      expect(connecting).toMatchObject({ status: 503, json: refused });
-      allowWrites();
+      let allowWrites = () => {};
+      for (const only of [undefined, ["freshbooks_oauth_states"]]) {
+        allowWrites = refuseWrites(app, only);
+        const connecting = await app.request("POST", "/api/import/freshbooks/connect", {
+          clientId: CLIENT_ID,
+          clientSecret: CLIENT_SECRET,
+        });
+        expect(connecting).toMatchObject({ status: 503, json: LIMIT });
+        allowWrites();
+      }
 
       const { state } = await connect(app);
       await app.request(
@@ -803,9 +807,39 @@ describe("Import from FreshBooks (in-app)", () => {
       await app.request("POST", "/api/import/freshbooks/business", { businessId: "77" });
       allowWrites = refuseWrites(app);
       const starting = await app.request("POST", "/api/import/freshbooks/start", {});
-      expect(starting).toMatchObject({ status: 503, json: refused });
+      expect(starting).toMatchObject({ status: 503, json: LIMIT });
       expect((await app.request("GET", "/api/import/freshbooks")).json.job).toBeNull();
       allowWrites();
+    });
+
+    it("cancels an import that couldn't save that it stopped, or says it can't", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const { app, deps, job } = await importAtClientsPage2();
+      const allowWrites = refuseWrites(app);
+      await runImportStep(deps);
+      const cancel = () => app.request("POST", "/api/import/freshbooks/cancel");
+      expect(await cancel()).toMatchObject({ status: 503, json: LIMIT });
+      allowWrites();
+      expect(await cancel()).toMatchObject({ status: 200, json: { job: { status: "cancelled" } } });
+      expect((await job()).status).toBe("cancelled");
+      // After a restart too: the saved row says so.
+      expect(app.sqlite.prepare("SELECT status FROM freshbooks_import_jobs").get()).toEqual({
+        status: "cancelled",
+      });
+    });
+
+    it("stops when it can't save that it waits for FreshBooks", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const { app, fb, deps, job, place } = await importAtClientsPage2();
+      fb.state.rateLimitOnce.add("clients:2");
+      app.sqlite
+        .prepare(
+          `CREATE TEMP TRIGGER refuse BEFORE UPDATE ON main.freshbooks_import_jobs WHEN NEW.status = 'waiting'
+           BEGIN SELECT RAISE(ABORT, '${REFUSED}'); END`,
+        )
+        .run();
+      expect(await runImportStep(deps)).toEqual({ nextRunAt: null });
+      expect(await job()).toMatchObject({ status: "failed", lastError: MESSAGE, step: place });
     });
 
     it("doesn't pass over the records it couldn't save when only their writes were refused", async () => {

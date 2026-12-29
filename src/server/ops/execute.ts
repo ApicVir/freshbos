@@ -3,6 +3,7 @@
  * input, runs the op and turns the outcome (or any thrown error) into a plain `OpResult` that can be
  * returned over Workers RPC. Runtime-agnostic, so it is unit-tested against in-memory SQLite.
  */
+import { DAILY_LIMIT_MESSAGE, isDailyLimitError } from "../../db/daily-limit";
 import { booksChanged } from "../repositories/request-cache";
 import { ZodError } from "zod";
 import type { AppServices, AuthInfo } from "../app-context";
@@ -73,6 +74,10 @@ export function errorToResult(
     return { status: err.status, error: err.message, details: err.details };
   if (err instanceof ZodError) return { status: 400, error: zodMessage(err) };
   if (err instanceof SyntaxError) return { status: 400, error: err.message || "Invalid input" };
+  if (isDailyLimitError(err)) {
+    console.error(err);
+    return { status: 503, error: DAILY_LIMIT_MESSAGE };
+  }
   const status =
     typeof (err as { status?: unknown })?.status === "number"
       ? Number((err as { status: number }).status)

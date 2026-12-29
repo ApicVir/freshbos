@@ -793,15 +793,39 @@ describe("a FreshBooks import at Cloudflare's daily write limit", () => {
     await vi.waitFor(() =>
       expect(getLatestJob(sqlite)).toMatchObject({
         status: "failed",
-        lastError: expect.stringContaining(
-          "the database use Cloudflare's free plan allows in a day",
-        ),
+        lastError: expect.stringContaining("the daily database limit of Cloudflare's free plan"),
         step: { index: 2, page: 5 },
       }),
     );
     expect(
       database.sqlite.prepare("SELECT status, page, cursor FROM freshbooks_import_jobs").get(),
     ).toEqual({ status: "running", page: 5, cursor: "c-9" });
+  });
+
+  it("says so when the alarm it waits for is refused at the end of a run", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const database = createDatabase(":memory:");
+    database.sqlite.exec(WORKER_SCHEMA_DDL);
+    migrateDatabase(database.sqlite);
+    database.sqlite
+      .prepare(
+        `INSERT INTO freshbooks_import_jobs (id, status, mode, business_id, step_index, page, cursor,
+           attempts, next_run_at, progress_json, errors_json, created_at, updated_at)
+         VALUES ('job-1', 'waiting', 'merge', '77', 2, 5, 'c-9', 1, ?, '{"resources":[],"files":{}}', '[]', '2027-01-01', '2027-01-01')`,
+      )
+      .run(Date.now() + 60_000);
+    const setAlarm = vi.fn(async () => {});
+    const { object } = await start(database, {}, { setAlarm });
+    setAlarm.mockRejectedValue(
+      new Error("Exceeded allowed rows written in Durable Objects free tier."),
+    );
+    // Still an error, so Cloudflare runs the alarm again for the other background work.
+    await expect(object.alarm()).rejects.toThrow("rows written");
+    const { sqlite } = (object as unknown as { services: AppServices }).services;
+    expect(getLatestJob(sqlite)).toMatchObject({
+      status: "failed",
+      lastError: expect.stringContaining("the daily database limit of Cloudflare's free plan"),
+    });
   });
 });
 

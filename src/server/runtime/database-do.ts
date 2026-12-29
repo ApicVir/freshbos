@@ -989,7 +989,11 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       earliest(earliest(next, earliest(stripeFeesAt, feeExpensesAt)), alertsAt),
       earliest(earliest(offsiteRestoreAt, offsiteAt), earliest(securityAt, pluginsAt)),
     );
-    if (nextWithFees !== null) await this.scheduleAlarm(nextWithFees);
+    if (nextWithFees !== null)
+      await this.scheduleAlarm(nextWithFees).catch((err) => {
+        handleAlarmRefused({ sqlite: this.sqlite!, storage: this.services.storage }, err);
+        throw err;
+      });
   }
 
   /** Workers RPC: run one registered op. Never throws; errors come back as `{ ok: false, status }`. */

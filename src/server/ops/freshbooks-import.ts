@@ -46,7 +46,6 @@ import {
   saveApp,
   selectBusiness as storeSelectBusiness,
 } from "../freshbooks/store";
-import { DAILY_LIMIT_MESSAGE, isDailyLimitError } from "../../db/daily-limit";
 import { ROLE_DEFINITIONS } from "../services/auth-service";
 import { sessionOf } from "./domain-shared";
 import { defineOp, OpError } from "./types";
@@ -85,10 +84,9 @@ async function scheduleWork(ctx: OpContext) {
   try {
     await ctx.services.scheduleAlarm?.(at);
   } catch (error) {
-    if (!isDailyLimitError(error)) throw error;
     // Unless start-up's own refused alarm stopped it first (database-do.ts).
     if (pendingAlarmAt(ctx.sqlite) !== null) handleAlarmRefused(jobDeps(ctx), error);
-    throw new OpError(503, IMPORT_LIMIT_MESSAGE);
+    throw error;
   }
 }
 
@@ -101,15 +99,13 @@ function requireEncryption(ctx: OpContext) {
   }
 }
 
-/** `limitMessage`: Connect and Start may have no import to retry. */
-function mapErrors<T>(fn: () => T, limitMessage = DAILY_LIMIT_MESSAGE): T {
+function mapErrors<T>(fn: () => T): T {
   try {
     return fn();
   } catch (error) {
     if (error instanceof ImportJobError) throw new OpError(error.status, error.message);
     if (error instanceof CredentialsUnavailableError)
       throw new OpError(error.status, error.message);
-    if (isDailyLimitError(error)) throw new OpError(503, limitMessage);
     throw error;
   }
 }
@@ -282,10 +278,7 @@ export const retry = defineOp({
   access: "session",
   run: async (ctx) => {
     const session = requireImportAccess(ctx);
-    const job = mapErrors(
-      () => retryImport(jobDeps(ctx), session.userSourceId),
-      IMPORT_LIMIT_MESSAGE,
-    );
+    const job = mapErrors(() => retryImport(jobDeps(ctx), session.userSourceId));
     await scheduleWork(ctx);
     ctx.setStatus(202);
     return { job };

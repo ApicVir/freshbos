@@ -626,7 +626,8 @@ export function importNeededDeletedClients(
       for (const raw of batch) importOne(raw, result);
     })(candidates);
     return result;
-  } catch {
+  } catch (batchError) {
+    if (isDailyLimitError(batchError)) throw batchError;
     const fallback: ArchivedDeletedClientsResult = {
       imported: 0,
       ids: [],
@@ -647,6 +648,7 @@ export function importNeededDeletedClients(
         fallback.ids.push(...one.ids);
         fallback.conflicts.push(...one.conflicts);
       } catch (error) {
+        if (isDailyLimitError(error)) throw error;
         const message = error instanceof Error ? error.message : String(error);
         fallback.failed.push({ id, message: message.split("\n")[0]!.slice(0, 200) });
       }
@@ -906,16 +908,16 @@ export function linkTimeEntriesToInvoices(sqlite: SqliteDatabase): void {
        AND EXISTS (SELECT 1 FROM source_records WHERE endpoint_id = 'invoices' AND source_id = ?)`,
   );
   for (const row of rows) {
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(row.modern_time_entries_json) as unknown[];
-      if (!Array.isArray(parsed)) continue;
-      for (const item of parsed) {
-        const teId = isRecord(item) ? stringOrNull(item.id) : stringOrNull(item);
-        if (teId) updateTe.run(row.invoice_source_id, teId, teId, row.invoice_source_id);
-      }
-    } catch (error) {
-      if (isDailyLimitError(error)) throw error;
-      // ignore malformed JSON
+      parsed = JSON.parse(row.modern_time_entries_json);
+    } catch {
+      continue; // malformed JSON
+    }
+    if (!Array.isArray(parsed)) continue;
+    for (const item of parsed) {
+      const teId = isRecord(item) ? stringOrNull(item.id) : stringOrNull(item);
+      if (teId) updateTe.run(row.invoice_source_id, teId, teId, row.invoice_source_id);
     }
   }
 }
