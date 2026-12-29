@@ -5,7 +5,7 @@
  * books must reconcile: the trial balance balances, receivables and payables agree with their aging
  * reports, profit equals retained earnings, and the sales tax summary adds up. All data is fictional.
  */
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { runReport } from "../repositories/reports";
 import type { Report } from "../repositories/reports";
@@ -15,6 +15,7 @@ import { refreshAfterFreshBooksDeletions } from "./deleted-records";
 import { MAX_ATTEMPTS, runImportStep } from "./import-job";
 import { runProfile } from "../recurring/recurring";
 import { runRecurringExpense } from "../recurring/recurring-expenses";
+import { baselineAllInventory, syncInvoiceInventory } from "../repositories/inventory";
 import * as schema from "../../db/schema";
 import { eq } from "drizzle-orm";
 import type { ImportJobView } from "./import-job";
@@ -26,6 +27,7 @@ let t: ReturnType<typeof createTestApp> | undefined;
 afterEach(() => {
   t?.close();
   t = undefined;
+  vi.restoreAllMocks();
 });
 
 async function setup(options: FakeFreshBooksOptions = {}) {
@@ -62,6 +64,7 @@ async function setup(options: FakeFreshBooksOptions = {}) {
         // What the Durable Object runs (database-do.ts).
         refreshBalances: (endpointId, records) =>
           refreshAfterFreshBooksDeletions(app.db, endpointId, records),
+        onCompleted: () => baselineAllInventory(app.db),
         db: app.db,
       });
       if (nextRunAt === null) return;
@@ -837,6 +840,155 @@ describe("FreshBooks import end to end", () => {
     expect(paid()).toEqual({ paid: "140.00" });
   });
 
+  it("leaves an overpaid invoice's extra to the credit FreshBooks made for it", async () => {
+    const { app, fb, run } = await setup({ perPage: 50 });
+    // Invoice 73009 (100) was paid 150: FreshBooks says 100 is paid, and keeps credit 95002 of 50.
+    const { creditNotes } = fb.state.data;
+    const [credit] = creditNotes.splice(
+      creditNotes.findIndex((c) => c.id === 95002),
+      1,
+    );
+    const ofClient = () =>
+      app.sqlite
+        .prepare("SELECT source_id AS id, amount FROM credit_notes WHERE client_source_id = '6102'")
+        .all();
+    expect((await run()).status).toBe("completed");
+    expect(ofClient()).toEqual([]);
+    creditNotes.push(credit!);
+    expect((await run("merge")).status).toBe("completed");
+    expect(ofClient()).toEqual([{ id: "95002", amount: "50.00" }]);
+  });
+
+  it("keeps what FreshBooks says is used of a prepayment when it doesn't say on which invoice", async () => {
+    const { app, fb, run } = await setup({ perPage: 50 });
+    // Credit 95003: 75 received with payment 81012, and 30 of it used.
+    const credit = fb.state.data.creditNotes.find((c) => c.id === 95003)!;
+    Object.assign(credit, { paid: { amount: "30.00", code: "USD" }, payment_status: "partial" });
+    const left = () =>
+      app.sqlite
+        .prepare(
+          "SELECT paid_amount AS used, remaining_amount AS left_over FROM credit_notes WHERE source_id = '95003'",
+        )
+        .get();
+    for (const mode of ["merge", "refresh"] as const) {
+      expect((await run(mode)).status).toBe("completed");
+      expect(left(), mode).toEqual({ used: "30.00", left_over: "45.00" });
+    }
+  });
+
+  it("follows a prepayment used, and given back, in FreshBooks since the last import", async () => {
+    const { app, fb, run } = await setup({ perPage: 50 });
+    expect((await run()).status).toBe("completed");
+    const left = async () => {
+      const credit = (await app.request("GET", "/api/resources/creditNotes/95003")).json.data;
+      const invoice = app.sqlite
+        .prepare("SELECT outstanding FROM invoices WHERE source_id = '73016'")
+        .get();
+      return { credit: credit.remainingAmount, invoice };
+    };
+    expect(await left()).toEqual({ credit: "75.00", invoice: { outstanding: "950.00" } });
+    // An older credit, made in BosBooks: FreshBooks can't have used it.
+    const own = await app.request("POST", "/api/resources/creditNotes", {
+      clientSourceId: "6103",
+      date: "2025-01-15",
+      amount: 50,
+      currencyCode: "USD",
+    });
+    expect(own.status, JSON.stringify(own.json)).toBeLessThan(300);
+    const ownLeft = () =>
+      app.sqlite
+        .prepare("SELECT remaining_amount AS n FROM credit_notes WHERE source_id = ?")
+        .get(own.json.data.sourceId);
+    // Client 6103 pays 30 of invoice 73016 with it. FreshBooks doesn't name the credit on the payment.
+    const use = fb.state.data.payments.find((p) => p.id === 81014)!;
+    fb.state.data.payments.push({
+      ...use,
+      id: 81099,
+      logid: 81099,
+      invoiceid: 73016,
+      clientid: 6103,
+      date: "2025-06-10",
+      amount: { amount: "30.00", code: "USD" },
+    });
+    for (let i = 0; i < 2; i++) {
+      expect((await run("merge")).status).toBe("completed");
+      expect(await left()).toEqual({ credit: "45.00", invoice: { outstanding: "920.00" } });
+      expect(ownLeft()).toEqual({ n: "50.00" });
+      expectReconciled(app, "USD");
+    }
+    fb.deleteRecord("payments", 81099);
+    expect((await run("merge")).status).toBe("completed");
+    expect(await left()).toEqual({ credit: "75.00", invoice: { outstanding: "950.00" } });
+    expectReconciled(app, "USD");
+  });
+
+  it("counts a prepayment's use once when an older prepayment is imported after it", async () => {
+    const { app, fb, run } = await setup({ perPage: 50 });
+    expect((await run()).status).toBe("completed");
+    const data = fb.state.data;
+    const credit = data.creditNotes.find((c) => c.id === 95003)!;
+    data.payments.push({
+      ...data.payments.find((p) => p.id === 81014)!,
+      id: 81099,
+      logid: 81099,
+      invoiceid: 73016,
+      clientid: 6103,
+      date: "2025-06-10",
+      amount: { amount: "30.00", code: "USD" },
+    });
+    const left = () =>
+      app.sqlite
+        .prepare(
+          `SELECT sum(remaining_amount) AS n FROM credit_notes
+            WHERE client_source_id = '6103' AND currency_code = 'USD'`,
+        )
+        .get();
+    expect((await run("merge")).status).toBe("completed");
+    expect(left()).toEqual({ n: 45 });
+    data.creditNotes.push({
+      ...credit,
+      id: 95099,
+      creditid: 95099,
+      credit_number: "CR-0099",
+      create_date: "2025-01-05",
+      amount: { amount: "100.00", code: "USD" },
+    });
+    for (let i = 0; i < 2; i++) {
+      expect((await run("merge")).status).toBe("completed");
+      expect(left()).toEqual({ n: 145 });
+    }
+    expectReconciled(app, "USD");
+  });
+
+  it("gives back only the deleted use of a prepayment that FreshBooks says is used for more", async () => {
+    const { app, fb, run } = await setup({ perPage: 50 });
+    // Credit 95003: 75 received, 50 used. Only 30 of that came with a payment.
+    const credit = fb.state.data.creditNotes.find((c) => c.id === 95003)!;
+    Object.assign(credit, { paid: { amount: "50.00", code: "USD" }, payment_status: "partial" });
+    fb.state.data.payments.push({
+      ...fb.state.data.payments.find((p) => p.id === 81014)!,
+      id: 81099,
+      logid: 81099,
+      invoiceid: 73016,
+      clientid: 6103,
+      date: "2025-06-10",
+      amount: { amount: "30.00", code: "USD" },
+    });
+    const left = () =>
+      app.sqlite
+        .prepare(
+          "SELECT paid_amount AS used, remaining_amount AS left_over FROM credit_notes WHERE source_id = '95003'",
+        )
+        .get();
+    expect((await run()).status).toBe("completed");
+    expect(left()).toEqual({ used: "50.00", left_over: "25.00" });
+    fb.deleteRecord("payments", 81099);
+    for (let i = 0; i < 2; i++) {
+      expect((await run("merge")).status).toBe("completed");
+      expect(left()).toEqual({ used: "20.00", left_over: "55.00" });
+    }
+  });
+
   it("lists the clients whose FreshBooks retainer still has to be set up, until each is done or dismissed (#435)", async () => {
     const { app, fb, run } = await setup();
     const names = async () => {
@@ -879,6 +1031,125 @@ describe("FreshBooks import end to end", () => {
     Object.assign(initech, { has_retainer: false, retainer_id: null });
     await run("merge");
     expect(await names()).toEqual([]);
+  });
+
+  describe("when Cloudflare's daily write limit stops it", () => {
+    /** Refuses the writes `on` names (`UPDATE ON main.invoices`) until the returned function is called. */
+    function refuse(app: App, on: string, when = "1") {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      app.sqlite
+        .prepare(
+          `CREATE TEMP TRIGGER refuse BEFORE ${on} WHEN ${when} BEGIN
+             SELECT RAISE(ABORT, 'Exceeded allowed rows written in Durable Objects free tier.'); END`,
+        )
+        .run();
+      return () => app.sqlite.exec("DROP TRIGGER temp.refuse");
+    }
+    const owed = (app: App) =>
+      app.sqlite
+        .prepare("SELECT paid_amount AS paid, outstanding FROM invoices WHERE source_id = '73002'")
+        .get();
+    /** The client pays 40 of invoice 73002 (472.50) in FreshBooks. */
+    function payInFreshBooks(fb: Awaited<ReturnType<typeof setup>>["fb"]) {
+      fb.state.data.payments.push({
+        ...fb.state.data.payments[0]!,
+        id: 81099,
+        logid: 81099,
+        invoiceid: 73002,
+        clientid: 6102,
+        date: "2025-06-10",
+        amount: { amount: "40.00", code: "USD" },
+      });
+    }
+
+    it.each([
+      ["before the payment's invoice is corrected", "UPDATE ON main.invoices", "1"],
+      [
+        "before the import's place is saved",
+        "UPDATE OF progress_json ON main.freshbooks_import_jobs",
+        "(SELECT visibility_state FROM payments WHERE source_id = '81008') = 1",
+      ],
+    ])("corrects and counts a deleted payment, stopped %s", async (_, on, when) => {
+      const { app, fb, run, drive, job } = await setup({ perPage: 50 });
+      await run();
+      fb.deleteRecord("payments", 81008); // on 73016 (1050, 100 paid)
+      const allow = refuse(app, on, when);
+      expect(await run()).toMatchObject({ status: "failed", step: { id: "payments" } });
+      allow();
+
+      await app.request("POST", "/api/import/freshbooks/retry");
+      await drive();
+      const done = await job();
+      expect(done.status).toBe("completed");
+      expect(
+        app.sqlite.prepare("SELECT outstanding FROM invoices WHERE source_id = '73016'").get(),
+      ).toEqual({ outstanding: "1050.00" });
+      expect(done.progress.resources.find((r) => r.id === "payments")?.deleted).toEqual({
+        count: 1,
+        ids: ["81008"],
+      });
+    });
+
+    it("counts a payment made in FreshBooks while it was stopped", async () => {
+      const { app, fb, run, drive, job } = await setup({ perPage: 50 });
+      const allow = refuse(app, "INSERT ON main.payments");
+      expect(await run()).toMatchObject({ status: "failed", step: { id: "payments" } });
+      expect(owed(app)).toEqual({ paid: "0.00", outstanding: "472.50" });
+      payInFreshBooks(fb);
+      allow();
+      await app.request("POST", "/api/import/freshbooks/retry");
+      await drive();
+      expect((await job()).status).toBe("completed");
+      expect(owed(app)).toEqual({ paid: "40.00", outstanding: "432.50" });
+      expectReconciled(app, "USD");
+    });
+
+    it("finishes the balances when a new import is started instead of Retry", async () => {
+      const { app, fb, run } = await setup({ perPage: 50 });
+      await run();
+      payInFreshBooks(fb);
+      const allow = refuse(app, "UPDATE ON main.invoices");
+      expect(await run()).toMatchObject({ status: "failed", step: { id: "finalize" } });
+      allow();
+      expect((await run()).status).toBe("completed");
+      expect(owed(app)).toEqual({ paid: "40.00", outstanding: "432.50" });
+      expectReconciled(app, "USD");
+    });
+
+    it("isn't completed before it has recorded the stock its invoices took", async () => {
+      const { app, run, drive, job, count } = await setup({ perPage: 50 });
+      await run();
+      // Item 302 (25 in stock) is on invoice 73002.
+      app.sqlite.exec(
+        `UPDATE invoice_lines SET item_source_id = '302', quantity = '4'
+          WHERE id = (SELECT min(id) FROM invoice_lines WHERE invoice_source_id = '73002')`,
+      );
+      baselineAllInventory(app.db);
+      expect(count("invoice_inventory")).toBe(1);
+
+      const allow = refuse(app, "INSERT ON main.invoice_inventory");
+      expect((await run()).status).toBe("failed");
+      expect(count("invoice_inventory")).toBe(1);
+      allow();
+      await app.request("POST", "/api/import/freshbooks/retry");
+      await drive();
+      expect((await job()).status).toBe("completed");
+      syncInvoiceInventory(app.db, "73002");
+      expect(
+        app.sqlite.prepare("SELECT inventory FROM items WHERE source_id = '302'").get(),
+      ).toEqual({ inventory: "25" });
+    });
+
+    it("doesn't pass over a client deleted in FreshBooks that an invoice needs", async () => {
+      const { app, run, drive, job, count } = await setup({ perPage: 50 });
+      const allow = refuse(app, "INSERT ON main.clients", "NEW.source_id = '6113'");
+      expect(await run()).toMatchObject({ status: "failed", step: { id: "missingClients" } });
+      allow();
+      await app.request("POST", "/api/import/freshbooks/retry");
+      await drive();
+      expect((await job()).status).toBe("completed");
+      expect(count("clients", "source_id = '6113'")).toBe(1);
+    });
   });
 
   it("imports manual journal entries onto matching accounts, and team members without access", async () => {

@@ -25,8 +25,10 @@ import {
 } from "../freshbooks/client";
 import {
   ImportJobError,
+  IMPORT_LIMIT_MESSAGE,
   cancelImport,
   getLatestJob,
+  handleAlarmRefused,
   pendingAlarmAt,
   retryImport,
   startImport,
@@ -78,7 +80,14 @@ function jobDeps(ctx: OpContext): ImportJobDeps {
 
 async function scheduleWork(ctx: OpContext) {
   const at = pendingAlarmAt(ctx.sqlite);
-  if (at !== null) await ctx.services.scheduleAlarm?.(at);
+  if (at === null) return;
+  try {
+    await ctx.services.scheduleAlarm?.(at);
+  } catch (error) {
+    // Unless start-up's own refused alarm stopped it first (database-do.ts).
+    if (pendingAlarmAt(ctx.sqlite) !== null) handleAlarmRefused(jobDeps(ctx), error);
+    throw error;
+  }
 }
 
 function requireEncryption(ctx: OpContext) {

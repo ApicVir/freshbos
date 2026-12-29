@@ -192,8 +192,9 @@ const isDraftCredit = (cn: Pick<CreditMatchCredit, "status" | "v3Status">): bool
  *    from credits that FreshBooks marked as used (up to the credit's imported `paid` amount in
  *    `source_records`, minus imported uses that already name the credit), oldest first in the same
  *    client and currency on or before that date; then takes any remainder from the oldest available
- *    credit, splitting across credits if one payment spans two. FreshBooks' `paid` leaves out uses
- *    recorded in BosBooks, so those don't lower it: `importedPaymentIds` names the imported ones.
+ *    credit, FreshBooks' own before those made here, splitting across credits if one payment spans
+ *    two. FreshBooks' `paid` leaves out uses recorded in BosBooks, so those don't lower it:
+ *    `importedPaymentIds` names the imported ones.
  *  - Any remainder that cannot be tied to a credit is returned with `creditNoteSourceId: null`.
  */
 export function resolveCreditApplications(
@@ -311,8 +312,13 @@ export function resolveCreditApplications(
       c.remaining -= take;
       need -= take;
     }
-    // Phase 2: fallback to the oldest credit that still has money on that date.
-    for (const c of candidates) {
+    // Phase 2: fallback to the oldest credit that still has money on that date. One from FreshBooks
+    // goes first: a use that names no credit is FreshBooks' own, which knows none made in BosBooks.
+    const imported = (c: PoolCredit) => c.importedPaid !== undefined;
+    for (const c of [
+      ...candidates.filter(imported),
+      ...candidates.filter((other) => !imported(other)),
+    ]) {
       if (need <= 0) break;
       if (c.remaining <= 0 || !c.date) continue;
       if (pDate && c.date > pDate) continue;

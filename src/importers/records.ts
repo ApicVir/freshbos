@@ -20,6 +20,7 @@ import {
 } from "./context";
 import type { ImportContext, ImportIdentity, JsonRecord } from "./context";
 import type { SqliteDatabase } from "../db/d1-adapter";
+import { isDailyLimitError } from "../db/daily-limit";
 import { countryToCode } from "../shared/countries";
 import { lockedPostingsFingerprint } from "../server/repositories/reports";
 
@@ -230,7 +231,8 @@ function localReferenceCheck(
  * Imports one batch of raw records of an endpoint in a single transaction: the raw JSON in
  * `source_records`, the normalized rows (importDomainRecord), and the summary rows. When the
  * batch fails, each record is retried on its own so one bad record doesn't stop the rest; the
- * ones that still fail are reported in `failed`.
+ * ones that still fail are reported in `failed`. Cloudflare's daily write limit is no record's
+ * fault: it is thrown, so the caller stops instead of passing over them.
  */
 export function importRecordBatch(
   context: ImportContext,
@@ -360,7 +362,8 @@ export function importRecordBatch(
       if (closedBooks && closedBooks() !== before) throw new ClosedPeriodChanged();
     })(records);
     return result;
-  } catch {
+  } catch (batchError) {
+    if (isDailyLimitError(batchError)) throw batchError;
     // One record broke the batch, or changed the closed period (rolled back as a whole): import
     // them one at a time instead, and keep out the ones that change the books before the lock date.
     const result = empty();
@@ -379,6 +382,7 @@ export function importRecordBatch(
           (result.locked ??= []).push(id);
           continue;
         }
+        if (isDailyLimitError(error)) throw error;
         const message = error instanceof Error ? error.message : String(error);
         (result.failed ??= []).push({ id, message: message.split("\n")[0]!.slice(0, 200) });
       }
@@ -622,7 +626,8 @@ export function importNeededDeletedClients(
       for (const raw of batch) importOne(raw, result);
     })(candidates);
     return result;
-  } catch {
+  } catch (batchError) {
+    if (isDailyLimitError(batchError)) throw batchError;
     const fallback: ArchivedDeletedClientsResult = {
       imported: 0,
       ids: [],
@@ -643,6 +648,7 @@ export function importNeededDeletedClients(
         fallback.ids.push(...one.ids);
         fallback.conflicts.push(...one.conflicts);
       } catch (error) {
+        if (isDailyLimitError(error)) throw error;
         const message = error instanceof Error ? error.message : String(error);
         fallback.failed.push({ id, message: message.split("\n")[0]!.slice(0, 200) });
       }
@@ -902,15 +908,16 @@ export function linkTimeEntriesToInvoices(sqlite: SqliteDatabase): void {
        AND EXISTS (SELECT 1 FROM source_records WHERE endpoint_id = 'invoices' AND source_id = ?)`,
   );
   for (const row of rows) {
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(row.modern_time_entries_json) as unknown[];
-      if (!Array.isArray(parsed)) continue;
-      for (const item of parsed) {
-        const teId = isRecord(item) ? stringOrNull(item.id) : stringOrNull(item);
-        if (teId) updateTe.run(row.invoice_source_id, teId, teId, row.invoice_source_id);
-      }
+      parsed = JSON.parse(row.modern_time_entries_json);
     } catch {
-      // ignore malformed JSON
+      continue; // malformed JSON
+    }
+    if (!Array.isArray(parsed)) continue;
+    for (const item of parsed) {
+      const teId = isRecord(item) ? stringOrNull(item.id) : stringOrNull(item);
+      if (teId) updateTe.run(row.invoice_source_id, teId, teId, row.invoice_source_id);
     }
   }
 }

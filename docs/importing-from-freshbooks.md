@@ -187,6 +187,15 @@ schedules the next alarm. So:
 - A restart or redeploy doesn't lose the import: it continues where it was.
 - After eight failed attempts in a row it stops. **Retry from where it
   stopped** resumes it from the same page.
+- Cloudflare's free plan allows 100,000 database row writes a day, and an import
+  of several years of data can reach that. The import then stops, says so and
+  keeps its place. Click **Retry from where it stopped** after 00:00 UTC, when
+  the limit resets, or move to the Workers Paid plan to finish sooner. It's best
+  to leave FreshBooks as it is until then. If something was added there, run a new
+  import afterwards: it adds what is missing. If a payment was changed or deleted
+  there, its invoice can keep the old balance. A new import with **Overwrite**
+  ticked corrects that, but it also replaces what you changed here in imported
+  records.
 - **Cancel import** stops it. Records imported so far stay.
 - A resource FreshBooks refuses (for example an endpoint that doesn't exist
   for your account) is skipped and listed in the messages; the rest of the

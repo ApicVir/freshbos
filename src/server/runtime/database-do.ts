@@ -67,7 +67,7 @@ import {
 import { businessRuntimeEnv, createServices, prepareDatabase } from "../app-context";
 import type { AppServices } from "../app-context";
 import { freshbooksHosts } from "../freshbooks/client";
-import { pendingAlarmAt, runImportStep } from "../freshbooks/import-job";
+import { handleAlarmRefused, pendingAlarmAt, runImportStep } from "../freshbooks/import-job";
 import { directoryStub } from "../directory/directory-do";
 import {
   forwardAuthRequest,
@@ -357,7 +357,12 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     });
 
     // The demo's own alarm (openDemo) does its background work.
-    if (!this.config.runtimeEnv.demo) this.ctx.waitUntil(this.armAlarm());
+    if (!this.config.runtimeEnv.demo)
+      this.ctx.waitUntil(
+        this.armAlarm().catch((err) =>
+          handleAlarmRefused({ sqlite: this.sqlite!, storage: this.services.storage }, err),
+        ),
+      );
   }
 
   /** Resumes background work after a restart, a deploy or a restore of the deleted business. */
@@ -1053,7 +1058,11 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       earliest(earliest(next, earliest(stripeFeesAt, feeExpensesAt)), alertsAt),
       earliest(earliest(offsiteRestoreAt, offsiteAt), earliest(securityAt, pluginsAt)),
     );
-    if (nextWithFees !== null) await this.scheduleAlarm(nextWithFees);
+    if (nextWithFees !== null)
+      await this.scheduleAlarm(nextWithFees).catch((err) => {
+        handleAlarmRefused({ sqlite: this.sqlite!, storage: this.services.storage }, err);
+        throw err;
+      });
   }
 
   /** Workers RPC: run one registered op. Never throws; errors come back as `{ ok: false, status }`. */
@@ -1095,6 +1104,17 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       input,
       meta,
     );
+    try {
+      await this.scheduleAfter(result, meta);
+    } catch (err) {
+      // What was asked for is done and saved, so it isn't reported as failed. The next change or
+      // start sets the alarm.
+      console.error(`[${APP_NAME}] Background work after a request starts later`, err);
+    }
+    return result;
+  }
+
+  private async scheduleAfter(result: OpResult, meta: RequestMeta): Promise<void> {
     // A change may have added uncategorized expenses (an import, a bank sync, a new expense) or
     // turned AI categorization on: wake the background categorizer if it has work.
     // A template (invoice or expense) created, edited or resumed may move the next recurring date.
@@ -1116,7 +1136,6 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     // Any change can queue a webhook delivery too.
     const notifyAt = earliest(this.notificationsAt(), this.webhooksAt());
     if (notifyAt !== null) await this.scheduleAlarm(notifyAt);
-    return result;
   }
 
   /**

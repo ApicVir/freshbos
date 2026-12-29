@@ -3,7 +3,7 @@
  * in-memory database: connect (OAuth), discover businesses, run the job through Durable Object
  * alarm steps, and re-run it. All data is fictional.
  */
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { BUSINESS_COOKIE, BUSINESS_HEADER } from "../business-id";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { checkApiEndpointPermission, resolveMemberPermissions } from "../services/auth-service";
@@ -192,6 +192,7 @@ let t: ReturnType<typeof createTestApp> | undefined;
 afterEach(() => {
   t?.close();
   t = undefined;
+  vi.restoreAllMocks();
 });
 
 async function setupApp(options: { production?: boolean; encryption?: boolean } = {}) {
@@ -658,6 +659,262 @@ describe("Import from FreshBooks (in-app)", () => {
     expect(
       ((await app.request("GET", "/api/import/freshbooks")).json.job as ImportJobView).status,
     ).toBe("completed");
+  });
+
+  describe("at Cloudflare's daily write limit", () => {
+    // The text other projects report (#20 has the rows-read one); Cloudflare's docs give none.
+    const REFUSED = "Exceeded allowed rows written in Durable Objects free tier.";
+    const MESSAGE =
+      "This import reached the daily database limit of Cloudflare's free plan. It kept its place: press “Retry from where it stopped” after 00:00 UTC, when the limit resets, or sooner on the Workers Paid plan. Run a new import afterwards if anything changes in FreshBooks before then.";
+
+    /** What any request says at the limit (../../db/daily-limit.ts). */
+    const LIMIT = {
+      ok: false,
+      error:
+        "BosBooks has used up the database reads or writes Cloudflare's free plan allows in a day. It works again after 00:00 UTC, when the limit resets, or sooner on the Workers Paid plan.",
+    };
+
+    /** Refuses every write to these tables (default: all of them) until the returned function is called. */
+    function refuseWrites(app: NonNullable<typeof t>, only?: string[]) {
+      const tables =
+        only ??
+        (
+          app.sqlite
+            .prepare(
+              "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+            )
+            .all() as Array<{ name: string }>
+        ).map((r) => r.name);
+      const triggers = tables.flatMap((table) =>
+        ["INSERT", "UPDATE", "DELETE"].map((verb) => {
+          const name = `refuse_${verb}_${table}`;
+          app.sqlite
+            .prepare(
+              `CREATE TEMP TRIGGER "${name}" BEFORE ${verb} ON main."${table}" BEGIN SELECT RAISE(ABORT, '${REFUSED}'); END`,
+            )
+            .run();
+          return name;
+        }),
+      );
+      return () => {
+        for (const name of triggers) app.sqlite.exec(`DROP TRIGGER temp."${name}"`);
+      };
+    }
+
+    /** An import stopped after clients page 1, so its saved place is clients page 2. */
+    async function importAtClientsPage2() {
+      const { t: app, fb, alarms } = await setupApp();
+      fb.state.rateLimitOnce.clear();
+      const { state } = await connect(app);
+      await app.request(
+        "GET",
+        `/api/import/freshbooks/callback?code=good-code&state=${encodeURIComponent(state)}`,
+      );
+      await app.request("POST", "/api/import/freshbooks/business", { businessId: "77" });
+      await app.request("POST", "/api/import/freshbooks/start", {});
+      const clock = { now: Date.now() };
+      const deps = {
+        sqlite: app.sqlite,
+        storage: app.storage,
+        fetch: fb.fetch,
+        now: () => clock.now,
+      };
+      const job = async () =>
+        (await app.request("GET", "/api/import/freshbooks")).json.job as ImportJobView;
+      for (let i = 0; i < 10 && (await job()).step.page < 2; i += 1) await runImportStep(deps);
+      const place = (await job()).step;
+      expect(place).toMatchObject({ id: "clients", page: 2 });
+      return { app, fb, alarms, clock, deps, job, place };
+    }
+
+    it("stops with a plain message and its place kept when every write is refused, and Retry resumes", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const { app, fb, clock, deps, job, place } = await importAtClientsPage2();
+      const allowWrites = refuseWrites(app);
+
+      expect(await runImportStep(deps)).toEqual({ nextRunAt: null });
+      expect(await job()).toMatchObject({ status: "failed", lastError: MESSAGE, step: place });
+      // Not tried again by itself: Cloudflare may run the alarm again, and nothing changes.
+      const calls = fb.calls.length;
+      expect(await runImportStep(deps)).toEqual({ nextRunAt: null });
+      expect(fb.calls.length).toBe(calls);
+
+      // Retry before the reset says the same, and the import stays where it was.
+      const early = await app.request("POST", "/api/import/freshbooks/retry");
+      expect(early).toMatchObject({ status: 503, json: LIMIT });
+      expect(await job()).toMatchObject({ status: "failed", step: place });
+
+      allowWrites();
+      const retried = await app.request("POST", "/api/import/freshbooks/retry");
+      expect(retried.status).toBe(202);
+      expect(retried.json.job).toMatchObject({ status: "queued", step: place, lastError: null });
+      await drive(app, fb.fetch, clock);
+      const done = await job();
+      expect(done.status).toBe("completed");
+      expect(done.progress.resources.find((r) => r.id === "clients")).toMatchObject({
+        fetched: 3,
+        imported: 3,
+      });
+    });
+
+    it("lets Retry through when a restart has already resumed the import", async () => {
+      // After the reset a restarted object resumes it, while an open page still says "Stopped".
+      const { app, fb, clock, job, place } = await importAtClientsPage2();
+      const retried = await app.request("POST", "/api/import/freshbooks/retry");
+      expect(retried.status, JSON.stringify(retried.json)).toBe(202);
+      expect(retried.json.job).toMatchObject({ status: "running", step: place });
+      await drive(app, fb.fetch, clock);
+      expect((await job()).status).toBe("completed");
+    });
+
+    it("stops again when Retry is saved but its alarm is refused", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const { app, fb, alarms, clock, deps, job, place } = await importAtClientsPage2();
+      const allowWrites = refuseWrites(app);
+      await runImportStep(deps);
+      allowWrites();
+      const refusedAlarm = vi.spyOn(alarms, "push").mockImplementation(() => {
+        throw new Error(REFUSED);
+      });
+      const early = await app.request("POST", "/api/import/freshbooks/retry");
+      expect(early).toMatchObject({ status: 503, json: LIMIT });
+      expect(await job()).toMatchObject({ status: "failed", lastError: MESSAGE, step: place });
+
+      refusedAlarm.mockRestore();
+      expect((await app.request("POST", "/api/import/freshbooks/retry")).status).toBe(202);
+      await drive(app, fb.fetch, clock);
+      expect((await job()).status).toBe("completed");
+    });
+
+    it("doesn't offer Retry when Connect or Start is refused and there is no import", async () => {
+      const { t: app } = await setupApp();
+      let allowWrites = () => {};
+      for (const only of [undefined, ["freshbooks_oauth_states"]]) {
+        allowWrites = refuseWrites(app, only);
+        const connecting = await app.request("POST", "/api/import/freshbooks/connect", {
+          clientId: CLIENT_ID,
+          clientSecret: CLIENT_SECRET,
+        });
+        expect(connecting).toMatchObject({ status: 503, json: LIMIT });
+        allowWrites();
+      }
+
+      const { state } = await connect(app);
+      await app.request(
+        "GET",
+        `/api/import/freshbooks/callback?code=good-code&state=${encodeURIComponent(state)}`,
+      );
+      await app.request("POST", "/api/import/freshbooks/business", { businessId: "77" });
+      allowWrites = refuseWrites(app);
+      const starting = await app.request("POST", "/api/import/freshbooks/start", {});
+      expect(starting).toMatchObject({ status: 503, json: LIMIT });
+      expect((await app.request("GET", "/api/import/freshbooks")).json.job).toBeNull();
+      allowWrites();
+    });
+
+    it("cancels an import that couldn't save that it stopped, or says it can't", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const { app, deps, job } = await importAtClientsPage2();
+      const allowWrites = refuseWrites(app);
+      await runImportStep(deps);
+      const cancel = () => app.request("POST", "/api/import/freshbooks/cancel");
+      expect(await cancel()).toMatchObject({ status: 503, json: LIMIT });
+      allowWrites();
+      expect(await cancel()).toMatchObject({ status: 200, json: { job: { status: "cancelled" } } });
+      expect((await job()).status).toBe("cancelled");
+      // After a restart too: the saved row says so.
+      expect(app.sqlite.prepare("SELECT status FROM freshbooks_import_jobs").get()).toEqual({
+        status: "cancelled",
+      });
+    });
+
+    it("stops when it can't save that it waits for FreshBooks", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const { app, fb, deps, job, place } = await importAtClientsPage2();
+      fb.state.rateLimitOnce.add("clients:2");
+      app.sqlite
+        .prepare(
+          `CREATE TEMP TRIGGER refuse BEFORE UPDATE ON main.freshbooks_import_jobs WHEN NEW.status = 'waiting'
+           BEGIN SELECT RAISE(ABORT, '${REFUSED}'); END`,
+        )
+        .run();
+      expect(await runImportStep(deps)).toEqual({ nextRunAt: null });
+      expect(await job()).toMatchObject({ status: "failed", lastError: MESSAGE, step: place });
+    });
+
+    it("doesn't pass over the records it couldn't save when only their writes were refused", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const { app, fb, clock, deps, job, place } = await importAtClientsPage2();
+      const allowWrites = refuseWrites(app, ["source_records"]);
+
+      expect(await runImportStep(deps)).toEqual({ nextRunAt: null });
+      const failed = await job();
+      expect(failed).toMatchObject({ status: "failed", lastError: MESSAGE, step: place });
+      expect(JSON.stringify(failed)).not.toContain("Could not be saved");
+      expect(
+        app.sqlite.prepare("SELECT status, last_error FROM freshbooks_import_jobs").get(),
+      ).toEqual({ status: "failed", last_error: MESSAGE });
+
+      allowWrites();
+      await app.request("POST", "/api/import/freshbooks/retry");
+      await drive(app, fb.fetch, clock);
+      expect((await job()).progress.resources.find((r) => r.id === "clients")).toMatchObject({
+        fetched: 3,
+        imported: 3,
+      });
+    });
+
+    it("doesn't pass over a receipt kept in the database, or a time entry's invoice", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const { app, fb, clock, deps, job } = await importAtClientsPage2();
+      const until = async (id: string) => {
+        for (let i = 0; i < 200 && (await job()).step.id !== id; i += 1) {
+          clock.now = Math.max(clock.now, (await runImportStep(deps)).nextRunAt ?? 0);
+        }
+        expect((await job()).step.id).toBe(id);
+      };
+
+      await until("finalize");
+      app.sqlite
+        .prepare(
+          "INSERT INTO time_entries (source_id, is_logged, raw_json) VALUES ('te-1', 1, '{}')",
+        )
+        .run();
+      app.sqlite
+        .prepare(
+          "INSERT INTO invoice_lines (invoice_source_id, modern_time_entries_json, raw_json) VALUES ('52001', '[\"te-1\"]', '{}')",
+        )
+        .run();
+      // From FreshBooks, like the invoice: only those are linked.
+      app.sqlite
+        .prepare(
+          `INSERT INTO source_records (id, export_id, endpoint_id, source_id, raw_json, imported_at)
+           SELECT 'timeEntries:te-1', id, 'timeEntries', 'te-1', '{}', '' FROM source_exports`,
+        )
+        .run();
+      const allowWrites = refuseWrites(app, ["time_entries"]);
+      expect(await runImportStep(deps)).toEqual({ nextRunAt: null });
+      expect(await job()).toMatchObject({ status: "failed", step: { id: "finalize" } });
+      allowWrites();
+      await app.request("POST", "/api/import/freshbooks/retry");
+
+      await until("files");
+      expect(count(app, "time_entries", "invoice_source_id = '52001'")).toBe(1);
+      const refused = {
+        ...app.storage,
+        put: async () => {
+          throw new Error(REFUSED);
+        },
+      };
+      expect(await runImportStep({ ...deps, storage: refused })).toEqual({ nextRunAt: null });
+      expect(await job()).toMatchObject({ status: "failed", lastError: MESSAGE });
+      await app.request("POST", "/api/import/freshbooks/retry");
+      await drive(app, fb.fetch, clock);
+      const done = await job();
+      expect(done.status).toBe("completed");
+      expect(done.progress.files.failed).toBe(0);
+      expect(done.progress.files.downloaded).toBeGreaterThan(0);
+    });
   });
 
   it("refuses to store FreshBooks secrets in production without SETTINGS_ENCRYPTION_KEY", async () => {
