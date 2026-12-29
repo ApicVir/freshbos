@@ -55,6 +55,14 @@ const USES: Record<string, (deps: Deps) => boolean> = {
   paypal: (deps) => getPayPalStatus(deps).ready,
   // Only an import writes source_records.
   freshbooks: (deps) => Boolean(deps.sqlite.prepare("SELECT 1 FROM source_records LIMIT 1").get()),
+  recurring: ({ db }) =>
+    Boolean(
+      db
+        .select({ id: recurringProfiles.id })
+        .from(recurringProfiles)
+        .where(sql`COALESCE(${recurringProfiles.visibilityState}, 0) <> 1`)
+        .get(),
+    ),
   "recurring-recipients": ({ db }) =>
     withRecipientsNotOnClient(
       db,

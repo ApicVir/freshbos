@@ -1,6 +1,13 @@
 {
   "steps": [
     {
+      "version": "0.8.58",
+      "for": "recurring",
+      "title": "Check recurring templates made with Make Recurring",
+      "text": "Before 0.8.58, Make Recurring on an invoice that billed tracked time, a flat-rate project or an expense copied those lines into the template, so each new invoice billed that work again. Open Invoices → Recurring Templates and remove any line for work that was already billed. Templates you made by hand are fine.",
+      "doc": "docs/recurring-invoices.md"
+    },
+    {
       "version": "0.8.54",
       "for": "stripe",
       "title": "Add three events to your Stripe webhook",
