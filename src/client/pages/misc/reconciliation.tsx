@@ -41,6 +41,14 @@ type Match = {
   label: string;
   /** Matched to several records. */
   records?: Array<{ type: string; sourceId: string; label: string }>;
+  /** With several records: what's left, as a transfer, owner's equity or a loan (#1563). */
+  remainder?: {
+    type: "transfer" | "owner_equity" | "loan";
+    amount: string;
+    label: string;
+    accountSourceId: string | null;
+    counterpartSourceId: string | null;
+  };
 };
 
 type Account = {
@@ -1005,13 +1013,15 @@ export function MatchModal({
         busy={busy}
         multiple={matchingSeveral === "transactions"}
         onBack={() => setMatchingSeveral(null)}
-        onMatch={(records, additionalTransactionIds) =>
+        onMatch={(records, additionalTransactionIds, remainder) =>
           void send(
             `${txUrl}/match-several`,
-            { records, additionalTransactionIds },
+            { records, additionalTransactionIds, remainder },
             additionalTransactionIds.length
               ? `Matched ${additionalTransactionIds.length + 1} transactions`
-              : `Matched to ${records.length} records`,
+              : remainder
+                ? `Matched to ${records.length} ${records.length === 1 ? "record" : "records"} and what's left`
+                : `Matched to ${records.length} records`,
           )
         }
       />

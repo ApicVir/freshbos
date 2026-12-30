@@ -485,6 +485,80 @@ test("one deposit matched to several payments posts them to the bank account's o
   await expect(rowNamed(page, accountName)).toContainText("$425.50");
 });
 
+test("a deposit of a client cheque and a cheque from savings books the rest as a transfer (#1563)", async ({
+  page,
+}) => {
+  const checkingName = uniq("Mixed Checking");
+  const savingsName = uniq("Mixed Savings");
+  const checking = await create(page, "bankConnections", {
+    institutionName: "Example Bank",
+    accountName: checkingName,
+    accountType: "checking",
+    status: "manual",
+    provider: "manual",
+  });
+  const savings = await create(page, "bankConnections", {
+    institutionName: "Example Bank",
+    accountName: savingsName,
+    accountType: "savings",
+    status: "manual",
+    provider: "manual",
+  });
+  const client = await createClient(page);
+  const invoice = await createInvoice(page, client.sourceId, 300);
+  await create(page, "payments", {
+    invoiceSourceId: invoice.sourceId,
+    amount: 300,
+    date: today(),
+    type: "Check",
+  });
+  const merchant = uniq("Branch Deposit");
+  await create(page, "bankTransactions", {
+    bankConnectionSourceId: checking.sourceId,
+    date: today(),
+    amount: -500,
+    merchant,
+  });
+  const savingsOut = uniq("Cheque to Checking");
+  await create(page, "bankTransactions", {
+    bankConnectionSourceId: savings.sourceId,
+    date: today(),
+    amount: 200,
+    merchant: savingsOut,
+  });
+  const { reconciliation } = await api(page, "POST", "/api/banking/reconciliations", {
+    bankConnectionSourceId: checking.sourceId,
+    statementStartDate: today(-1),
+    statementEndDate: today(),
+    openingBalance: "0",
+    endingBalance: "500.00",
+  });
+
+  await page.goto(`/banking/reconcile/${reconciliation.sourceId}`);
+  await page
+    .getByRole("row", { name: new RegExp(merchant) })
+    .getByRole("button", { name: /Match/ })
+    .click();
+  await page.getByRole("button", { name: "Match several records…" }).click();
+  const dialog = page.getByRole("dialog", { name: `Match ${merchant} to several records` });
+  await dialog.getByRole("searchbox", { name: "Search records" }).fill(client.organization);
+  await dialog.getByRole("checkbox").first().check();
+  await expect(dialog).toContainText("1 chosen: $300.00 of $500.00 ($200.00 left)");
+  const match = dialog.getByRole("button", { name: "Match", exact: true });
+  await expect(match).toBeDisabled();
+  await dialog.getByRole("combobox", { name: "Book what's left as" }).selectOption("transfer");
+  await dialog
+    .getByRole("combobox", { name: "Transfer account" })
+    .selectOption({ label: `${savingsName} · Example Bank` });
+  // The savings account's $200 out is linked as the other side.
+  await expect(dialog.getByRole("radio", { name: new RegExp(savingsOut) })).toBeChecked();
+  await match.click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("row", { name: new RegExp(merchant) })).toContainText(
+    `1 record + Transfer from ${savingsName}`,
+  );
+});
+
 test("a charge in a finished reconciliation is split across categories without moving the statement", async ({
   page,
 }, testInfo) => {

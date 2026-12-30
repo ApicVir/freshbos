@@ -150,7 +150,10 @@ export function bankTransactionPosts(db: DatabaseClient, sourceId: string): bool
   const tx = bankTransactionMatch(db, sourceId);
   if (!tx?.matched) return false;
   return (
-    POSTING_BANK_MATCH_TYPES.includes(tx.type ?? "") || bankAccountPosts(db, tx.connection, tx.date)
+    POSTING_BANK_MATCH_TYPES.includes(tx.type ?? "") ||
+    // Several records and a remainder of owner's equity or a loan (#1563): the remainder posts.
+    POSTING_BANK_MATCH_TYPES.includes(tx.remainderType ?? "") ||
+    bankAccountPosts(db, tx.connection, tx.date)
   );
 }
 
@@ -160,8 +163,10 @@ export function isBankTransactionMatched(db: DatabaseClient, sourceId: string): 
 }
 
 /**
- * A transfer without a target is an independent mark. A paired one needs a live reverse link.
- * `m` names the bank_transaction_matches row; as raw SQL for the FreshBooks importer.
+ * A transfer without a target is an independent mark. A paired one needs a live reverse link: the
+ * other side marked as a transfer pointing back, or a deposit matched to several records whose
+ * remainder is this transfer (#1563). `m` names the bank_transaction_matches row; as raw SQL for
+ * the FreshBooks importer.
  */
 export const pairedBankMatchOn = (m: string) => `(
   ${m}.match_type <> 'transfer'
@@ -170,9 +175,14 @@ export const pairedBankMatchOn = (m: string) => `(
     select 1 from bank_transaction_matches as other
     join bank_transactions as counterpart on counterpart.source_id = other.bank_transaction_source_id
     where other.bank_transaction_source_id = ${m}.match_source_id
-      and other.match_type = 'transfer'
-      and other.match_source_id = ${m}.bank_transaction_source_id
-      and other.bank_transaction_source_id <> other.match_source_id
+      and (
+        (other.match_type = 'transfer'
+          and other.match_source_id = ${m}.bank_transaction_source_id
+          and other.bank_transaction_source_id <> other.match_source_id)
+        or (other.match_type = 'multiple'
+          and other.remainder_type = 'transfer'
+          and other.remainder_source_id = ${m}.bank_transaction_source_id)
+      )
   )
 )`;
 
@@ -219,6 +229,7 @@ export function bankTransactionMatch(db: DatabaseClient, sourceId: string) {
       expense: bankTransactions.matchedExpenseSourceId,
       type: bankTransactionMatches.matchType,
       id: bankTransactionMatches.matchSourceId,
+      remainderType: bankTransactionMatches.remainderType,
     })
     .from(bankTransactions)
     .leftJoin(
