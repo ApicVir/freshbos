@@ -153,9 +153,9 @@ describe("export-freshbooks invoicePaymentOptions 404 handling", () => {
 });
 
 /**
- * The import skips a goodwill credit without usable lines (creditNoteLinesMissing), so the export
- * says which. The fake lists three records to a page. Its one goodwill credit is 95001; its other
- * three credits are money on account, which needs no lines.
+ * The import cannot verify the tax on a goodwill credit without usable lines
+ * (creditNoteLinesMissing), so the export says which. The fake lists three records to a page. Its
+ * one goodwill credit is 95001; its other three credits are money on account, which needs no lines.
  */
 describe("export-freshbooks credits without usable lines", () => {
   type Fake = ReturnType<typeof createFakeFreshBooks>;
@@ -189,17 +189,20 @@ describe("export-freshbooks credits without usable lines", () => {
       warnings: vi
         .mocked(console.warn)
         .mock.calls.map((call) => String(call[0]))
-        .filter((text) => text.includes("The import will skip")),
+        .filter((text) => text.includes("cannot verify the tax")),
     };
   }
 
   it("warns with the id of an invalid credit on a later page, and keeps every record", async () => {
     const { entry, ids, warnings } = await exportCredits(addInvalidCredit(fake()));
-    // Still "ok": the import reads the entry and skips only the credit named here.
+    // Still "ok": the import reads the entry, and flags only the credit named here.
     expect(entry).toMatchObject({ status: "ok", pages: 2, records: 5 });
     expect(ids).toContain(ADDED);
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain("on 1 of 5 credits (ids: 95101). The import will skip");
+    expect(warnings[0]).toContain(
+      "on 1 of 5 credits (ids: 95101). The import cannot verify the tax on these credits",
+    );
+    expect(warnings[0]).not.toContain("skip");
   });
 
   it("fails with the id under --strict", async () => {

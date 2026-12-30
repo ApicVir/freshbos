@@ -159,7 +159,10 @@ async function exportEndpoint(endpoint: EndpointDefinition): Promise<SnapshotMan
   }
 }
 
-/** Warns about credits the import will skip (creditNoteLinesMissing). With --strict, fails instead. */
+/**
+ * Warns about credits whose tax the import cannot verify (creditNoteLinesMissing). With --strict,
+ * fails instead.
+ */
 function checkCreditNoteLines(records: unknown[]): void {
   const ids: string[] = [];
   for (const raw of records) {
@@ -168,7 +171,9 @@ function checkCreditNoteLines(records: unknown[]): void {
   if (ids.length === 0) return;
   const problem = `creditNotes: a line amount or tax rate is missing or invalid on ${ids.length} of ${records.length} credits (ids: ${ids.slice(0, 10).join(", ")}${ids.length > 10 ? ", …" : ""}).`;
   if (process.argv.includes("--strict")) throw new Error(problem);
-  console.warn(`${problem} The import will skip these credits. Export again to retry.`);
+  console.warn(
+    `${problem} The import cannot verify the tax on these credits. One with a total is imported with a warning, and its sales and tax may be wrong. A refresh keeps an earlier usable split. Export again to retry.`,
+  );
 }
 
 function exportedReportScope(): {

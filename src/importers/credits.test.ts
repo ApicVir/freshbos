@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { migrateDatabase } from "../db/migrations";
+import { CREDIT_LINES_MISSING, CREDIT_TOTAL_MISSING } from "./context";
 import { importDomainRecord } from "./index";
 import { importRecordBatch, recordSourceExport } from "./records";
 
@@ -142,8 +143,10 @@ describe("importing a credit's remaining amount", () => {
 });
 
 /**
- * Only a goodwill credit's lines say how much of it is tax, so importRecordBatch leaves out one
- * whose lines it can't use (creditNoteLinesMissing) instead of importing it as untaxed sales.
+ * Only a goodwill credit's lines say how much of it is tax. One whose lines can't be used
+ * (creditNoteLinesMissing) is still imported, as importCreditNote always has, from whatever
+ * details it can read, and reported in `unverifiedCreditTax`. It fails instead when it has no
+ * total, or when a refresh would replace a verified split: lines imported earlier that were usable.
  */
 describe("importing a goodwill credit's lines", () => {
   const usd = (amount: string) => ({ amount, code: "USD" });
@@ -151,9 +154,11 @@ describe("importing a goodwill credit's lines", () => {
   const TAXED = { amount: usd("100.00"), taxName1: "GST", taxAmount1: "5" };
   const UNTAXED = { amount: usd("105.00") };
   const SPLIT = [{ amount: "100.00", tax: "5.00" }];
-  const LEFT_OUT = "left out";
+  /** What importCreditNote stores for a credit without lines: its total, and no tax. */
+  const TOTAL_ONLY = [{ amount: "105.00", tax: null }];
+  const UNVERIFIED = "unverified";
 
-  /** Imports one export's credits and returns the ids it reports as not imported. */
+  /** Imports one export's credits: the counts, the ids not imported and the ids with unverified tax. */
   function importCredits(
     c: ReturnType<typeof ctx>,
     exportId: string,
@@ -162,7 +167,14 @@ describe("importing a goodwill credit's lines", () => {
   ) {
     recordSourceExport(c.sqlite, { id: exportId, createdAt: c.importedAt });
     const result = importRecordBatch(c, { exportId, mode }, "creditNotes", records);
-    return (result.failed ?? []).map((f) => f.id);
+    return {
+      imported: result.imported,
+      skipped: result.skipped,
+      locked: result.locked ?? [],
+      failed: (result.failed ?? []).map((f) => f.id),
+      messages: (result.failed ?? []).map((f) => f.message),
+      unverified: result.unverifiedCreditTax ?? [],
+    };
   }
   /** The credit's stored lines: the amount and the tax worked out from its rate. */
   const stored = (id: number) =>
@@ -171,7 +183,22 @@ describe("importing a goodwill credit's lines", () => {
         `SELECT amount, tax_amount_1 AS tax FROM credit_note_lines
           WHERE credit_note_source_id = ? ORDER BY id`,
       )
-      .all(String(id)) as Array<{ amount: string; tax: string }>;
+      .all(String(id)) as Array<{ amount: string; tax: string | null }>;
+  const creditIds = () =>
+    (
+      sqlite!
+        .prepare("SELECT source_id AS id FROM credit_notes ORDER BY CAST(source_id AS INTEGER)")
+        .all() as Array<{ id: string }>
+    ).map((row) => row.id);
+  /** The FreshBooks record kept for a credit (source_records), or null. */
+  const sourceRecord = (id: number) => {
+    const row = sqlite!
+      .prepare(
+        "SELECT raw_json AS raw FROM source_records WHERE endpoint_id = 'creditNotes' AND source_id = ?",
+      )
+      .get(String(id)) as { raw: string } | undefined;
+    return row ? JSON.parse(row.raw) : null;
+  };
 
   // The lines of a 105.00 credit, and the first line's tax once imported.
   const cases: Array<[string, unknown, string]> = [
@@ -185,52 +212,159 @@ describe("importing a goodwill credit's lines", () => {
       [{ ...TAXED, amount: undefined, qty: "2", unit_cost: usd("50.00") }],
       "5.00",
     ],
-    ["no lines field", undefined, LEFT_OUT],
-    ["null lines", null, LEFT_OUT],
-    ["an empty list", [], LEFT_OUT],
-    ["a null line", [null], LEFT_OUT],
-    ["a non-numeric amount", [{ ...TAXED, amount: usd("not-an-amount") }], LEFT_OUT],
+    ["no lines field", undefined, UNVERIFIED],
+    ["null lines", null, UNVERIFIED],
+    ["an empty list", [], UNVERIFIED],
+    ["a null line", [null], UNVERIFIED],
+    ["a non-numeric amount", [{ ...TAXED, amount: usd("not-an-amount") }], UNVERIFIED],
     [
       "no amount and a non-numeric unit cost",
       [{ ...TAXED, amount: undefined, unit_cost: usd("not-an-amount") }],
-      LEFT_OUT,
+      UNVERIFIED,
     ],
-    ["a named tax at a non-numeric rate", [{ ...TAXED, taxAmount1: "unknown" }], LEFT_OUT],
-    ["a named tax without a rate", [{ ...TAXED, taxAmount1: undefined }], LEFT_OUT],
-    ["a named second tax without a rate", [{ ...TAXED, taxName2: "PST" }], LEFT_OUT],
-    ["an unnamed second tax at a non-numeric rate", [{ ...TAXED, taxAmount2: "?" }], LEFT_OUT],
+    ["a named tax at a non-numeric rate", [{ ...TAXED, taxAmount1: "unknown" }], UNVERIFIED],
+    ["a named tax without a rate", [{ ...TAXED, taxAmount1: undefined }], UNVERIFIED],
+    ["a named second tax without a rate", [{ ...TAXED, taxName2: "PST" }], UNVERIFIED],
+    ["an unnamed second tax at a non-numeric rate", [{ ...TAXED, taxAmount2: "?" }], UNVERIFIED],
   ];
 
-  it("imports usable lines and leaves out a credit whose lines are missing or invalid", () => {
+  it("imports every new credit that has a total, and reports the ones whose lines are missing or invalid", () => {
     // One batch: credit 100 has the first case's lines, 101 the second's, and so on.
-    const failed = importCredits(
-      ctx(),
-      "x",
-      cases.map(([, lines], i) => ({ ...goodwill, id: 100 + i, creditid: 100 + i, lines })),
-    );
+    const records = cases.map(([, lines], i) => ({
+      ...goodwill,
+      id: 100 + i,
+      creditid: 100 + i,
+      lines,
+    }));
+    const result = importCredits(ctx(), "x", records);
     const outcome = cases.map(([label], i) => [
       label,
-      failed.includes(String(100 + i)) ? LEFT_OUT : stored(100 + i)[0]?.tax,
+      result.unverified.includes(String(100 + i)) ? UNVERIFIED : stored(100 + i)[0]?.tax,
     ]);
     expect(outcome).toEqual(cases.map(([label, , expected]) => [label, expected]));
+    // A warning, not a failure: all of them are imported, with their FreshBooks records.
+    expect(result).toMatchObject({ imported: cases.length, failed: [] });
+    expect(creditIds()).toEqual(cases.map((_, i) => String(100 + i)));
+    cases.forEach(([, lines], i) => {
+      expect(sourceRecord(100 + i)).toEqual(JSON.parse(JSON.stringify(records[i])));
+      // Without any line, the total is stored and no tax is made up.
+      if (!Array.isArray(lines) || !lines.some(Boolean))
+        expect(stored(100 + i)).toEqual(TOTAL_ONLY);
+    });
   });
 
-  it("an older export has no lines: money on account and a deleted credit still import, and a split is never replaced", () => {
+  it("an older export has no lines: every credit imports, and only the goodwill credit's tax is unverified", () => {
     const c = ctx();
     // `goodwill` (credit 7) has no lines, like every credit in an export made before they were asked for.
     const overpayment = { ...credit, id: 8, creditid: 8 };
     const deleted = { ...goodwill, id: 9, creditid: 9, vis_state: 1 };
-    expect(importCredits(c, "older", [goodwill, overpayment, deleted])).toEqual(["7"]);
+    expect(importCredits(c, "older", [goodwill, overpayment, deleted])).toMatchObject({
+      imported: 3,
+      failed: [],
+      unverified: ["7"],
+    });
+    expect(creditIds()).toEqual(["7", "8", "9"]);
+    expect(stored(7)).toEqual(TOTAL_ONLY);
+
+    // A merge leaves what was imported alone, as it does for every record.
+    expect(importCredits(c, "newer", [{ ...goodwill, lines: [TAXED] }])).toMatchObject({
+      imported: 0,
+      skipped: 1,
+      failed: [],
+      unverified: [],
+    });
+    expect(stored(7)).toEqual(TOTAL_ONLY);
+  });
+
+  it("a refresh accepts usable lines, and without them replaces anything but a verified split", () => {
+    const c = ctx();
+    expect(importCredits(c, "first", [goodwill]).unverified).toEqual(["7"]);
+
+    // Still without lines, now partly applied: no verified split is at stake, so it is refreshed.
+    const applied = { ...goodwill, paid: usd("40.00") };
+    expect(importCredits(c, "again", [applied], "refresh")).toMatchObject({
+      imported: 1,
+      failed: [],
+      unverified: ["7"],
+    });
+    const row = sqlite!
+      .prepare(
+        `SELECT paid_amount AS paid, remaining_amount AS remaining, raw_json AS raw
+           FROM credit_notes WHERE source_id = '7'`,
+      )
+      .get() as { paid: string; remaining: string; raw: string };
+    expect([Number(row.paid), Number(row.remaining)]).toEqual([40, 65]);
+    expect(JSON.parse(row.raw).paid).toEqual(usd("40.00"));
+    expect(sourceRecord(7)).toEqual(applied);
+    expect(stored(7)).toEqual(TOTAL_ONLY);
+
+    // The lines arrive: the correction is taken, with no warning.
+    const withLines = { ...goodwill, lines: [TAXED] };
+    expect(importCredits(c, "lines", [withLines], "refresh")).toMatchObject({
+      imported: 1,
+      failed: [],
+      unverified: [],
+    });
+    expect(stored(7)).toEqual(SPLIT);
+
+    // A refresh from an export without usable lines never replaces the split.
+    const incomplete: unknown[] = [undefined, [], [{ ...TAXED, taxAmount1: "unknown" }]];
+    incomplete.forEach((lines, i) => {
+      const result = importCredits(c, `incomplete-${i}`, [{ ...goodwill, lines }], "refresh");
+      expect(result).toMatchObject({ imported: 0, failed: ["7"], unverified: [] });
+      expect(result.messages).toEqual([CREDIT_LINES_MISSING]);
+      expect(stored(7)).toEqual(SPLIT);
+      expect(sourceRecord(7)).toEqual(withLines);
+    });
+
+    // Another valid correction is taken too.
     expect(
-      sqlite!.prepare("SELECT source_id AS id FROM credit_notes ORDER BY source_id").all(),
-    ).toEqual([{ id: "8" }, { id: "9" }]);
+      importCredits(c, "corrected", [{ ...goodwill, lines: [UNTAXED] }], "refresh"),
+    ).toMatchObject({ imported: 1, failed: [], unverified: [] });
+    expect(stored(7)).toEqual([{ amount: "105.00", tax: "0.00" }]);
+  });
 
-    // A newer export has the lines.
-    expect(importCredits(c, "newer", [{ ...goodwill, lines: [TAXED] }])).toEqual([]);
-    expect(stored(7)).toEqual(SPLIT);
+  it("does not import a new credit that has neither usable lines nor a total", () => {
+    const { amount: _omitted, ...withoutTotal } = goodwill;
+    const result = importCredits(ctx(), "x", [
+      { ...withoutTotal, id: 20, creditid: 20 },
+      { ...goodwill, id: 21, creditid: 21, amount: null },
+      { ...goodwill, id: 22, creditid: 22, amount: usd("not-an-amount"), lines: [] },
+      // Controls: a total without lines, and money on account, which needs no lines.
+      { ...goodwill, id: 23, creditid: 23 },
+      { ...credit, id: 24, creditid: 24 },
+    ]);
+    expect(result).toMatchObject({
+      imported: 2,
+      failed: ["20", "21", "22"],
+      messages: [CREDIT_TOTAL_MISSING, CREDIT_TOTAL_MISSING, CREDIT_TOTAL_MISSING],
+      unverified: ["23"],
+    });
+    expect(creditIds()).toEqual(["23", "24"]);
+    expect(sourceRecord(20)).toBeNull();
+  });
 
-    // A refresh from an export without them changes nothing.
-    expect(importCredits(c, "older-again", [goodwill], "refresh")).toEqual(["7"]);
-    expect(stored(7)).toEqual(SPLIT);
+  it("reports unverified tax only for a credit that was written", () => {
+    const c = ctx();
+    // A record that cannot be saved fails the batch, so each is imported on its own.
+    const unsavable = { ...goodwill, id: 30, creditid: 30, lines: [TAXED], extra: BigInt(1) };
+    expect(importCredits(c, "x", [goodwill, unsavable])).toMatchObject({
+      imported: 1,
+      failed: ["30"],
+      unverified: ["7"],
+    });
+    expect(creditIds()).toEqual(["7"]);
+
+    // A credit dated on or before the lock date is not imported, so it is not reported either.
+    const settings = JSON.stringify({ accounting: { financialLockDate: "2024-12-31" } });
+    if (!sqlite!.prepare("UPDATE business_settings SET raw_json = ?").run(settings).changes)
+      sqlite!.prepare("INSERT INTO business_settings (raw_json) VALUES (?)").run(settings);
+    expect(importCredits(c, "y", [{ ...goodwill, id: 31, creditid: 31 }])).toMatchObject({
+      imported: 0,
+      locked: ["31"],
+      failed: [],
+      unverified: [],
+    });
+    expect(creditIds()).toEqual(["7"]);
   });
 });

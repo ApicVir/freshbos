@@ -182,21 +182,29 @@ export function money(value: unknown): { amount: string | null; code: string | n
   };
 }
 
-/** Why importRecordBatch did not import a credit (creditNoteLinesMissing). Shown beside its id. */
+/** Why importRecordBatch kept a credit as it was imported before. Shown beside its id. */
 export const CREDIT_LINES_MISSING =
   "A credit line amount or tax rate is missing or invalid. Existing data for this credit was kept. Re-export if importing from a file, then re-import.";
 
+/** Why importRecordBatch did not import a credit with neither usable lines nor a total. */
+export const CREDIT_TOTAL_MISSING =
+  "A credit line amount or tax rate is missing or invalid, and the credit's total cannot be read, so it was not imported. Re-export if importing from a file, then re-import.";
+
 /**
  * Whether a live credit lacks usable lines: at least one, each with an amount and tax rates
- * importCreditNote can read. Only the lines say how much of a credit is tax, so without them it
- * would be imported as untaxed sales. importRecordBatch leaves such a credit out and the
- * command-line export warns. Money on account needs no lines, and a deleted credit posts nothing.
+ * importCreditNote can read. Only the lines say how much of a credit is tax, so without them its
+ * tax cannot be verified. Money on account needs no lines, and a deleted credit posts nothing.
  */
 export function creditNoteLinesMissing(raw: JsonRecord): boolean {
   if (isMoneyOnAccountCreditType(raw.credit_type) || numberOrNull(raw.vis_state) === 1)
     return false;
   const lines = raw.lines;
   return !(Array.isArray(lines) && lines.length > 0 && lines.every(creditLineUsable));
+}
+
+/** Whether a credit's total (its gross `amount`) is a number. */
+export function creditNoteTotalUsable(raw: JsonRecord): boolean {
+  return parseScaled(money(raw.amount).amount) !== null;
 }
 
 /**
