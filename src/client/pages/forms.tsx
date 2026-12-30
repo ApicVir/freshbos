@@ -129,6 +129,7 @@ import type { QuickExpenseDraft } from "../lib/expense-form";
 import { projectExpenseMarkup } from "../../shared/project-settings";
 import { NewExpenseCategory } from "../components/new-expense-category";
 import { invoiceProjectChoices, isDraftInvoice } from "./documents/invoice-list";
+import { documentProjectOptions } from "./documents/invoice-project";
 import { expenseEntryTotals, expenseTaxesForEntry } from "../../shared/expense-tax";
 import { clientIdParam, useNewDocumentClientId } from "../lib/new-document-search";
 import { fromMinor, toMinor } from "../../shared/business";
@@ -457,6 +458,10 @@ function usePaperEditorResources(clientIds: Array<string | null | undefined> = [
   const servicesQuery = useResourceList<GenericRow>("services");
   // Each project's PO number: a new document billing one project starts with it (#1556).
   const projectsQuery = useResourceList<GenericRow>("projects");
+  const projectOptions = useMemo(
+    () => documentProjectOptions(projectsQuery.data ?? []),
+    [projectsQuery.data],
+  );
   const projectPoNumbers = useMemo(() => {
     const map = new Map<string, string>();
     for (const p of projectsQuery.data ?? []) {
@@ -596,6 +601,8 @@ function usePaperEditorResources(clientIds: Array<string | null | undefined> = [
     catalogItems,
     availableTaxes: taxes?.options,
     clientsList: (clientsQuery.data ?? []) as ClientRow[],
+    /** The invoice editor's Project setting (#1575). */
+    projectOptions,
     /** The document's client is still loading (wait before opening the editor on it). */
     clientLoading: clientsQuery.isLoading,
     loading,
@@ -615,12 +622,23 @@ function firstLineDescription(lines: PaperDocumentData["lines"]): string {
  */
 export function paperDocToUpdateBody(
   doc: PaperDocumentData,
-  saved: { description: unknown; lines: PaperDocumentData["lines"] | undefined },
+  saved: {
+    description: unknown;
+    lines: PaperDocumentData["lines"] | undefined;
+    /** The invoice's saved project ("" for none): an unchanged link isn't sent again. */
+    projectSourceId?: string;
+  },
   statusOverride?: string,
 ): Record<string, unknown> {
   const body = paperDocToApiBody(doc, statusOverride);
   const stored = typeof saved.description === "string" ? saved.description.trim() : "";
   if (stored && stored !== firstLineDescription(saved.lines ?? []).trim()) delete body.description;
+  if (
+    saved.projectSourceId !== undefined &&
+    doc.projectSourceId !== undefined &&
+    (doc.projectSourceId || "") === saved.projectSourceId
+  )
+    delete body.projectSourceId;
   return body;
 }
 
@@ -712,6 +730,14 @@ export function paperDocToApiBody(
     depositPercent: doc.depositPercent,
     depositAmount: doc.depositAmount ?? 0,
     ...(doc.type === "invoice" ? { allowPartialPayments: doc.allowPartialPayments ?? null } : {}),
+    // The invoice's project (#1575): saved as Assign to Project saves it (null for none).
+    ...(doc.type === "invoice" && doc.projectSourceId !== undefined
+      ? { projectSourceId: doc.projectSourceId || null }
+      : {}),
+    // The invoice's project (#1575): saved as Assign to Project saves it (null for none).
+    ...(doc.type === "invoice" && doc.projectSourceId !== undefined
+      ? { projectSourceId: doc.projectSourceId || null }
+      : {}),
     // A payment schedule (null removes it), when the editor sent one.
     ...(doc.type === "invoice" && doc.paymentScheduleInput !== undefined
       ? { paymentSchedule: doc.paymentScheduleInput }
@@ -848,11 +874,16 @@ export function InvoiceFormPage() {
   // One request id for this new invoice: Save clicked twice still makes one invoice.
   const createInvoice = useCreateResource<InvoiceRow>("invoices", { idempotent: true });
   const preselectedClientId = useNewDocumentClientId();
+  // A project's "Create a blank invoice" opens this page for its client and project (#1576).
+  const preselectedProjectId = clientIdParam(
+    (useSearch({ strict: false }) as Record<string, unknown>).projectId,
+  );
   const {
     editorActions,
     paperClients,
     catalogItems,
     availableTaxes,
+    projectOptions,
     loading: resourcesLoading,
   } = usePaperEditorResources([preselectedClientId]);
 
@@ -944,9 +975,11 @@ export function InvoiceFormPage() {
           documentNumber: "",
           currencyCode: defaultCurrency(),
           client: preselectedClient,
+          projectSourceId: preselectedClientId ? (preselectedProjectId ?? "") : "",
           terms: "",
           notes: "",
         }}
+        projects={projectOptions}
         clients={paperClients}
         onSearchClients={searchPaperClients}
         catalogItems={catalogItems}
@@ -1067,6 +1100,7 @@ export function InvoiceEditPage() {
     availableTaxes,
     clientsList,
     clientLoading,
+    projectOptions,
     loading: resourcesLoading,
   } = usePaperEditorResources([data?.data?.clientSourceId]);
   const createInlineClient = useInlineClientCreator(data?.data?.currencyCode ?? undefined);
@@ -1103,8 +1137,20 @@ export function InvoiceEditPage() {
   const matchedClientRow = clientsList.find((c) => c.sourceId === inv.clientSourceId);
   const clientInfo = mapClientRowToPaperClient(matchedClientRow, raw);
   const lines = mapRawLinesToPaperLines(raw);
-  // What the invoice was saved with, so an edit that leaves the description alone keeps it.
-  const saved = { description: raw.description, lines };
+  const savedProject = raw.projectSourceId ?? raw.project_id;
+  // What the invoice was saved with, so an edit that leaves the description (or the project) alone
+  // keeps it.
+  const saved = {
+    description: raw.description,
+    lines,
+    projectSourceId:
+      savedProject !== undefined &&
+      savedProject !== null &&
+      savedProject !== "" &&
+      savedProject !== 0
+        ? String(savedProject)
+        : "",
+  };
   // What the payments add up to (can be more than the total when overpaid).
   const paidAmount =
     inv.paidAmount != null
@@ -1119,6 +1165,7 @@ export function InvoiceEditPage() {
     issueDate: inv.createDate ?? today,
     dueDate: inv.dueDate ?? inv.createDate ?? today,
     poNumber: String(raw.po_number ?? raw.poNumber ?? ""),
+    projectSourceId: saved.projectSourceId,
     currencyCode: inv.currencyCode ?? defaultCurrency(),
     language: raw.language ? String(raw.language) : undefined,
     client: clientInfo,
@@ -1214,6 +1261,7 @@ export function InvoiceEditPage() {
           />
         }
         renderUnbilledImport={renderUnbilledImport}
+        projects={projectOptions}
       />
 
       {pendingSendDoc && (

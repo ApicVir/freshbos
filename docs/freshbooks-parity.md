@@ -15,11 +15,11 @@ Found a gap that isn't listed, or a row that's wrong? [Open an issue](https://gi
 
 | Status            | Features |
 | ----------------- | -------- |
-| ✅ Yes            | 145      |
+| ✅ Yes            | 147      |
 | 🟡 Partial        | 3        |
 | ❌ Not yet        | 5        |
 | ➖ Not applicable | 2        |
-| **Total**         | **155**  |
+| **Total**         | **157**  |
 
 ## Invoices
 
@@ -42,6 +42,7 @@ FreshBooks help: [creating invoices](https://support.freshbooks.com/hc/en-us/art
 | Choose which client contacts get an email                                 | ✅ Yes     | The send dialog lists the client's contacts to tick for To or Cc.                                                                                                                                                                                                                                                                                                      |
 | Turn online payment on or off for one invoice                             | ✅ Yes     | Online Payments in the invoice's settings. When off, the portal shows how to pay instead.                                                                                                                                                                                                                                                                              |
 | Partial payments allowed per invoice                                      | ✅ Yes     | Default, Allow or Don't allow, in the invoice's settings.                                                                                                                                                                                                                                                                                                              |
+| Assign an invoice to a project                                            | ✅ Yes     | Project in the invoice's settings, on a new or saved invoice, lists the client's projects; picking one fills in its PO number unless one was typed. Changing the client clears another client's project. More Actions → Assign to Project changes it too ([FreshBooks](https://support.freshbooks.com/hc/en-us/articles/4404632032013)).                               |
 | Mark sent, duplicate, archive, delete, restore                            | ✅ Yes     |                                                                                                                                                                                                                                                                                                                                                                        |
 | Bulk actions                                                              | ✅ Yes     | Send by email, download PDFs (a ZIP), mark as sent, send reminder, mark as paid, archive, restore and delete; the same on a client's page.                                                                                                                                                                                                                             |
 | CSV export                                                                | ✅ Yes     |                                                                                                                                                                                                                                                                                                                                                                        |
@@ -192,15 +193,16 @@ FreshBooks help: [time tracking](https://support.freshbooks.com/hc/en-us/article
 
 FreshBooks help: [projects](https://support.freshbooks.com/hc/en-us/articles/227401948), [project profitability](https://support.freshbooks.com/hc/en-us/articles/115005920788)
 
-| Feature                                                       | Status | Notes                                                                         |
-| ------------------------------------------------------------- | ------ | ----------------------------------------------------------------------------- |
-| Hourly or flat-rate; rates by project, service or team member | ✅ Yes |                                                                               |
-| Budget and due date                                           | ✅ Yes |                                                                               |
-| Assign team members                                           | ✅ Yes | From Team → member. Employees and contractors see only their projects.        |
-| Project manager                                               | ✅ Yes | Sees the project and its team's time, and generates its invoices.             |
-| Profitability and team utilization                            | ✅ Yes |                                                                               |
-| Discussions with the client                                   | ✅ Yes | The invited client posts from their client account. Emails both ways.         |
-| Project files                                                 | ✅ Yes | Shared with the project's team and the invited client, who can add files too. |
+| Feature                                                       | Status | Notes                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Hourly or flat-rate; rates by project, service or team member | ✅ Yes |                                                                                                                                                                                                                                                                         |
+| Budget and due date                                           | ✅ Yes |                                                                                                                                                                                                                                                                         |
+| Assign team members                                           | ✅ Yes | From Team → member. Employees and contractors see only their projects.                                                                                                                                                                                                  |
+| Project manager                                               | ✅ Yes | Sees the project and its team's time, and generates its invoices.                                                                                                                                                                                                       |
+| Generate an invoice from a project                            | ✅ Yes | More Actions → Generate Invoice bills its unbilled time and expenses ([FreshBooks](https://support.freshbooks.com/hc/en-us/articles/227602308)). With nothing unbilled, **Create a Blank Invoice** opens a new invoice for the project's client, linked to the project. |
+| Profitability and team utilization                            | ✅ Yes |                                                                                                                                                                                                                                                                         |
+| Discussions with the client                                   | ✅ Yes | The invited client posts from their client account. Emails both ways.                                                                                                                                                                                                   |
+| Project files                                                 | ✅ Yes | Shared with the project's team and the invited client, who can add files too.                                                                                                                                                                                           |
 
 ## Retainers
 

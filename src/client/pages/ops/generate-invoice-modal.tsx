@@ -15,6 +15,7 @@ import { useClientSearch, usePickedClient } from "../../lib/client-picker";
 import { useDebouncedValue } from "../../lib/use-debounced-value";
 import { useToday } from "../../lib/business";
 import { useSession } from "../../lib/session";
+import { useCanRequest } from "../../lib/can";
 import { invalidateFinancialViews } from "../../lib/api";
 import { money, unitPrice } from "../../lib/format";
 import { hourlyRateProblem, shownQty } from "../../../shared/money";
@@ -415,6 +416,22 @@ export function reviewProjects(
   return list;
 }
 
+/**
+ * Whether the review found nothing to bill (#1576): no unbilled time or expenses, and nothing else in
+ * the way (a bad rate or date range, a flat-rate project already billed, still loading).
+ */
+export function nothingUnbilled(opts: {
+  loading: boolean;
+  problem: boolean;
+  result: GenerateInvoiceResult | undefined;
+  lineCount: number;
+}): boolean {
+  const { loading, problem, result, lineCount } = opts;
+  if (loading || problem || !result) return false;
+  if (!result.ok) return /No unbilled time/i.test(result.error ?? "");
+  return lineCount === 0 && (result.preview?.alreadyBilled.length ?? 0) === 0;
+}
+
 export function GenerateInvoiceModal({
   onClose,
   baseCurrency,
@@ -529,6 +546,27 @@ export function GenerateInvoiceModal({
               : "There is no unbilled billable time or expenses for this selection."
             : "";
   const otherCurrency = previewQuery.data?.expensesOtherCurrency ?? 0;
+  // Nothing unbilled on a project (#1576): offer a blank invoice for its client, linked to it, in
+  // the editor (nothing is saved until it is), rather than refusing or making an empty one.
+  const canCreateInvoice = useCanRequest()("POST", "/api/resources/invoices");
+  const offerBlank =
+    Boolean(project?.clientSourceId) &&
+    !selectedIds &&
+    canCreateInvoice &&
+    nothingUnbilled({
+      loading: previewQuery.isLoading,
+      problem: Boolean(rateError || formError),
+      result: previewQuery.data,
+      lineCount,
+    });
+  const createBlank = () => {
+    if (!project) return;
+    onClose();
+    navigate({
+      to: "/invoices/new",
+      search: { clientId: project.clientSourceId, projectId: project.sourceId },
+    });
+  };
 
   const create = async () => {
     if (blockReason) {
@@ -631,15 +669,21 @@ export function GenerateInvoiceModal({
         <button type="button" className="btn" onClick={onClose}>
           Cancel
         </button>
-        <button
-          type="button"
-          className="btn primary"
-          onClick={create}
-          disabled={busy || Boolean(blockReason)}
-          title={blockReason || undefined}
-        >
-          Create Draft Invoice
-        </button>
+        {offerBlank ? (
+          <button type="button" className="btn primary" onClick={createBlank}>
+            Create a Blank Invoice
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn primary"
+            onClick={create}
+            disabled={busy || Boolean(blockReason)}
+            title={blockReason || undefined}
+          >
+            Create Draft Invoice
+          </button>
+        )}
       </>
     );
 
@@ -709,6 +753,13 @@ export function GenerateInvoiceModal({
               onValueChange={(_, text) => setRate(text)}
             />
           </div>
+          {offerBlank && (
+            <p className="muted" role="note" style={{ margin: 0, fontSize: 13 }}>
+              Nothing on {project?.title ? `“${project.title}”` : "this project"} is unbilled yet.
+              You can still create a blank invoice for the project&apos;s client, linked to the
+              project, and add lines yourself.
+            </p>
+          )}
           <PreviewLines
             preview={preview}
             currency={currency}
