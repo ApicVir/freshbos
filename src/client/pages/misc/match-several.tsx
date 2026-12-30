@@ -1,5 +1,6 @@
 // "Match several records" in Reconcile: ticks the records one bank transaction is made of (a payout is
-// payments less fees, one deposit is several cheques) until they add up to it.
+// payments less fees, one deposit is several cheques) until they add up to it. When they don't, what's
+// left can be booked as a transfer from another of your accounts, owner's equity or a loan (#1563).
 // Server: matchBankTransactionToSeveral in reconciliation-service.ts.
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -11,6 +12,29 @@ import { useDebouncedValue } from "../../lib/use-debounced-value";
 import type { Candidate, Tx } from "./reconciliation";
 
 const keyOf = (r: { type: string; sourceId: string }) => `${r.type}-${r.sourceId}`;
+
+/** What's left of the transaction after its records (#1563), as the server takes it. */
+type Remainder = {
+  type: "transfer" | "owner_equity" | "loan";
+  accountSourceId?: string | null;
+  counterpartSourceId?: string | null;
+};
+type RemainderOptions = {
+  accounts: Array<{ sourceId: string; label: string }>;
+  /** Unmatched lines in those accounts, dated near the transaction. */
+  transfers: Array<{
+    sourceId: string;
+    accountSourceId: string;
+    label: string;
+    date: string;
+    amount: string;
+  }>;
+};
+const REMAINDER_KINDS: Array<{ type: Remainder["type"]; label: string }> = [
+  { type: "transfer", label: "Transfer from or to another account" },
+  { type: "owner_equity", label: "Owner's equity" },
+  { type: "loan", label: "Loan" },
+];
 /** The most the server lists (findMatchCandidates). */
 const SEVERAL_LIMIT = 200;
 /** Oldest first, as the server lists them, so ticked and searched records fall in place (#1553). */
@@ -37,13 +61,18 @@ export function MatchSeveralModal({
   onMatch: (
     records: Array<{ type: string; sourceId: string }>,
     additionalTransactionIds: string[],
+    remainder?: Remainder,
   ) => void;
 }) {
   const url = `/api/banking/transactions/${encodeURIComponent(tx.sourceId)}/match?several=1`;
   const q = useQuery({
     queryKey: ["bank-tx-candidates", tx.sourceId, "several"],
     queryFn: () =>
-      apiGet<{ candidates: Candidate[]; bankTransactions?: Omit<Candidate, "type">[] }>(url),
+      apiGet<{
+        candidates: Candidate[];
+        bankTransactions?: Omit<Candidate, "type">[];
+        remainderOptions?: RemainderOptions;
+      }>(url),
   });
   const all = q.data?.candidates ?? [];
   const lines = q.data?.bankTransactions ?? [];
@@ -82,6 +111,35 @@ export function MatchSeveralModal({
   );
   const total = [...chosen.values()].reduce((sum, c) => sum + signed(c), 0);
   const left = wanted - total;
+  // What's left, booked as a transfer, owner's equity or a loan (#1563). Starts as matched now.
+  const current = tx.match?.remainder;
+  const [remainderType, setRemainderType] = useState<Remainder["type"] | "">(current?.type ?? "");
+  const options = q.data?.remainderOptions;
+  const [account, setAccount] = useState(current?.accountSourceId ?? "");
+  // Undefined until a choice: the first equal and opposite line is linked, as Banking suggests.
+  const [link, setLink] = useState<string | null | undefined>(
+    current ? current.counterpartSourceId : undefined,
+  );
+  const accountId = account || options?.accounts[0]?.sourceId || "";
+  // The other side is equal and opposite to what's left: money in here is money out there.
+  const otherSides = (options?.transfers ?? []).filter(
+    (t) => t.accountSourceId === accountId && toMinor(t.amount, 3) === left,
+  );
+  const linked =
+    link === undefined
+      ? (otherSides[0]?.sourceId ?? null)
+      : link && otherSides.some((t) => t.sourceId === link)
+        ? link
+        : null;
+  const remainder: Remainder | undefined =
+    !multiple && left !== 0 && chosen.size > 0 && remainderType
+      ? remainderType === "transfer"
+        ? { type: "transfer", accountSourceId: accountId || null, counterpartSourceId: linked }
+        : { type: remainderType }
+      : undefined;
+  const remainderReady = Boolean(
+    remainder && (remainder.type !== "transfer" || remainder.accountSourceId),
+  );
   const listed = new Map(all.map((c) => [keyOf(c), c]));
   const fits = (c: Candidate) =>
     !text ||
@@ -120,13 +178,17 @@ export function MatchSeveralModal({
             disabled={
               busy ||
               !wanted ||
-              (multiple ? !selected.length || chosen.size !== 1 : chosen.size < 2) ||
-              left !== 0
+              (multiple
+                ? !selected.length || chosen.size !== 1 || left !== 0
+                : left === 0
+                  ? chosen.size < 2
+                  : !remainderReady)
             }
             onClick={() =>
               onMatch(
                 [...chosen.values()].map(({ type, sourceId }) => ({ type, sourceId })),
                 selected,
+                left === 0 ? undefined : remainder,
               )
             }
           >
@@ -284,6 +346,85 @@ export function MatchSeveralModal({
           {chosen.size} chosen: {figure(total * way)} of {figure(wanted * way)}
           {left === 0 ? "" : ` (${figure(Math.abs(left))} ${isOver ? "over" : "left"})`}
         </p>
+      ) : null}
+      {!multiple && chosen.size > 0 && left !== 0 ? (
+        <fieldset style={{ margin: "12px 0 0", border: 0, padding: 0 }}>
+          <legend style={{ fontWeight: 600, marginBottom: 6 }}>
+            Book the {figure(Math.abs(left))} {left > 0 ? "coming in" : "going out"} that isn't a
+            record as
+          </legend>
+          <select
+            className="input"
+            aria-label="Book what's left as"
+            value={remainderType}
+            onChange={(e) => setRemainderType(e.target.value as Remainder["type"] | "")}
+          >
+            <option value="">Nothing: choose records that add up</option>
+            {REMAINDER_KINDS.map((k) => (
+              <option key={k.type} value={k.type}>
+                {k.label}
+              </option>
+            ))}
+          </select>
+          {remainderType === "transfer" ? (
+            options?.accounts.length ? (
+              <>
+                <label style={{ display: "block", marginTop: 8 }}>
+                  <span className="muted" style={{ fontSize: 13 }}>
+                    {left > 0 ? "From" : "To"} account
+                  </span>
+                  <select
+                    className="input"
+                    aria-label="Transfer account"
+                    value={accountId}
+                    onChange={(e) => {
+                      setAccount(e.target.value);
+                      setLink(undefined);
+                    }}
+                  >
+                    {options.accounts.map((a) => (
+                      <option key={a.sourceId} value={a.sourceId}>
+                        {a.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {otherSides.length ? (
+                  <div style={{ marginTop: 8 }}>
+                    <span className="muted" style={{ fontSize: 13 }}>
+                      The other side in that account
+                    </span>
+                    {[null, ...otherSides].map((t) => (
+                      <label
+                        key={t?.sourceId ?? "none"}
+                        style={{ display: "flex", gap: 8, alignItems: "center", padding: "4px 0" }}
+                      >
+                        <input
+                          type="radio"
+                          name="transfer-side"
+                          checked={linked === (t?.sourceId ?? null)}
+                          onChange={() => setLink(t?.sourceId ?? null)}
+                        />
+                        {t
+                          ? `${t.label} · ${formatDate(t.date)} · ${figure(-toMinor(t.amount, 3))}`
+                          : "Don't link a transaction"}
+                      </label>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="muted" style={{ margin: "6px 0 0", fontSize: 13 }}>
+                    No unmatched {figure(Math.abs(left))} in that account within 5 days. The
+                    transfer is recorded on this side only.
+                  </p>
+                )}
+              </>
+            ) : (
+              <p className="muted" style={{ margin: "6px 0 0", fontSize: 13 }}>
+                Add your other account in Banking to record a transfer from it.
+              </p>
+            )
+          ) : null}
+        </fieldset>
       ) : null}
     </Modal>
   );

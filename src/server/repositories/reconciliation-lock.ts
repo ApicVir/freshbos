@@ -27,7 +27,12 @@ import {
   pairedBankMatch,
   validBankMatch,
 } from "./lock-date";
-import { transactionsMatchedTo } from "./bank-match-records";
+import {
+  MULTIPLE_MATCH,
+  releaseRemainderCounterpart,
+  remainderCounterpart,
+  transactionsMatchedTo,
+} from "./bank-match-records";
 
 export const RECONCILED_LOCK_MESSAGE =
   "This transaction is part of a completed bank reconciliation. Undo that reconciliation first.";
@@ -205,6 +210,8 @@ function releaseRecordMatch(db: DatabaseClient, txIds: string[]) {
     assertTransactionUnlocked(db, "bankTransactions", txId);
   }
   for (const txId of txIds) {
+    // A remainder transfer's other side goes back to unmatched with the deposit (#1563).
+    releaseRemainderCounterpart(db, txId);
     db.delete(bankTransactionMatches)
       .where(eq(bankTransactionMatches.bankTransactionSourceId, txId))
       .run();
@@ -256,10 +263,25 @@ export function removeBankMatch(
     releaseRecordMatch(db, group);
     return null;
   }
-  const paired = transferCounterpart(db, txSourceId);
+  const paired = transferCounterpart(db, txSourceId) ?? remainderCounterpart(db, txSourceId);
   const other =
     paired && opts.reclassifying && isBankTransactionReconciled(db, paired) ? null : paired;
-  if (other) {
+  const otherType = other
+    ? db
+        .select({ type: bankTransactionMatches.matchType })
+        .from(bankTransactionMatches)
+        .where(eq(bankTransactionMatches.bankTransactionSourceId, other))
+        .get()?.type
+    : null;
+  if (other && otherType === MULTIPLE_MATCH) {
+    // The other side is a deposit matched to several records with this transfer as what's left
+    // (#1563): it keeps its records and its transfer, no longer linked to this line.
+    assertBankTransactionUnlocked(db, other);
+    db.update(bankTransactionMatches)
+      .set({ remainderSourceId: null })
+      .where(eq(bankTransactionMatches.bankTransactionSourceId, other))
+      .run();
+  } else if (other) {
     assertBankTransactionUnlocked(db, other);
     assertTransactionUnlocked(db, "bankTransactions", other);
     db.delete(bankTransactionMatches)
@@ -273,7 +295,7 @@ export function removeBankMatch(
   db.delete(bankTransactionMatches)
     .where(eq(bankTransactionMatches.bankTransactionSourceId, txSourceId))
     .run();
-  return other;
+  return otherType === MULTIPLE_MATCH ? null : other;
 }
 
 /**

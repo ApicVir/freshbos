@@ -1166,6 +1166,41 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     post({ ...common, role, ...(moneyIn ? { credit: amount } : { debit: amount }) });
   }
 
+  // ---- What's left of a deposit matched to several records (#1563) ----
+  // The records post on their own; the rest, marked as owner's equity or a loan, posts like the
+  // marks above for that amount only. A transfer remainder moves cash to cash and posts nothing.
+  for (const { m, tx } of db
+    .select({ m: bankTransactionMatches, tx: bankTransactions })
+    .from(bankTransactionMatches)
+    .innerJoin(
+      bankTransactions,
+      eq(bankTransactions.sourceId, bankTransactionMatches.bankTransactionSourceId),
+    )
+    .where(
+      and(
+        eq(bankTransactionMatches.matchType, MULTIPLE_MATCH),
+        inArray(bankTransactionMatches.remainderType, ["owner_equity", "loan"]),
+      ),
+    )
+    .orderBy(sql`${bankTransactionMatches}.rowid`)
+    .all()) {
+    if (!tx.date) continue;
+    const amountMinor = mills(num(m.remainderAmount));
+    if (amountMinor === 0) continue;
+    const amount = fromMills(Math.abs(amountMinor));
+    const moneyIn = amountMinor < 0;
+    const role = m.remainderType === "loan" ? "loan" : "equity";
+    const common = {
+      entryId: `bank-${tx.sourceId}`,
+      date: tx.date.slice(0, 10),
+      currencyCode: cur(tx.currencyCode),
+      description: `${role === "loan" ? "Loan" : "Owner's equity"}${tx.merchant ? ` — ${tx.merchant}` : ""}`,
+      detailType: "bank-transaction",
+    };
+    post({ ...common, role: "cash", ...(moneyIn ? { debit: amount } : { credit: amount }) });
+    post({ ...common, role, ...(moneyIn ? { credit: amount } : { debit: amount }) });
+  }
+
   // ---- Bank accounts and credit cards with a ledger account of their own ----
   // Every record above posts to Cash, on its own date. Once the bank line is matched, the money moves
   // from Cash to the bank account's (or card's) account, on the bank line's date, as FreshBooks moves

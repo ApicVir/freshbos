@@ -408,6 +408,44 @@ describe("balances per bank account and card", () => {
     expect(balances()).toEqual({ "Cash (1000)": 250, "Other Income (4900) — Other": -250 });
   });
 
+  it("moves a deposit of several records and a cheque from savings, or owner's equity (#1563)", async () => {
+    const checking = await bankAccount("Checking");
+    const savings = await bankAccount("Savings", "savings", "3333");
+    await ownAccount(checking);
+    await ownAccount(savings);
+    const SAVINGS = "Cash (1000) — Savings (3333) (1000-2)";
+    const sale = await otherIncome("2026-03-01", 250);
+    const deposit = await line(checking, "2026-03-04", -400);
+    const fromSavings = await line(savings, "2026-03-03", 150);
+    const several = (remainder: unknown) =>
+      api("POST", `banking/transactions/${deposit}/match-several`, {
+        records: [{ type: "other_income", sourceId: sale }],
+        remainder,
+      });
+    await several({ type: "transfer", counterpartSourceId: fromSavings });
+    expect(balances()).toEqual({
+      [CHECKING]: 400,
+      [SAVINGS]: -150,
+      "Other Income (4900) — Other": -250,
+    });
+    expect(cashFlow()).toEqual([250, 0, 250]);
+
+    // As owner's equity instead: the other side goes back to unmatched.
+    await several({ type: "owner_equity" });
+    expect(balances()).toEqual({
+      [CHECKING]: 400,
+      "Owner's Equity (3000)": -150,
+      "Other Income (4900) — Other": -250,
+    });
+    const rows = report("balance-sheet").rows;
+    const at = (label: string) => rows.find((r) => r.label.startsWith(label))?.cells[0];
+    expect(at("Total Assets")).toBe(400);
+    expect(Number(at("Total Liabilities") ?? 0) + Number(at("Total Equity"))).toBe(400);
+
+    await api("POST", `banking/transactions/${deposit}/unmatch`);
+    expect(balances()).toEqual({ "Cash (1000)": 250, "Other Income (4900) — Other": -250 });
+  });
+
   it("leaves imported records of a match to several where their own entries put them", async () => {
     const checking = await bankAccount("Checking");
     await ownAccount(checking);
