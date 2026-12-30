@@ -156,10 +156,16 @@ Choose **Match** on one deposit, then **Match multiple transactions**. Tick the 
 deposits and select one record. For example, a $99.99 deposit and a later $0.01
 deposit can match one $100 payment, even across statements. Choose **Match** when
 the difference is zero. For one payout covering several payments and fees, use
-**Match several records** instead.
+**Match several records** instead. When the records you tick don't add up to the
+deposit (client cheques deposited with a cheque from your savings account, or money you
+put in), book what's left as a transfer from another of your accounts, owner's equity or
+a loan. A transfer can link the other account's unmatched line for the opposite amount
+within 5 days; unmatching the deposit unmatches that line too, and unmatching that line
+keeps the deposit's records and its transfer. Owner's equity and a loan post only what's
+left, on the deposit's date, so the lock date applies.
 
 - `bank_match_candidates` takes a `transactionId` from `list_resources` (resource `bankTransactions`). It returns available records and other unmatched bank lines. An optional `search` filters records by name, amount or date.
-- `match_bank_transactions` takes one transaction and several records, or several unmatched transactions from one account and one record. All amounts must be in the same currency. Bank deposits are negative in the API. The signed totals must agree exactly.
+- `match_bank_transactions` takes one transaction and several records, or several unmatched transactions from one account and one record. All amounts must be in the same currency. Bank deposits are negative in the API. The signed totals must agree exactly, unless `remainder` books what's left of one transaction after one or more records: `{ "type": "transfer", "accountSourceId": "…" }` (or `counterpartSourceId`, the other account's unmatched line for the opposite amount, listed in `remainderOptions` by `bank_match_candidates`), `{ "type": "owner_equity" }` or `{ "type": "loan" }`.
 - `reclassify_bank_transaction` takes a `transactionId` and a `type`: `category` (with `categorySourceId`; for money in, the expense refund's category), `split` (with `parts`, each a `categorySourceId` and an `amount`, adding up to the transaction exactly; money out only), `transfer` (optionally with `counterpartSourceId`, the other side in another account), `owner_equity` or `loan`. It works in a finished reconciliation too: the amount and date never change, so the cleared balance stays. A transaction matched to a record (an expense entered by hand, a payment, other income, a bill payment) is refused, as is anything in a locked period. REST: `POST /api/banking/transactions/:transactionId/reclassify` with the same JSON except `transactionId`. `update_resource` on a reconciled `bankTransactions` line may change only its `merchant` and `description`.
 - `unmatch_bank_transaction` takes a `transactionId`. Unmatching any line releases the whole group. In the app, choose **Change** to see how many transactions will be unmatched. Clear each line on its own statement. Finishing either statement locks the match until that reconciliation is undone.
 

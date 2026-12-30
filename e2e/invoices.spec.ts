@@ -406,3 +406,26 @@ test("pending email defaults fill untouched fields and keep edits", async ({ pag
   expect(data[0]).toMatchObject({ toEmail: "studio@example.com", subject: "Design work" });
   expect(data[0].body).toContain("Thanks for the project.");
 });
+
+test("a new invoice takes the client's PO number, and keeps one typed over it (#1556)", async ({
+  page,
+}) => {
+  const client = await create(page, "clients", {
+    organization: uniq("Acme PO"),
+    email: "jane@example.com",
+    poNumber: "PO-4500",
+  });
+  await page.goto("/invoices/new");
+  await pickClient(page, client.organization);
+  const po = page.getByRole("textbox", { name: "PO Number" });
+  await expect(po).toHaveValue("PO-4500");
+
+  await po.fill("PO-TYPED-7");
+  await page.getByRole("combobox", { name: "Item name" }).nth(0).fill("Design work");
+  await page.getByRole("textbox", { name: "Rate" }).nth(0).fill("100");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/\/invoices\/\d+$/);
+  const id = page.url().split("/").pop();
+  const saved = await api(page, "GET", `/api/resources/invoices/${id}`);
+  expect(saved.data.poNumber).toBe("PO-TYPED-7");
+});

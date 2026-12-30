@@ -327,6 +327,7 @@ export function ProjectsPage() {
         rateAmount: projectHourlyRate(p) || undefined,
         budget: projectBudgetSeconds(p) || undefined,
         dueDate: projectDueDate(p) || undefined,
+        poNumber: (p as unknown as { poNumber?: string | null }).poNumber || undefined,
         serviceIds: projectServiceIds(p),
       });
       toast(`Duplicated "${p.title}"`, "success");
@@ -1180,6 +1181,7 @@ export function ProjectDetailPage() {
         rateAmount: projectHourlyRate(project) || undefined,
         budget: projectBudgetSeconds(project) || undefined,
         dueDate: dueDate || undefined,
+        poNumber: (project as unknown as { poNumber?: string | null }).poNumber || undefined,
         // The server copies the expense markup, service budgets, team and team rates (#615).
         duplicateOf: effectiveProjectId,
         serviceIds: projectServiceIds(project),

@@ -7,7 +7,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { bankTransactions, creditNotes, expenses, otherIncomes, payments } from "../../db/schema";
 import { toThousandths } from "../../shared/money";
-import { transactionsMatchedTo } from "../repositories/bank-match-records";
+import { REMAINDER_TYPES, transactionsMatchedTo } from "../repositories/bank-match-records";
 import { getBusinessProfile } from "../settings-store";
 import {
   completeReconciliation,
@@ -354,6 +354,18 @@ export const MatchSeveralBody = z.object({
     .array(z.object({ type: z.enum(RECORD_MATCH_TYPES), sourceId: z.string().min(1).max(300) }))
     .min(1)
     .max(500),
+  /**
+   * What's left after the records (#1563): a transfer from or to another of your accounts
+   * (optionally linked to that account's equal and opposite line), owner's equity or a loan.
+   */
+  remainder: z
+    .object({
+      type: z.enum(REMAINDER_TYPES),
+      accountSourceId: z.string().max(300).nullable().optional(),
+      counterpartSourceId: z.string().max(300).nullable().optional(),
+    })
+    .nullable()
+    .optional(),
 });
 
 /** Several transactions to one record, or one transaction to several records. */
@@ -370,6 +382,7 @@ export const matchSeveral = defineOp({
         transactionId,
         body.records,
         body.additionalTransactionIds,
+        body.remainder ?? null,
       ),
     );
     ctx.services.recordEvent("banking.transaction.match", "reconciliation", {
@@ -377,6 +390,7 @@ export const matchSeveral = defineOp({
       type: "multiple",
       records: body.records,
       additionalTransactionIds: body.additionalTransactionIds,
+      ...(body.remainder ? { remainder: body.remainder } : {}),
     });
     return withVisibleMatches(ctx, result);
   },

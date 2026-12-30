@@ -453,7 +453,7 @@ const SECTIONS: SettingsSectionMeta[] = [
   {
     id: "accounting",
     title: "Accounting",
-    desc: "Lock your books so closed periods can't change",
+    desc: "Accounting method for reports, and lock your books so closed periods can't change",
     icon: (
       <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
         <rect
@@ -733,6 +733,12 @@ const EDITABLE_SECTIONS = new Set([
   "accounting",
 ]);
 
+/** Settings → Accounting → Accounting method (#1554): the reports' default, as in FreshBooks. */
+const ACCOUNTING_METHOD_OPTIONS = [
+  { value: "accrual", label: "Accrual (Income Billed)" },
+  { value: "cash", label: "Cash (Payments Collected)" },
+];
+
 /** Settings → Time Tracking → Track time as (the server accepts the same values). */
 const TIME_ENTRY_FORMAT_OPTIONS = [
   { value: "duration", label: "Duration (hours and minutes)" },
@@ -959,6 +965,7 @@ function useNormalizedSettings() {
         },
         accounting: {
           financialLockDate: s(acc.financialLockDate).slice(0, 10),
+          accountingMethod: acc.accountingMethod === "cash" ? "cash" : "accrual",
         },
       };
     },
@@ -1100,9 +1107,12 @@ export function SettingsPage() {
           ? "Client credit applied automatically"
           : "Client credit not applied";
       case "accounting":
-        return settings.accounting.financialLockDate
-          ? `Books locked through ${formatDate(settings.accounting.financialLockDate)}`
-          : "Books not locked";
+        return [
+          settings.accounting.accountingMethod === "cash" ? "Cash method" : "Accrual method",
+          settings.accounting.financialLockDate
+            ? `Books locked through ${formatDate(settings.accounting.financialLockDate)}`
+            : "Books not locked",
+        ].join(" · ");
       default:
         return "";
     }
@@ -3236,6 +3246,26 @@ export function SettingsDetailPage() {
       case "accounting":
         return (
           <div>
+            {sectionHeading(
+              "Accounting Method",
+              "Reports that differ by method (Profit and Loss, Sales Tax Summary, Tax Payments, Revenue by Client) and the dashboard use this one. You can still switch a report for one viewing in its settings.",
+            )}
+            <div className="form-grid" style={{ marginBottom: 24 }}>
+              <Field label="Accounting method">
+                <select
+                  className="select"
+                  style={{ width: "100%" }}
+                  value={str("accountingMethod") === "cash" ? "cash" : "accrual"}
+                  onChange={(e) => set("accountingMethod")(e.target.value)}
+                >
+                  {ACCOUNTING_METHOD_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
             {sectionHeading(
               "Lock Your Books",
               "Invoices, payments, expenses (mileage too), bills, credits, other income, tax payments and journal entries dated on or before the lock date can't be added, edited or deleted. Clear the date to unlock.",

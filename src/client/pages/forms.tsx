@@ -380,6 +380,7 @@ export function mapClientRowToPaperClient(
     vatNumber,
     vatName,
     language,
+    poNumber: clientRow?.poNumber?.trim() || undefined,
     currencyCode: clientRow?.currencyCode || (cRaw.currency_code as string) || undefined,
     paymentTermsDays: clientRow ? clientPaymentTermsDays(cRaw) : null,
     lateReminders: clientRow ? normalizeReminders(clientRow.lateRemindersJson) : null,
@@ -454,6 +455,16 @@ function usePaperEditorResources(clientIds: Array<string | null | undefined> = [
   const clientsQuery = useClientsByIds(clientIds);
   const itemsQuery = useResourceList<GenericRow>("items");
   const servicesQuery = useResourceList<GenericRow>("services");
+  // Each project's PO number: a new document billing one project starts with it (#1556).
+  const projectsQuery = useResourceList<GenericRow>("projects");
+  const projectPoNumbers = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of projectsQuery.data ?? []) {
+      const po = String((p as GenericRow & { poNumber?: string | null }).poNumber ?? "").trim();
+      if (po) map.set(String(p.sourceId), po);
+    }
+    return map;
+  }, [projectsQuery.data]);
   const { taxesQuery, taxes } = useEditorTaxes();
   const taxRowsForCatalog = taxes?.active;
 
@@ -551,9 +562,10 @@ function usePaperEditorResources(clientIds: Array<string | null | undefined> = [
   const { canCreateTax, createTax } = useInlineCreateTax();
   const editorActions: Pick<
     PaperDocumentEditorProps,
-    "linesNotice" | "onUpdateClient" | "onCreateTax" | "isCompound"
+    "linesNotice" | "onUpdateClient" | "onCreateTax" | "isCompound" | "projectPoNumbers"
   > = {
     isCompound: taxes?.isCompound,
+    projectPoNumbers,
     linesNotice,
     onUpdateClient: async (c, changed) => {
       if (!c.id) throw new Error("This client hasn't been saved yet.");
@@ -2163,6 +2175,8 @@ export type ClientValues = {
   lateFee: LateFee | null;
   /** The client's own payment terms in days; "" uses Settings → Invoices (#735). */
   paymentTermsDays: string;
+  /** Copied onto the client's new invoices, estimates and recurring templates (#1556). */
+  poNumber: string;
   /** Sent only when changed: saving a client's reminders also updates their unpaid invoices. */
   lateTouched: { reminders: boolean; fee: boolean };
 };
@@ -2200,6 +2214,7 @@ const emptyClient: ClientValues = {
   lateReminders: null,
   lateFee: null,
   paymentTermsDays: "",
+  poNumber: "",
   lateTouched: { reminders: false, fee: false },
 };
 
@@ -2601,6 +2616,14 @@ function ClientForm({
             />
           </Field>
 
+          <TextField
+            label="PO Number"
+            value={f.poNumber}
+            onChange={set("poNumber")}
+            placeholder="Optional"
+            hint="Added to new invoices and estimates for this client."
+          />
+
           <div
             style={{
               borderTop: "1px solid var(--border)",
@@ -2681,6 +2704,7 @@ export function clientValuesToPayload(v: ClientValues): Record<string, unknown> 
     ),
     vat_name: v.vatName,
     vat_number: v.vatNumber,
+    poNumber: v.poNumber,
     allow_late_fees: v.allowLateFees,
     late_fee_percent: v.lateFeePercent,
     allow_late_notifications: v.allowLateNotifications,
@@ -2897,6 +2921,7 @@ export function ClientEditPage() {
     currencyCode: c.currencyCode ?? String(raw.currency_code ?? defaultCurrency()),
     language: c.language || String(raw.language ?? "") || "en",
     paymentTermsDays: String(clientPaymentTermsDays(raw) ?? ""),
+    poNumber: c.poNumber ?? String(raw.po_number ?? ""),
     p_street: String(raw.p_street ?? ""),
     p_street2: String(raw.p_street2 ?? ""),
     p_city: String(raw.p_city ?? ""),
@@ -4724,6 +4749,7 @@ export function ProjectFormPage() {
     budget_hours: "",
     expense_markup: "",
     due_date: "",
+    po_number: "",
     description: "",
   });
   const flat = f.project_type === "fixed_price";
@@ -4768,6 +4794,7 @@ export function ProjectFormPage() {
           title: f.title.trim(),
           description: f.description,
           dueDate: f.due_date || null,
+          poNumber: f.po_number.trim() || null,
           projectType: f.project_type,
           billingMethod: flat ? "project_rate" : f.billing_method,
           ...(flat ? { fixedPrice: f.fixed_price || "0" } : { rate: f.rate || "0" }),
@@ -4865,6 +4892,13 @@ export function ProjectFormPage() {
         <Field label="End / Due Date">
           <DatePicker value={f.due_date} onChange={(v) => set("due_date", v)} />
         </Field>
+        <TextField
+          label="PO Number"
+          value={f.po_number}
+          onChange={(v) => set("po_number", v)}
+          placeholder="Optional"
+          hint="Added to this project's new invoices, ahead of the client's."
+        />
         <Field label="Project Scope & Description" full>
           <textarea
             className="input"
@@ -5096,6 +5130,7 @@ const EMPTY_PROJECT = {
   budget_hours: "",
   expense_markup: "",
   due_date: "",
+  po_number: "",
 };
 
 function projectFormValues(record: GenericRow) {
@@ -5110,6 +5145,7 @@ function projectFormValues(record: GenericRow) {
     retainerId?: string | null;
     projectManagerId?: string | null;
     clientAccess?: boolean | null;
+    poNumber?: string | null;
   };
   const r = (row.rawJson ?? {}) as Raw;
   const budgetSec = amt(row.budget ?? r.budget);
@@ -5126,6 +5162,7 @@ function projectFormValues(record: GenericRow) {
     budget_hours: budgetSec > 0 ? String(Math.round((budgetSec / 3600) * 100) / 100) : "",
     expense_markup: projectExpenseMarkup(row) ? String(projectExpenseMarkup(row)) : "",
     due_date: String(r.due_date ?? row.dueDate ?? ""),
+    po_number: String(row.poNumber ?? r.po_number ?? ""),
   };
   return {
     f,
@@ -5149,6 +5186,7 @@ function projectBody({
     description: f.description,
     clientSourceId: f.client_id || null,
     dueDate: f.due_date || null,
+    poNumber: f.po_number.trim() || null,
     projectType: f.project_type,
     ...(f.project_type === "fixed_price"
       ? { fixedPrice: f.fixed_price || "0" }
@@ -5411,6 +5449,13 @@ export function ProjectEditPage() {
         <Field label="Due Date">
           <DatePicker value={f.due_date} onChange={set("due_date")} />
         </Field>
+        <TextField
+          label="PO Number"
+          value={f.po_number}
+          onChange={set("po_number")}
+          placeholder="Optional"
+          hint="Added to this project's new invoices, ahead of the client's."
+        />
         <Field label="Description" full>
           <textarea
             className="input"

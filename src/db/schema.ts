@@ -203,6 +203,8 @@ export const clients = sqliteTable(
     visibilityState: integer("visibility_state"),
     updatedAt: text("updated_at"),
     rawJson: text("raw_json", { mode: "json" }).notNull(),
+    /** Copied onto the client's new invoices, estimates and recurring templates (migration 74, #1556). */
+    poNumber: text("po_number"),
   },
   (table) => ({
     hiddenIdx: index("clients_hidden_idx")
@@ -763,6 +765,8 @@ export const projects = sqliteTable(
     rawJson: text("raw_json", { mode: "json" }).notNull(),
     /** The client was invited to the project: its discussion and files show in their client account (migration 19). */
     clientAccess: integer("client_access", { mode: "boolean" }),
+    /** Copied onto the project's new invoices and estimates ahead of the client's (migration 74, #1556). */
+    poNumber: text("po_number"),
   },
   (table) => ({
     clientIdx: index("projects_client_idx").on(table.clientSourceId),
@@ -1663,6 +1667,16 @@ export const bankTransactionMatches = sqliteTable(
     matchType: text("match_type").notNull(),
     matchSourceId: text("match_source_id"),
     createdAt: text("created_at").notNull(),
+    /**
+     * A match to several records (match_type "multiple") whose records don't add up to the line:
+     * what's left is "transfer", "owner_equity" or "loan" (#1563, migration 75). The amount is
+     * signed as the line's (positive is money out). A transfer names the other account and, when
+     * linked, the other side's bank transaction (marked "transfer", pointing back here).
+     */
+    remainderType: text("remainder_type"),
+    remainderAmount: text("remainder_amount"),
+    remainderAccountSourceId: text("remainder_account_source_id"),
+    remainderSourceId: text("remainder_source_id"),
   },
   (table) => ({
     recordIdx: index("bank_transaction_matches_record_idx").on(

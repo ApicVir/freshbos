@@ -330,7 +330,7 @@ const TOOLS: ToolDef[] = [
         method: {
           type: "string",
           enum: ["accrual", "cash"],
-          description: "Accounting method (default: accrual)",
+          description: "Accounting method (default: the business's, Settings → Accounting)",
         },
         compare: {
           type: "string",
@@ -551,7 +551,7 @@ const TOOLS: ToolDef[] = [
         data: {
           type: "object",
           description:
-            "Client fields (e.g. organization, firstName, lastName, email, phone, currencyCode, street, city, province, postalCode, country, note)",
+            "Client fields (e.g. organization, firstName, lastName, email, phone, currencyCode, street, city, province, postalCode, country, note, poNumber: copied onto their new invoices and estimates)",
         },
       },
       required: ["data"],
@@ -1050,7 +1050,7 @@ const TOOLS: ToolDef[] = [
   {
     name: "match_bank_transactions",
     description:
-      "Match one bank transaction to several records, or one record to a transaction plus additionalTransactionIds. Signed totals must agree exactly. Matching several records replaces the line's prior match.",
+      "Match one bank transaction to several records, or one record to a transaction plus additionalTransactionIds. Signed totals must agree exactly, unless `remainder` books what's left of the transaction after its records (one or more): a transfer from or to another of your accounts (accountSourceId; counterpartSourceId links that account's unmatched, equal and opposite line), owner's equity or a loan. Matching several records replaces the line's prior match.",
     readOnly: false,
     inputSchema: {
       type: "object",
@@ -1069,6 +1069,15 @@ const TOOLS: ToolDef[] = [
             },
             required: ["type", "sourceId"],
           },
+        },
+        remainder: {
+          type: ["object", "null"],
+          properties: {
+            type: { type: "string", enum: ["transfer", "owner_equity", "loan"] },
+            accountSourceId: { type: ["string", "null"] },
+            counterpartSourceId: { type: ["string", "null"] },
+          },
+          required: ["type"],
         },
       },
       required: ["transactionId", "records"],
@@ -1161,7 +1170,7 @@ const TOOLS: ToolDef[] = [
         data: {
           type: "object",
           description:
-            "Project fields (e.g. title, clientSourceId, projectType hourly_rate|fixed_price, billingMethod project_rate|service_rate|team_member_rate|business_rate, rate, fixedPrice, budgetHours, dueDate, description)",
+            "Project fields (e.g. title, clientSourceId, projectType hourly_rate|fixed_price, billingMethod project_rate|service_rate|team_member_rate|business_rate, rate, fixedPrice, budgetHours, dueDate, description, poNumber: copied onto its new invoices ahead of the client's)",
         },
       },
       required: ["data"],

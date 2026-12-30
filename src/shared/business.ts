@@ -54,7 +54,19 @@ export type BusinessProfile = {
   expenseAmountsIncludeTax: boolean;
   /** Settings → Invoices → Payment terms: days from issue to due for new invoices (#735). */
   paymentTermsDays: number;
+  /**
+   * Settings → Accounting → Accounting method (#1554): what reports use unless one is switched
+   * for one viewing. Accrual by default, as in FreshBooks.
+   */
+  accountingMethod: AccountingMethod;
 };
+
+export type AccountingMethod = "accrual" | "cash";
+
+/** A stored or requested accounting method: "cash", else accrual. */
+export function normalizeAccountingMethod(value: unknown): AccountingMethod {
+  return value === "cash" ? "cash" : "accrual";
+}
 
 export const EMPTY_BUSINESS_PROFILE: BusinessProfile = {
   name: "",
@@ -81,6 +93,7 @@ export const EMPTY_BUSINESS_PROFILE: BusinessProfile = {
   defaultProjectServiceIds: [],
   expenseAmountsIncludeTax: true,
   paymentTermsDays: 30,
+  accountingMethod: "accrual",
 };
 
 /** Today's date (YYYY-MM-DD) in the given IANA timezone. Use instead of new Date().toISOString().slice(0,10). */
