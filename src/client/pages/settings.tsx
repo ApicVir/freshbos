@@ -95,6 +95,7 @@ import { DeleteBusiness } from "./settings/delete-business";
 import { ErrorTrackingTest } from "./settings/error-tracking-test";
 import { ExpenseSettings } from "./settings/expenses";
 import { settingsToSave } from "./settings/changes";
+import { MAX_DEFAULT_TEXT_LENGTH } from "../../shared/document-defaults";
 import { EmailTemplatesEditor } from "./settings/email-templates";
 import type { EmailTemplateForm } from "./settings/email-templates";
 import {
@@ -407,7 +408,7 @@ const SECTIONS: SettingsSectionMeta[] = [
   {
     id: "invoices",
     title: "Invoices",
-    desc: "Payment terms: when new invoices are due",
+    desc: "Payment terms, and the notes and terms new invoices and estimates start with",
     icon: (
       <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
         <rect
@@ -962,6 +963,11 @@ function useNormalizedSettings() {
         },
         invoices: {
           paymentTermsDays: String(normalizePaymentTermsDays(inv.paymentTermsDays) ?? 30),
+          // Default notes and terms for new documents (#1574).
+          defaultNotes: s(inv.defaultNotes),
+          defaultTerms: s(inv.defaultTerms),
+          estimateDefaultNotes: s(inv.estimateDefaultNotes),
+          estimateDefaultTerms: s(inv.estimateDefaultTerms),
         },
         accounting: {
           financialLockDate: s(acc.financialLockDate).slice(0, 10),
@@ -1101,7 +1107,14 @@ export function SettingsPage() {
           .filter(Boolean)
           .join(" · ");
       case "invoices":
-        return `Payment terms: ${paymentTermsLabel(Number(settings.invoices.paymentTermsDays))}`;
+        return [
+          `Payment terms: ${paymentTermsLabel(Number(settings.invoices.paymentTermsDays))}`,
+          settings.invoices.defaultNotes.trim() || settings.invoices.defaultTerms.trim()
+            ? "Default notes and terms set"
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" · ");
       case "recurring-templates":
         return settings["recurring-templates"].autoApplyCredits
           ? "Client credit applied automatically"
@@ -3220,6 +3233,39 @@ export function SettingsDetailPage() {
             <p style={{ fontSize: 12.5, color: "var(--text-muted)", margin: "12px 0 0" }}>
               Existing invoices keep their due dates. You can still change the due date on any
               invoice.
+            </p>
+
+            <hr
+              style={{ border: "none", borderTop: "1px solid var(--border)", margin: "24px 0" }}
+            />
+            {sectionHeading(
+              "Default Notes and Terms",
+              "What new invoices start with in Notes and Terms, such as bank transfer details or a late fee policy: New Invoice, new recurring templates and invoices generated from time. Estimates and proposals have their own.",
+            )}
+            <div className="form-grid">
+              {(
+                [
+                  ["defaultNotes", "Invoice notes", "Bank transfer details, a thank-you…"],
+                  ["defaultTerms", "Invoice terms", "Payment terms or late fee policy…"],
+                  ["estimateDefaultNotes", "Estimate notes", "Notes or project details…"],
+                  ["estimateDefaultTerms", "Estimate terms", "Deposit or validity period…"],
+                ] as const
+              ).map(([key, label, placeholder]) => (
+                <Field key={key} label={label} full error={fieldError(key)}>
+                  <textarea
+                    className="input"
+                    style={{ minHeight: 80 }}
+                    maxLength={MAX_DEFAULT_TEXT_LENGTH}
+                    placeholder={placeholder}
+                    value={str(key)}
+                    onChange={(e) => set(key)(e.target.value)}
+                  />
+                </Field>
+              ))}
+            </div>
+            <p style={{ fontSize: 12.5, color: "var(--text-muted)", margin: "12px 0 0" }}>
+              Only new documents get them: existing invoices and estimates keep their own notes and
+              terms, and you can still change them on any document.
             </p>
           </div>
         );

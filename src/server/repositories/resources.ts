@@ -330,6 +330,7 @@ import {
   normalizePaymentTermsDays,
 } from "../../shared/invoice-terms";
 import { paymentTermsDaysFor, termsDueDate } from "./payment-terms";
+import { documentDefaultsFor } from "../../shared/document-defaults";
 import { perDatabase } from "../runtime/per-database";
 
 export type ResourceName =
@@ -16698,6 +16699,8 @@ function generateInvoiceFromTime(
           .where(eq(projects.sourceId, l.projectSourceId))
           .run();
     }
+  // Settings → Invoices → Default notes and terms (#1574), unless the request sends its own.
+  const invoiceDefaults = documentDefaultsFor(getBusinessProfile(db), "invoice");
   const newInvoice = createTypedResource(
     db,
     "invoices",
@@ -16712,6 +16715,8 @@ function generateInvoiceFromTime(
       // The client's payment terms, else the business's (#735), unless the request sets a due date.
       dueDate: str(body.dueDate ?? body.due_date) ?? termsDueDate(db, clientSourceId, today),
       status: "draft",
+      notes: str(body.notes) ?? invoiceDefaults.notes,
+      terms: str(body.terms) ?? invoiceDefaults.terms,
       lines: [...genLines.map(({ amount: _a, rateSource: _r, ...l }) => l), ...extraLines],
     },
     { rebillFlatProjects: body.rebill === true },

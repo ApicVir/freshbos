@@ -77,6 +77,11 @@ the form on that client's page (Clients → client → Retainer → Set Up Retai
 - Only team members who can create invoices see the list, and only the clients
   their Client Access lets them see.
 
+Not imported: **default notes and terms** (FreshBooks' Settings → Invoices). The
+FreshBooks API doesn't return them, so copy them into Settings → Invoices →
+Default Notes and Terms. Each imported invoice and estimate keeps its own notes
+and terms.
+
 Every record keeps its raw FreshBooks JSON in the `source_records` table.
 Passwords, payment gateway credentials and email settings are never imported.
 
