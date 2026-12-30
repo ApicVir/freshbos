@@ -15755,8 +15755,8 @@ function rematchRestoredRecord(db: DatabaseClient, matchType: string, sourceId: 
     let changed = false;
     try {
       const others = ids.filter((id) => id !== first);
-      if (records.length > 1 || others.length)
-        matchBankTransactionToSeveral(db, first, records, others);
+      if (records.length > 1 || others.length || was.remainder)
+        matchBankTransactionToSeveral(db, first, records, others, was.remainder ?? null);
       else matchBankTransaction(db, first, records[0]!);
     } catch (error) {
       const { status } = error as { status?: number };

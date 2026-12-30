@@ -19,7 +19,7 @@ import { isRealIsoDay } from "../../shared/iso-date";
 import { isCreditAccount, openingBalanceOf } from "../repositories/opening-balance";
 import { loadReportRefunds } from "../repositories/report-refunds";
 import type { ReportRefunds } from "../repositories/report-refunds";
-import { and, asc, eq, gte, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import {
   bankConnections,
@@ -54,13 +54,17 @@ import { createTypedResource, inTransaction, updateTypedResource } from "../repo
 import { getBusinessProfile } from "../settings-store";
 import {
   matchedRecords,
+  matchRemainder,
   MULTIPLE_MATCH,
   multipleMatchIds,
+  REMAINDER_TYPES,
+  remainderCounterpart,
   clearDeletedMultipleMatch,
   removeMultipleMatch,
   saveMultipleMatch,
   transactionsMatchedTo,
 } from "../repositories/bank-match-records";
+import type { MatchRemainder, RemainderType } from "../repositories/bank-match-records";
 import {
   assertBankTransactionUnlocked,
   bankMatchGroup,
@@ -110,12 +114,33 @@ export type RecordMatchType = (typeof RECORD_MATCH_TYPES)[number];
 
 /** One of the records a transaction is matched to, when it is matched to several. */
 export type MatchedRecordInfo = { type: RecordMatchType; sourceId: string; label: string };
+/** What's left of a deposit after its records, booked as a transfer, owner's equity or a loan. */
+export type MatchRemainderInfo = {
+  type: RemainderType;
+  /** Signed as the bank line's: positive is money out. */
+  amount: string;
+  label: string;
+  accountSourceId: string | null;
+  /** The other side of a transfer, while it is linked. */
+  counterpartSourceId: string | null;
+};
 export type TransactionMatch = {
   type: MatchType | typeof MULTIPLE_MATCH;
   sourceId: string | null;
   label: string;
   /** Matched to several records (a payout less its fees, one deposit of several cheques). */
   records?: MatchedRecordInfo[];
+  /** With several records: the part that isn't a record (#1563). */
+  remainder?: MatchRemainderInfo;
+};
+
+/** The remainder of a match to several records, as matchBankTransactionToSeveral takes it. */
+export type RemainderInput = {
+  type: RemainderType;
+  /** The other account, for a transfer. Taken from the other side when that is given. */
+  accountSourceId?: string | null;
+  /** The other side of a transfer: an unmatched line in that account, equal and opposite. */
+  counterpartSourceId?: string | null;
 };
 
 export type ReconciliationActor = { userSourceId: string; name: string };
@@ -539,11 +564,14 @@ export function transactionMatch(
       const rec = loadRecord(db, type, r.sourceId, baseCurrency);
       return { type, sourceId: r.sourceId, label: rec?.label ?? "Record (deleted)" };
     });
+    const remainder = remainderInfo(db, tx);
+    const count = `${records.length} ${records.length === 1 ? "record" : "records"}`;
     return {
       type: MULTIPLE_MATCH,
       sourceId: null,
-      label: `${records.length} records`,
+      label: remainder ? `${count} + ${remainder.label}` : count,
       records,
+      ...(remainder ? { remainder } : {}),
     };
   }
   const type = row.matchType as MatchType;
@@ -583,6 +611,37 @@ export function transactionMatch(
     ? loadRecord(db, type as RecordMatchType, row.matchSourceId, baseCurrency)
     : null;
   return { type, sourceId: row.matchSourceId, label: rec?.label ?? "Record (deleted)" };
+}
+
+function accountName(db: DatabaseClient, connectionSourceId: string | null | undefined) {
+  const conn = connectionSourceId
+    ? db
+        .select()
+        .from(bankConnections)
+        .where(eq(bankConnections.sourceId, connectionSourceId))
+        .get()
+    : undefined;
+  return conn ? [conn.accountName, conn.institutionName].filter(Boolean).join(" · ") : "";
+}
+
+/** A match's remainder (#1563) as the match dialog and lists show it. */
+function remainderInfo(db: DatabaseClient, tx: BankTransactionRow): MatchRemainderInfo | null {
+  const r = matchRemainder(db, tx.sourceId);
+  if (!r) return null;
+  const counterpartSourceId = remainderCounterpart(db, tx.sourceId);
+  let label: string = MARK_LABELS[r.type];
+  if (r.type === "transfer") {
+    const name = accountName(db, r.accountSourceId);
+    const direction = parseMinor(r.amount, 3) > 0 ? "to" : "from";
+    label = `Transfer ${direction} ${name || "another account"}`;
+  }
+  return {
+    type: r.type,
+    amount: r.amount,
+    label,
+    accountSourceId: r.accountSourceId,
+    counterpartSourceId,
+  };
 }
 
 /** Source ids of records of `type` already matched to some bank transaction. */
@@ -726,6 +785,7 @@ export function findMatchCandidates(
       : {}),
     ...(opts.several && tx.bankConnectionSourceId && !search
       ? {
+          remainderOptions: remainderOptions(db, tx, currency, decimals),
           bankTransactions: db
             .select({
               sourceId: bankTransactions.sourceId,
@@ -764,6 +824,88 @@ export function findMatchCandidates(
         }
       : {}),
   };
+}
+
+/** How far apart a transfer's two sides may be dated (as TRANSFER_WINDOW_DAYS in transfers.ts). */
+const REMAINDER_TRANSFER_DAYS = 5;
+
+/**
+ * For "Match several records" (#1563): the other accounts in the line's currency, which what's
+ * left can be a transfer from or to, and their unmatched lines dated within a few days, so the one
+ * equal and opposite to what's left can be linked as the transfer's other side.
+ */
+function remainderOptions(
+  db: DatabaseClient,
+  tx: BankTransactionRow,
+  currency: string,
+  decimals: number,
+) {
+  const baseCurrency = getBusinessProfile(db).currency;
+  const accounts = db
+    .select()
+    .from(bankConnections)
+    .all()
+    .filter(
+      (c) =>
+        c.sourceId !== tx.bankConnectionSourceId &&
+        (c.currencyCode || baseCurrency).toUpperCase() === currency,
+    )
+    .map((c) => ({
+      sourceId: c.sourceId,
+      label:
+        [c.accountName, c.institutionName].filter(Boolean).join(" · ") +
+          (c.accountMask ? ` •••• ${c.accountMask}` : "") || "Bank account",
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+  const txDate = (tx.date ?? "").slice(0, 10);
+  const ids = accounts.map((a) => a.sourceId);
+  const linked = remainderCounterpart(db, tx.sourceId);
+  const transfers =
+    ids.length && txDate
+      ? db
+          .select({
+            sourceId: bankTransactions.sourceId,
+            accountSourceId: bankTransactions.bankConnectionSourceId,
+            merchant: bankTransactions.merchant,
+            description: bankTransactions.description,
+            date: bankTransactions.date,
+            amount: bankTransactions.amount,
+            currency: bankTransactions.currencyCode,
+            expense: bankTransactions.matchedExpenseSourceId,
+            matchType: bankTransactionMatches.matchType,
+          })
+          .from(bankTransactions)
+          .leftJoin(
+            bankTransactionMatches,
+            and(
+              eq(bankTransactions.sourceId, bankTransactionMatches.bankTransactionSourceId),
+              validBankMatch(db),
+            ),
+          )
+          .where(
+            and(
+              inArray(bankTransactions.bankConnectionSourceId, ids),
+              gte(bankTransactions.date, addDays(txDate, -REMAINDER_TRANSFER_DAYS)),
+              lt(bankTransactions.date, addDays(txDate, REMAINDER_TRANSFER_DAYS + 1)),
+            ),
+          )
+          .all()
+          .filter(
+            (t) =>
+              (t.sourceId === linked || (!t.expense && !t.matchType)) &&
+              (t.currency || baseCurrency).toUpperCase() === currency &&
+              parseMinor(t.amount, decimals) !== 0,
+          )
+          .map((t) => ({
+            sourceId: t.sourceId,
+            accountSourceId: t.accountSourceId!,
+            label: t.merchant || t.description || "Bank transaction",
+            date: (t.date ?? "").slice(0, 10),
+            amount: formatMinor(parseMinor(t.amount, decimals), decimals),
+          }))
+          .sort(byDateThenLabel)
+      : [];
+  return { accounts, transfers };
 }
 
 /** Oldest first; undated last; then by label and id, so equal dates keep one order (#1553). */
@@ -1114,6 +1256,8 @@ export function matchBankTransactionToSeveral(
   txSourceId: string,
   records: Array<{ type: RecordMatchType; sourceId: string }>,
   additionalTransactionIds: string[] = [],
+  /** What's left after the records (#1563): a transfer, owner's equity or a loan. */
+  remainderInput: RemainderInput | null = null,
 ) {
   return inTransaction(db, () => {
     const tx = getTransaction(db, txSourceId);
@@ -1124,7 +1268,13 @@ export function matchBankTransactionToSeveral(
     const grouped = additionalTransactionIds.length > 0;
     if (grouped && records.length !== 1)
       throw fail(400, "Choose one record for several bank transactions");
-    if (!grouped && records.length < 2) throw fail(400, "Choose at least two records to match");
+    if (grouped && remainderInput)
+      throw fail(400, "Several bank transactions match one record exactly, with nothing left over");
+    if (remainderInput && !(REMAINDER_TYPES as readonly string[]).includes(remainderInput.type))
+      throw fail(400, "What's left can be a transfer, owner's equity or a loan");
+    if (!grouped && !remainderInput && records.length < 2)
+      throw fail(400, "Choose at least two records to match");
+    if (records.length < 1) throw fail(400, "Choose at least one record to match");
     if (new Set(records.map((r) => `${r.type} ${r.sourceId}`)).size !== records.length)
       throw fail(400, "Each record can be matched once");
     // Its own records are free to be matched again when the match is changed.
@@ -1180,7 +1330,10 @@ export function matchBankTransactionToSeveral(
     }
     const txMinor = parseMinor(tx.amount, decimals);
     if (txMinor === 0) throw fail(400, "A transaction of zero has nothing to match");
-    if (totalMinor !== txMinor) {
+    const remainder = remainderInput
+      ? checkRemainder(db, tx, remainderInput, txMinor - totalMinor, currency, decimals)
+      : null;
+    if (!remainder && totalMinor !== txMinor) {
       // Shown as the bank does: a withdrawal of 50.00, not of -50.00.
       const way = txMinor < 0 ? -1 : 1;
       throw fail(
@@ -1193,16 +1346,79 @@ export function matchBankTransactionToSeveral(
       tx,
       records.flatMap((r) => (r.type === "expense" ? [r.sourceId] : [])),
     );
-    saveMultipleMatch(db, tx.sourceId, records);
+    saveMultipleMatch(db, tx.sourceId, records, remainder);
     db.update(bankTransactions)
       .set({ matchedExpenseSourceId: null, status: "matched" })
       .where(eq(bankTransactions.sourceId, tx.sourceId))
       .run();
+    if (remainder?.counterpartSourceId) {
+      // The other side is marked as a transfer pointing back here, as recordTransfer marks both.
+      const other = getTransaction(db, remainder.counterpartSourceId);
+      dropOneWayTransfer(db, other.sourceId);
+      saveSingleMatch(db, other, "transfer", tx.sourceId);
+    }
     return {
       transaction: describeTransaction(db, getTransaction(db, tx.sourceId), baseCurrency),
       deletedExpenseSourceId,
     };
   });
+}
+
+/**
+ * Checks what's left of a transaction after its records (#1563) and returns it as stored: the
+ * amount that isn't a record, booked as a transfer from or to another of your accounts (with that
+ * account's equal and opposite line, when it is in the books), owner's equity or a loan. Owner's
+ * equity and a loan post on the line's date, so its period must be open.
+ */
+function checkRemainder(
+  db: DatabaseClient,
+  tx: BankTransactionRow,
+  input: RemainderInput,
+  leftMinor: number,
+  currency: string,
+  decimals: number,
+): MatchRemainder {
+  if (leftMinor === 0)
+    throw fail(400, "The records add up to the transaction: there is nothing left to book");
+  const amount = formatMinor(leftMinor, decimals);
+  if (input.type !== "transfer") {
+    if (POSTING_BANK_MATCH_TYPES.includes(input.type))
+      assertDateUnlocked(db, tx.date, "bank transaction");
+    return { type: input.type, amount, accountSourceId: null, counterpartSourceId: null };
+  }
+  const baseCurrency = getBusinessProfile(db).currency;
+  const counterpartId = input.counterpartSourceId?.trim() || null;
+  let accountId = input.accountSourceId?.trim() || null;
+  if (counterpartId) {
+    const other = getTransaction(db, counterpartId);
+    if (accountId && other.bankConnectionSourceId !== accountId)
+      throw fail(400, "The other side of the transfer is in another account");
+    accountId = other.bankConnectionSourceId;
+    if (other.sourceId === tx.sourceId)
+      throw fail(400, "A transfer needs two different transactions");
+    if ((other.currencyCode || baseCurrency).toUpperCase() !== currency)
+      throw fail(400, `The other side of the transfer isn't in ${currency}`);
+    if (parseMinor(other.amount, decimals) !== -leftMinor)
+      throw fail(
+        400,
+        `The other side of the transfer must be ${formatMinor(Math.abs(leftMinor), decimals)} ${leftMinor < 0 ? "out of" : "into"} that account`,
+      );
+    assertBankTransactionUnlocked(db, other.sourceId);
+    assertBankMatchUnlocked(db, other);
+    const linkedNow = remainderCounterpart(db, tx.sourceId) === other.sourceId;
+    if (!linkedNow && (other.matchedExpenseSourceId || transactionMatch(db, other, baseCurrency)))
+      throw fail(409, "The other side of the transfer is already matched");
+  }
+  if (!accountId) throw fail(400, "Choose the account the transfer is from or to");
+  if (accountId === tx.bankConnectionSourceId)
+    throw fail(400, "A transfer is between two different accounts");
+  getConnection(db, accountId);
+  return {
+    type: "transfer",
+    amount,
+    accountSourceId: accountId,
+    counterpartSourceId: counterpartId,
+  };
 }
 
 /** What the user chose in the Create expense dialog; anything left out keeps the suggestion. */
@@ -1404,8 +1620,9 @@ export function unmatchBankTransaction(db: DatabaseClient, txSourceId: string) {
       tx.matchedExpenseSourceId ||
       type === MULTIPLE_MATCH ||
       RECORD_MATCH_TYPES.some((t) => t === type);
-    if (type === MULTIPLE_MATCH) removeMultipleMatch(db, tx.sourceId);
+    // Releases a remainder transfer's other side too (#1563), before the match row goes.
     const counterpartSourceId = removeBankMatch(db, tx.sourceId);
+    if (type === MULTIPLE_MATCH) removeMultipleMatch(db, tx.sourceId);
     db.update(bankTransactions)
       .set({
         matchedExpenseSourceId: null,

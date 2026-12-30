@@ -2379,6 +2379,27 @@ export const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    id: 75,
+    name: "bank_match_remainder",
+    // A deposit matched to several records can book what's left over as a transfer from another
+    // of your accounts, owner's equity or a loan (#1563): its type, signed amount (positive is money
+    // out, as the bank line's), the other account and, for a transfer, the other side's line.
+    // Safe to re-run.
+    up(db) {
+      const columns = db.prepare(`PRAGMA table_info("bank_transaction_matches")`).all() as Array<{
+        name: string;
+      }>;
+      for (const column of [
+        "remainder_type",
+        "remainder_amount",
+        "remainder_account_source_id",
+        "remainder_source_id",
+      ])
+        if (!columns.some((c) => c.name === column))
+          db.exec(`ALTER TABLE bank_transaction_matches ADD COLUMN ${column} TEXT`);
+    },
+  },
 ];
 
 /** Migration 72's indexes (also in ./schema.ts). */
