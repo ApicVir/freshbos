@@ -54,6 +54,12 @@ export type BusinessProfile = {
   expenseAmountsIncludeTax: boolean;
   /** Settings → Invoices → Payment terms: days from issue to due for new invoices (#735). */
   paymentTermsDays: number;
+  /** Settings → Invoices → Default notes and terms new invoices start with (#1574). */
+  invoiceDefaultNotes: string;
+  invoiceDefaultTerms: string;
+  /** Settings → Invoices → Default notes and terms new estimates and proposals start with (#1574). */
+  estimateDefaultNotes: string;
+  estimateDefaultTerms: string;
   /**
    * Settings → Accounting → Accounting method (#1554): what reports use unless one is switched
    * for one viewing. Accrual by default, as in FreshBooks.
@@ -93,6 +99,10 @@ export const EMPTY_BUSINESS_PROFILE: BusinessProfile = {
   defaultProjectServiceIds: [],
   expenseAmountsIncludeTax: true,
   paymentTermsDays: 30,
+  invoiceDefaultNotes: "",
+  invoiceDefaultTerms: "",
+  estimateDefaultNotes: "",
+  estimateDefaultTerms: "",
   accountingMethod: "accrual",
 };
 

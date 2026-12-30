@@ -42,6 +42,53 @@ test("Settings → Invoices: the payment terms set a new invoice's due date", as
   }
 });
 
+test("Settings → Invoices: default notes and terms prefill new invoices and estimates (#1574)", async ({
+  page,
+}) => {
+  const before = await settingsSection(page, "invoices");
+  const notes = "Pay by bank transfer to Example Bank, account 000-0000.";
+  const terms = "A 2% late fee applies after 30 days.";
+  try {
+    const client = await createClient(page);
+    const existing = await createInvoice(page, client.sourceId, 100);
+
+    await page.goto("/settings/invoices");
+    await page.getByRole("textbox", { name: "Invoice notes" }).fill(notes);
+    await page.getByRole("textbox", { name: "Invoice terms" }).fill(terms);
+    await page.getByRole("textbox", { name: "Estimate notes" }).fill("Valid for 30 days.");
+    await page.getByRole("button", { name: "Save Changes" }).click();
+    await expect
+      .poll(async () => (await settingsSection(page, "invoices")).defaultNotes)
+      .toBe(notes);
+
+    // New Invoice starts with them, and they can be changed for this invoice.
+    await page.goto("/invoices/new");
+    const notesBox = page.getByRole("textbox", { name: "Notes", exact: true });
+    await expect(notesBox).toHaveValue(notes);
+    await expect(page.getByRole("textbox", { name: "Terms", exact: true })).toHaveValue(terms);
+    await notesBox.fill("Just this once.");
+    await expect(notesBox).toHaveValue("Just this once.");
+
+    // Estimates have their own.
+    await page.goto("/estimates/new");
+    await expect(page.getByRole("textbox", { name: "Notes", exact: true })).toHaveValue(
+      "Valid for 30 days.",
+    );
+    await expect(page.getByRole("textbox", { name: "Terms", exact: true })).toHaveValue("");
+
+    // An existing invoice keeps its own (empty) notes.
+    await page.goto(`/invoices/${existing.sourceId}/edit`);
+    await expect(page.getByRole("textbox", { name: "Notes", exact: true })).toHaveValue("");
+  } finally {
+    await api(page, "PUT", "/api/settings/invoices", {
+      defaultNotes: before.defaultNotes ?? "",
+      defaultTerms: before.defaultTerms ?? "",
+      estimateDefaultNotes: before.estimateDefaultNotes ?? "",
+      estimateDefaultTerms: before.estimateDefaultTerms ?? "",
+    });
+  }
+});
+
 test("Settings → Time Tracking: time with no other rate is billed at the default hourly rate", async ({
   page,
 }) => {

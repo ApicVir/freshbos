@@ -8,6 +8,7 @@
  * (see security/secret-box.ts).
  */
 import { DEFAULT_INVOICE_DUE_DAYS, normalizePaymentTermsDays } from "../shared/invoice-terms";
+import { normalizeDefaultText } from "../shared/document-defaults";
 import { moneyFractionDigits } from "../shared/money";
 import { recordVersion } from "../shared/record-version";
 import { eq } from "drizzle-orm";
@@ -200,8 +201,15 @@ const DEFAULT_SETTINGS: Record<string, Section> = {
     defaultProjectServiceIds: [],
   },
   "recurring-templates": { autoApplyCredits: true },
-  // Settings → Invoices → Payment terms (#735): days from issue to due for new invoices.
-  invoices: { paymentTermsDays: 30 },
+  // Settings → Invoices → Payment terms (#735): days from issue to due for new invoices; default
+  // notes and terms new invoices and estimates start with (#1574, src/shared/document-defaults.ts).
+  invoices: {
+    paymentTermsDays: 30,
+    defaultNotes: "",
+    defaultTerms: "",
+    estimateDefaultNotes: "",
+    estimateDefaultTerms: "",
+  },
   // accountingMethod (#1554): the reports' default, "accrual" or "cash".
   accounting: { advancedAccounting: false, financialLockDate: "", accountingMethod: "accrual" },
   apps: { connectedApps: [] },
@@ -490,6 +498,12 @@ export function writeSettingsSection(db: DatabaseClient, section: string, body: 
     });
   } else if (section === "payments") {
     Object.assign(typed, { stripeEnabled: Boolean(s.stripe) });
+  } else if (section === "invoices") {
+    // The business profile's default_notes / default_terms columns hold the invoice defaults (#1574).
+    Object.assign(typed, {
+      defaultNotes: normalizeDefaultText(s.defaultNotes) || null,
+      defaultTerms: normalizeDefaultText(s.defaultTerms) || null,
+    });
   }
 
   db.update(businessSettings).set(typed).where(eq(businessSettings.id, row.id)).run();
@@ -663,6 +677,10 @@ export function getBusinessProfile(db: DatabaseClient): BusinessProfile {
     expenseAmountsIncludeTax: expenseAmountsIncludeTax(db),
     paymentTermsDays:
       normalizePaymentTermsDays(all.invoices?.paymentTermsDays) ?? DEFAULT_INVOICE_DUE_DAYS,
+    invoiceDefaultNotes: normalizeDefaultText(all.invoices?.defaultNotes),
+    invoiceDefaultTerms: normalizeDefaultText(all.invoices?.defaultTerms),
+    estimateDefaultNotes: normalizeDefaultText(all.invoices?.estimateDefaultNotes),
+    estimateDefaultTerms: normalizeDefaultText(all.invoices?.estimateDefaultTerms),
     accountingMethod: normalizeAccountingMethod(all.accounting?.accountingMethod),
   };
 }
@@ -706,6 +724,10 @@ const PROFILE_TO_SETTINGS: Record<keyof BusinessProfile, [string, string] | null
   defaultProjectServiceIds: null,
   expenseAmountsIncludeTax: null,
   paymentTermsDays: null,
+  invoiceDefaultNotes: null,
+  invoiceDefaultTerms: null,
+  estimateDefaultNotes: null,
+  estimateDefaultTerms: null,
   accountingMethod: null,
 };
 

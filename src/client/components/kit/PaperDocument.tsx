@@ -14,6 +14,7 @@ import {
   invoiceTermsDays,
   normalizePaymentTermsDays,
 } from "../../../shared/invoice-terms";
+import { documentDefaultsFor } from "../../../shared/document-defaults";
 import {
   DEFAULT_DOCUMENT_BRAND,
   DOCUMENT_ACCENT_SWATCHES,
@@ -1701,6 +1702,16 @@ export function PaperDocumentEditor({
 
   const [notes, setNotes] = useState(initialData?.notes ?? "");
   const [terms, setTerms] = useState(initialData?.terms ?? "");
+  // Default notes and terms (#1574, Settings → Invoices): a new document left empty starts with the
+  // business's once they load; whatever it came with, or was typed already, stays.
+  const defaults = documentDefaultsFor(business, docType);
+  const defaultsApplied = useRef(mode !== "new");
+  useEffect(() => {
+    if (defaultsApplied.current || business.isLoading) return;
+    defaultsApplied.current = true;
+    if (defaults.notes) setNotes((n) => (n.trim() ? n : defaults.notes));
+    if (defaults.terms) setTerms((t) => (t.trim() ? t : defaults.terms));
+  }, [business.isLoading, defaults.notes, defaults.terms]);
 
   const [proposalSections, setProposalSections] = useState<PaperProposalSection[]>(
     initialData?.proposalSections ?? [
