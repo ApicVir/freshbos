@@ -39,6 +39,11 @@ import {
 } from "../../pages/documents/po-number";
 import { apiGet, useResourceList } from "../../lib/api";
 import {
+  projectAfterClientChange,
+  projectChoicesForClient,
+} from "../../pages/documents/invoice-project";
+import type { DocumentProjectOption } from "../../pages/documents/invoice-project";
+import {
   LateFeeEditor,
   ReminderRowsEditor,
   summarizeLateFee,
@@ -217,6 +222,11 @@ export interface PaperDocumentData {
   dueDate?: string;
   poNumber?: string;
   referenceName?: string;
+  /**
+   * The project an invoice is linked to (#1575): "" for none. Undefined when the editor has no
+   * Project setting (the save then leaves the link alone).
+   */
+  projectSourceId?: string;
   currencyCode?: string;
   language?: string;
   client?: PaperClientInfo;
@@ -1343,6 +1353,11 @@ export interface PaperDocumentEditorProps {
    * number rather than the client's (#1556).
    */
   projectPoNumbers?: ReadonlyMap<string, string>;
+  /**
+   * Invoices: the projects the Project setting offers (#1575). Only the chosen client's are listed;
+   * without it there is no Project setting.
+   */
+  projects?: readonly DocumentProjectOption[];
   /** The document's Attachments section (pages/documents/attachments.tsx), under Notes and Terms. */
   attachmentsSlot?: ReactNode;
   /** A file is uploading in `attachmentsSlot`: Save and Send wait for it. */
@@ -1434,6 +1449,7 @@ export function PaperDocumentEditor({
   onCreateInlineClient,
   mode = "new",
   projectPoNumbers,
+  projects,
   attachmentsSlot,
   attaching = false,
   renderUnbilledImport,
@@ -1609,10 +1625,27 @@ export function PaperDocumentEditor({
   );
   // A new document takes its project's PO number, else its client's, while the field is empty or
   // still shows the one filled in; a PO number typed here is kept (#1556).
-  const lineProject = documentProjectId(lines);
+  // The invoice's project (#1575): one of the chosen client's; another client's is cleared.
+  const projectSetting = Boolean(projects) && docType === "invoice" && !recurringTemplate;
+  const [projectId, setProjectId] = useState(initialData?.projectSourceId ?? "");
+  const projectClient = useRef(selectedClientId);
+  useEffect(() => {
+    if (projectClient.current === selectedClientId) return;
+    projectClient.current = selectedClientId;
+    setProjectId((current) => projectAfterClientChange(projects ?? [], current, selectedClientId));
+  }, [selectedClientId, projects]);
+  const projectChoices = useMemo(
+    () => projectChoicesForClient(projects ?? [], selectedClientId, projectId),
+    [projects, selectedClientId, projectId],
+  );
+  const linkedProject = projectSetting && projectId ? projectId : undefined;
+  const lineProject = linkedProject ?? documentProjectId(lines);
   const poSuggestion = suggestedPoNumber({
     clientPoNumber: selectedClient?.poNumber,
-    projectPoNumber: lineProject ? projectPoNumbers?.get(lineProject) : undefined,
+    projectPoNumber: lineProject
+      ? (projectPoNumbers?.get(lineProject) ??
+        projects?.find((p) => p.id === lineProject)?.poNumber)
+      : undefined,
   });
   const lastPoSuggestion = useRef("");
   useEffect(() => {
@@ -1927,6 +1960,7 @@ export function PaperDocumentEditor({
       issueDate,
       dueDate,
       poNumber: poNumber || undefined,
+      ...(projectSetting ? { projectSourceId: projectId } : {}),
       currencyCode,
       language,
       client: selectedClient,
@@ -3874,6 +3908,46 @@ export function PaperDocumentEditor({
               >
                 <option value="estimate">{w("Estimate")}</option>
                 <option value="proposal">Rich Proposal</option>
+              </select>
+            </div>
+          ) : null}
+
+          {/* The invoice's project (#1575): what Assign to Project sets, limited to the client's projects */}
+          {projectSetting ? (
+            <div className="ui-settings-item" style={{ cursor: "default" }}>
+              <div style={{ minWidth: 0 }}>
+                <label
+                  htmlFor="paper-doc-project"
+                  className="ui-settings-item-title"
+                  style={{ display: "block", cursor: "pointer" }}
+                >
+                  Project
+                </label>
+                <div className="ui-settings-item-sub">
+                  {!selectedClientId
+                    ? "Choose a client first"
+                    : projectChoices.length === 0
+                      ? "This client has no projects"
+                      : (projectChoices.find((p) => p.id === projectId)?.name ?? "No project")}
+                </div>
+              </div>
+              <select
+                id="paper-doc-project"
+                className="select"
+                style={{ height: 30, fontSize: 12, width: 132, flexShrink: 0 }}
+                value={projectId}
+                disabled={!selectedClientId && !projectId}
+                onChange={(e) => setProjectId(e.target.value)}
+              >
+                <option value="">No project</option>
+                {projectId && !projectChoices.some((p) => p.id === projectId) ? (
+                  <option value={projectId}>Project {projectId}</option>
+                ) : null}
+                {projectChoices.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
               </select>
             </div>
           ) : null}
