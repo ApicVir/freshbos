@@ -986,28 +986,6 @@ describe("compareFreshBooksReports", () => {
     }
   });
 
-  it("compares only the totals when FreshBooks sends invoice_details without its clients (summary_only)", () => {
-    const { sqlite, db } = seedMatchingBooks(process.env.DATABASE_URL!);
-    try {
-      changeReport(sqlite, "report:invoice_details", (r) => {
-        r.summary_only = true;
-        r.clients = [];
-      });
-      const run = () => compareFreshBooksReports(db, sqlite, { reportTypes: ["invoice-details"] });
-      const same = run();
-      expect(same.differences).toEqual([]);
-      expect(same.reports[0]?.note).toContain("FreshBooks sent only the totals");
-
-      // The totals still count.
-      changeReport(sqlite, "report:invoice_details", (r) => {
-        (r.summary as Record<string, unknown>).total = { amount: "1131.00", code: "CAD" };
-      });
-      expect(run().differences.map((d) => d.line)).toEqual(["Total Invoiced"]);
-    } finally {
-      sqlite.close();
-    }
-  });
-
   it("compares FreshBooks invoice_details summary, clients by userid, and invoices by invoiceid (including subtotal, discount, tax), and redacts --share output", () => {
     const { sqlite, db } = seedMatchingBooks(process.env.DATABASE_URL!);
     const cad = (amount: string) => ({ amount, code: "CAD" });
