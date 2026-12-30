@@ -8,6 +8,8 @@
 import { and, asc, eq, sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import {
+  bankReconciliationItems,
+  bankReconciliations,
   bankTransactionMatches,
   bankTransactionMatchRecords,
   bankTransactions,
@@ -21,8 +23,106 @@ export const MULTIPLE_MATCH = "multiple";
 /** One of the records of a MULTIPLE_MATCH: a record match type and the record's id. */
 export type MatchedRecord = { type: string; sourceId: string };
 
+/** Ways to book what's left of a deposit after its records (#1563). */
+export const REMAINDER_TYPES = ["transfer", "owner_equity", "loan"] as const;
+export type RemainderType = (typeof REMAINDER_TYPES)[number];
+
+/**
+ * What's left of a transaction matched to several records when they don't add up to it (#1563):
+ * a cheque from another of your accounts deposited with client cheques, money the owner put in, a
+ * loan. `amount` is signed as the bank line's (positive is money out). A transfer names the other
+ * account and, when linked, the other side's bank transaction.
+ */
+export type MatchRemainder = {
+  type: RemainderType;
+  amount: string;
+  accountSourceId: string | null;
+  counterpartSourceId: string | null;
+};
+
 /** A match that went with a deleted record: all of its records and bank transactions. */
-export type DeletedGroup = { records: MatchedRecord[]; lines: string[] };
+export type DeletedGroup = {
+  records: MatchedRecord[];
+  lines: string[];
+  remainder?: MatchRemainder;
+};
+
+/** The remainder of a transaction's match to several records, if it has one. */
+export function matchRemainder(db: DatabaseClient, txSourceId: string): MatchRemainder | null {
+  const row = db
+    .select({
+      matchType: bankTransactionMatches.matchType,
+      type: bankTransactionMatches.remainderType,
+      amount: bankTransactionMatches.remainderAmount,
+      accountSourceId: bankTransactionMatches.remainderAccountSourceId,
+      counterpartSourceId: bankTransactionMatches.remainderSourceId,
+    })
+    .from(bankTransactionMatches)
+    .where(eq(bankTransactionMatches.bankTransactionSourceId, txSourceId))
+    .get();
+  if (row?.matchType !== MULTIPLE_MATCH || !row.type || !row.amount) return null;
+  if (!(REMAINDER_TYPES as readonly string[]).includes(row.type)) return null;
+  return {
+    type: row.type as RemainderType,
+    amount: row.amount,
+    accountSourceId: row.accountSourceId ?? null,
+    counterpartSourceId: row.counterpartSourceId ?? null,
+  };
+}
+
+/**
+ * The other side of a remainder transfer, while it is still marked as a transfer pointing back at
+ * the deposit. Null for any other remainder, or a link the other side no longer keeps.
+ */
+export function remainderCounterpart(db: DatabaseClient, txSourceId: string): string | null {
+  const other = matchRemainder(db, txSourceId)?.counterpartSourceId;
+  if (!other) return null;
+  const row = db
+    .select({ type: bankTransactionMatches.matchType, back: bankTransactionMatches.matchSourceId })
+    .from(bankTransactionMatches)
+    .where(eq(bankTransactionMatches.bankTransactionSourceId, other))
+    .get();
+  return row?.type === "transfer" && row.back === txSourceId ? other : null;
+}
+
+/** Whether a bank line was cleared in a completed reconciliation (as reconciliation-lock.ts). */
+function inCompletedReconciliation(db: DatabaseClient, txSourceId: string): boolean {
+  return Boolean(
+    db
+      .select({ id: bankReconciliations.sourceId })
+      .from(bankReconciliationItems)
+      .innerJoin(
+        bankReconciliations,
+        eq(bankReconciliations.sourceId, bankReconciliationItems.reconciliationSourceId),
+      )
+      .where(
+        and(
+          eq(bankReconciliationItems.bankTransactionSourceId, txSourceId),
+          eq(bankReconciliations.status, "completed"),
+        ),
+      )
+      .get(),
+  );
+}
+
+/**
+ * Releases the other side of a remainder transfer when the deposit's match goes (a record of it was
+ * edited or deleted). One in a completed reconciliation keeps its transfer, as a one-way link kept
+ * for a closed period, so that statement stays as it was counted. Returns the released line's id.
+ */
+export function releaseRemainderCounterpart(db: DatabaseClient, txSourceId: string): string | null {
+  const other = remainderCounterpart(db, txSourceId);
+  if (!other || inCompletedReconciliation(db, other)) return null;
+  assertTransactionUnlocked(db, "bankTransactions", other);
+  db.delete(bankTransactionMatches)
+    .where(eq(bankTransactionMatches.bankTransactionSourceId, other))
+    .run();
+  db.update(bankTransactions)
+    .set({ status: "unmatched" })
+    .where(eq(bankTransactions.sourceId, other))
+    .run();
+  return other;
+}
 
 /** The records of a transaction matched to several, in the order they were chosen. */
 export function matchedRecords(db: DatabaseClient, txSourceId: string): MatchedRecord[] {
@@ -89,6 +189,7 @@ export function saveMultipleMatch(
   db: DatabaseClient,
   txSourceId: string,
   records: MatchedRecord[],
+  remainder: MatchRemainder | null = null,
 ) {
   clearDeletedMultipleMatch(db, txSourceId);
   db.insert(bankTransactionMatches)
@@ -97,6 +198,10 @@ export function saveMultipleMatch(
       matchType: MULTIPLE_MATCH,
       matchSourceId: null,
       createdAt: new Date().toISOString(),
+      remainderType: remainder?.type ?? null,
+      remainderAmount: remainder?.amount ?? null,
+      remainderAccountSourceId: remainder?.accountSourceId ?? null,
+      remainderSourceId: remainder?.counterpartSourceId ?? null,
     })
     .run();
   for (const { type, sourceId } of records)
@@ -124,6 +229,11 @@ export function removeMultipleMatch(
     .from(bankTransactions)
     .where(eq(bankTransactions.sourceId, txSourceId))
     .get();
+  // The remainder goes with the match (#1563); a restore books it again, without the other side.
+  const remainder = matchRemainder(db, txSourceId);
+  if (deleted && remainder)
+    deleted = { ...deleted, remainder: { ...remainder, counterpartSourceId: null } };
+  releaseRemainderCounterpart(db, txSourceId);
   db.delete(bankTransactionMatches)
     .where(eq(bankTransactionMatches.bankTransactionSourceId, txSourceId))
     .run();

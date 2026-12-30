@@ -1667,6 +1667,16 @@ export const bankTransactionMatches = sqliteTable(
     matchType: text("match_type").notNull(),
     matchSourceId: text("match_source_id"),
     createdAt: text("created_at").notNull(),
+    /**
+     * A match to several records (match_type "multiple") whose records don't add up to the line:
+     * what's left is "transfer", "owner_equity" or "loan" (#1563, migration 75). The amount is
+     * signed as the line's (positive is money out). A transfer names the other account and, when
+     * linked, the other side's bank transaction (marked "transfer", pointing back here).
+     */
+    remainderType: text("remainder_type"),
+    remainderAmount: text("remainder_amount"),
+    remainderAccountSourceId: text("remainder_account_source_id"),
+    remainderSourceId: text("remainder_source_id"),
   },
   (table) => ({
     recordIdx: index("bank_transaction_matches_record_idx").on(
